@@ -22,8 +22,12 @@ function encryptSecret(value) {
 function decryptSecret(value) {
   if (!value) return "";
   const [version, ivHex, tagHex, dataHex] = String(value).split(":");
-  if (version !== "v1" || !ivHex || !tagHex || !dataHex) throw new Error("Stored Athulya API key has an unsupported encrypted format");
-  const decipher = crypto.createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(ivHex, "hex"));
+  if (version !== "v1" || !/^[a-f0-9]{24}$/i.test(ivHex || "")
+    || !/^[a-f0-9]{32}$/i.test(tagHex || "")
+    || !dataHex || !/^(?:[a-f0-9]{2})+$/i.test(dataHex)) {
+    throw new Error("Stored Athulya API key has an unsupported encrypted format");
+  }
+  const decipher = crypto.createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(ivHex, "hex"), { authTagLength: 16 });
   decipher.setAuthTag(Buffer.from(tagHex, "hex"));
   return Buffer.concat([decipher.update(Buffer.from(dataHex, "hex")), decipher.final()]).toString("utf8");
 }

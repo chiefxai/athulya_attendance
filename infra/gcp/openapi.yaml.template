@@ -1,0 +1,76 @@
+swagger: '2.0'
+info:
+  title: attendance-call-api
+  version: '1.0.0'
+host: ${api_gateway_host}
+schemes:
+  - https
+consumes:
+  - application/json
+produces:
+  - application/json
+securityDefinitions:
+  scheduler_key:
+    type: apiKey
+    name: x-api-key
+    in: header
+x-google-backend:
+  address: ${api_backend_url}
+  path_translation: APPEND_PATH_TO_ADDRESS
+  jwt_audience: ${api_backend_url}
+paths:
+  /healthz:
+    get:
+      operationId: apiHealthCheck
+      responses:
+        '200':
+          description: API health
+  /api/auth/{path=**}:
+    get:
+      operationId: authGet
+      responses:
+        '200':
+          description: Auth API response
+    post:
+      operationId: authPost
+      responses:
+        '200':
+          description: Auth API response
+  /api/call-service/internal/scheduled-tick:
+    post:
+      operationId: scheduledTick
+      security:
+        - scheduler_key: []
+      responses:
+        '202':
+          description: Scheduler tick accepted
+        '401':
+          description: Invalid scheduler bearer token
+        '429':
+          description: Rate limited
+  /api/call-service/{path=**}:
+    get:
+      operationId: callServiceGet
+      responses:
+        '200':
+          description: Call service API response
+    post:
+      operationId: callServicePost
+      responses:
+        '200':
+          description: Call service API response
+    put:
+      operationId: callServicePut
+      responses:
+        '200':
+          description: Call service API response
+    patch:
+      operationId: callServicePatch
+      responses:
+        '200':
+          description: Call service API response
+    delete:
+      operationId: callServiceDelete
+      responses:
+        '200':
+          description: Call service API response
