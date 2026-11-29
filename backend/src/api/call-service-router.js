@@ -22,8 +22,25 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
     const supplied = Buffer.from(String(req.get("x-api-admin-token") || ""));
     return expected.length > 0 && expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
   };
+  const validateScheduledTickToken = (req) => {
+    const expected = Buffer.from(process.env.EVENTBRIDGE_SCHEDULER_TOKEN || "");
+    const match = /^Bearer\s+(.+)$/i.exec(String(req.get("x-eventbridge-token") || ""));
+    const supplied = Buffer.from(match?.[1] || "");
+    return expected.length >= 32 && expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
+  };
   router.use(async (req, res, next) => {
     if (req.method === "POST" && req.path === "/webhooks/chiefvoice") return next();
+    if (req.method === "POST" && req.path === "/internal/scheduled-tick") {
+      if (!validateScheduledTickToken(req)) return res.status(401).json({ error: "Valid scheduler credentials are required" });
+      try {
+        const minute = new Date().toISOString().slice(0, 16);
+        const job = await queue.enqueue("scheduled_maintenance", { requestedAt: new Date().toISOString() }, {
+          idempotencyKey: `scheduled-maintenance:${minute}`,
+          maxAttempts: 3,
+        });
+        return res.status(202).json({ accepted: true, jobId: job.id });
+      } catch (error) { return next(error); }
+    }
     if (req.path === "/test-platform" || req.path.startsWith("/test-platform/")) {
       if (!process.env.DEFAULT_ORGANIZATION_ID) return res.status(503).json({ error: "Default organization is not configured" });
       req.orgId = process.env.DEFAULT_ORGANIZATION_ID;
@@ -53,9 +70,11 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
         return next();
       }
 
-      const match = /^Bearer\s+(.+)$/i.exec(String(req.get("authorization") || ""));
-      if (!match) return res.status(401).json({ error: "Sign in or provide a service API key." });
-      const keyHash = crypto.createHash("sha256").update(match[1]).digest("hex");
+      const serviceKey = String(req.get("x-api-key") || "").trim();
+      const bearer = /^Bearer\s+(.+)$/i.exec(String(req.get("authorization") || ""));
+      const presentedKey = serviceKey || bearer?.[1];
+      if (!presentedKey) return res.status(401).json({ error: "Sign in or provide a service API key." });
+      const keyHash = crypto.createHash("sha256").update(presentedKey).digest("hex");
       const organizationId = await repository.resolveApiKey(keyHash);
       if (!organizationId) return res.status(401).json({ error: "API key is invalid or revoked" });
       req.orgId = organizationId;

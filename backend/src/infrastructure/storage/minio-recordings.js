@@ -2,12 +2,12 @@
 
 const { S3Client, PutObjectCommand, GetObjectCommand } = require("@aws-sdk/client-s3");
 
-function createMinioRecordingStore({
-  endpoint = process.env.MINIO_ENDPOINT,
-  region = process.env.MINIO_REGION || "us-east-1",
-  bucket = process.env.MINIO_BUCKET,
-  accessKeyId = process.env.MINIO_ACCESS_KEY,
-  secretAccessKey = process.env.MINIO_SECRET_KEY,
+function createS3CompatibleRecordingStore({
+  endpoint = process.env.OBJECT_STORAGE_ENDPOINT || process.env.MINIO_ENDPOINT,
+  region = process.env.OBJECT_STORAGE_REGION || process.env.MINIO_REGION || "auto",
+  bucket = process.env.OBJECT_STORAGE_BUCKET || process.env.MINIO_BUCKET,
+  accessKeyId = process.env.OBJECT_STORAGE_ACCESS_KEY || process.env.MINIO_ACCESS_KEY,
+  secretAccessKey = process.env.OBJECT_STORAGE_SECRET_KEY || process.env.MINIO_SECRET_KEY,
   vobizAuthId = process.env.VOBIZ_AUTH_ID,
   vobizAuthToken = process.env.VOBIZ_AUTH_TOKEN,
   allowedRecordingHosts = [...new Set(["api.vobiz.ai", "media.vobiz.ai", ...(process.env.VOBIZ_RECORDING_ALLOWED_HOSTS || "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean)])],
@@ -15,12 +15,16 @@ function createMinioRecordingStore({
   maxDownloadBytes = Number(process.env.MAX_RECORDING_DOWNLOAD_BYTES || 100 * 1024 * 1024),
 } = {}) {
   if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
-    throw new Error("MINIO_ENDPOINT, MINIO_BUCKET, MINIO_ACCESS_KEY and MINIO_SECRET_KEY are required");
+    throw new Error("OBJECT_STORAGE_ENDPOINT, OBJECT_STORAGE_BUCKET, OBJECT_STORAGE_ACCESS_KEY and OBJECT_STORAGE_SECRET_KEY are required");
   }
   const s3 = new S3Client({
     endpoint,
-    region,
+    region: region === "auto" ? "us-east-1" : region,
     forcePathStyle: true,
+    ...(new URL(endpoint).hostname === "storage.googleapis.com" ? {
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
+    } : {}),
     credentials: { accessKeyId, secretAccessKey },
   });
 
@@ -121,4 +125,7 @@ function createMinioRecordingStore({
   return { importProviderRecording, storeCallRecordingBuffer, storeProviderRecordingBuffer, getObjectBuffer, deleteObject, bucket };
 }
 
-module.exports = { createMinioRecordingStore };
+module.exports = {
+  createS3CompatibleRecordingStore,
+  createMinioRecordingStore: createS3CompatibleRecordingStore,
+};
