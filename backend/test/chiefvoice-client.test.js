@@ -40,6 +40,7 @@ test("ChiefVoice outbound call uses live and post-call templates with structured
     assert.equal(captured.payload.recording_allowed, false);
     assert.equal(captured.payload.caller_id, "+911234567890");
     assert.equal(captured.payload.live_agent.template_id, "live-template");
+    assert.equal(captured.payload.live_agent.language, "ta-IN");
     assert.equal(captured.payload.live_agent.context.attendance_stage, "check_in");
     assert.equal(captured.payload.live_agent.context.current_time_utc, "2026-11-18T04:30:00.000Z");
     assert.equal(captured.payload.live_agent.context.current_local_time, "2026-11-18 10:00:00");
@@ -54,9 +55,8 @@ test("ChiefVoice outbound call uses live and post-call templates with structured
     ]);
     assert.equal(captured.payload.post_call.output_schema.properties.schema_version.enum[0], "1.0");
     assert.deepEqual(captured.payload.post_call.output_schema.properties.identity.required, [
-      "caregiver_name_matches", "patient_name_matches", "patient_address_matches",
+      "patient_name_matches", "patient_address_matches",
     ]);
-    assert.equal(captured.payload.post_call.output_schema.properties.identity.properties.caregiver_name_matches.type, "boolean");
   } finally {
     for (const name of names) {
       if (previous[name] === undefined) delete process.env[name];
@@ -112,7 +112,7 @@ test("care-manager escalation requests include a post-call output schema", async
 
     assert.equal(payload.post_call.template_id, "manager-post-template");
     assert.deepEqual(payload.post_call.output_schema.required, [
-      "schema_version", "stage", "outcome", "escalation_message_delivered", "summary", "transcript_summary",
+      "schema_version", "stage", "outcome", "escalation_message_delivered", "attendance_confirmed", "reported_at", "callback_at", "summary", "transcript_summary",
     ]);
   } finally {
     for (const name of names) {
@@ -159,9 +159,36 @@ test("outbound calls use each use-case live and post-call template pair", async 
     });
     assert.equal(captured.url, "https://core.elvoryx.in/v1/calls/outbound");
     assert.equal(captured.body.live_agent.template_id, `${scenario.toLowerCase()}-live`);
+    assert.equal(captured.body.live_agent.language, "ta-IN");
     assert.equal(captured.body.post_call.template_id, `${scenario.toLowerCase()}-post`);
     assert.notEqual(captured.body.live_agent.template_id, captured.body.post_call.template_id);
     assert.equal(captured.options.headers["Idempotency-Key"], `attendance-${scenario}`);
+  }
+});
+
+test("outbound call language is sent as a supported BCP 47 live-agent language", async (t) => {
+  const names = ["CHIEFVOICE_TEMPLATE_CHECK_IN_LIVE_ID", "CHIEFVOICE_TEMPLATE_CHECK_IN_POST_CALL_ID"];
+  const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  t.after(() => names.forEach((name) => previous[name] === undefined ? delete process.env[name] : process.env[name] = previous[name]));
+  process.env.CHIEFVOICE_TEMPLATE_CHECK_IN_LIVE_ID = "check-in-live";
+  process.env.CHIEFVOICE_TEMPLATE_CHECK_IN_POST_CALL_ID = "check-in-post";
+
+  for (const [language, expected] of [["en", "en-US"], ["ta", "ta-IN"], ["ml", "ml-IN"], ["te", "te-IN"]]) {
+    let payload;
+    const client = createChiefVoiceClient({
+      baseUrl: "https://core.elvoryx.in",
+      apiKey: "test-key",
+      fetchImpl: async (_url, options) => {
+        payload = JSON.parse(options.body);
+        return { ok: true, status: 202, text: async () => JSON.stringify({ session_id: "accepted" }) };
+      },
+    });
+    await client.createOutboundCall({
+      to: "+919876543210", from: "+911234567890", sessionId: "attendance-1",
+      stage: "check_in", callAttemptId: `language-${language}`, context: { language }, templateScenario: "CHECK_IN",
+    });
+    assert.equal(payload.live_agent.language, expected);
+    assert.equal(payload.live_agent.context.language, language);
   }
 });
 
@@ -193,7 +220,7 @@ test("template validation failures retain status and a sanitized non-retryable r
     for (const [status, reason] of [
       [403, "selected template is not assigned to this API key, or the caller ID is not assigned"],
       [404, "selected template was not found or is disabled"],
-      [422, "outbound request was rejected; verify template kind, enabled state, and API-key assignment"],
+      [422, "wrong tenant"],
     ]) {
       const client = createChiefVoiceClient({
         baseUrl: "https://core.elvoryx.in", apiKey: "must-never-appear",

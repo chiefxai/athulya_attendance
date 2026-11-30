@@ -19,10 +19,10 @@ There is no Vobiz media bridge, local Gemini/Vertex runtime, local speech transc
 The client sends `POST /v1/calls/outbound` with bearer API-key authentication (`calls:write`) and an idempotency key. ChiefVoice immediately returns `202 Accepted` with `session_id` and the initial status; the worker persists them and does not wait for the call to finish. The request includes:
 
 - `channel: "phone"`, `destination`, `caller_id`, and `recording_allowed`
-- `live_agent.template_id` and per-call `context` (the configured scenario's live template only)
+- `live_agent.template_id`, BCP 47 `live_agent.language` (for example, `ta-IN`), and per-call `context` (the configured scenario's live template only)
 - `post_call.template_id`, per-call `context`, strict `output_schema`, the built-in time tool, `time_zone`, `time_format`, and `include_live_agent_context` (the corresponding post-call template only)
 
-The live and post-call prompts live in ChiefVoice reusable templates. The service selects a pair for each scenario: check-in, check-out, care-manager escalation, check-in/check-out retry, or check-in/check-out follow-up. It adds assignment, caregiver, patient, schedule, language, organization, attendance session, attempt, and stage context to each call, including the flat expected-name/address variables used by these templates.
+The live and post-call prompts live in ChiefVoice reusable templates. The service selects a pair for each scenario: check-in, check-out, care-manager escalation, check-in/check-out retry, or check-in/check-out follow-up. It sends the call language as `live_agent.language` (`en` → `en-US`, `ta` → `ta-IN`, `ml` → `ml-IN`, `te` → `te-IN`) and also keeps it in the structured per-call context. The service adds assignment, caregiver, patient, schedule, organization, attendance session, attempt, and stage context to each call, including the flat expected-name/address variables used by these templates.
 
 Admins can set an organization-specific webhook signing-secret override in **Settings → Calling settings**. It is encrypted with the credentials encryption key before storage, never returned to the browser, and selected for callbacks by the owning provider call ID. When no override is saved, the API uses `CHIEFVOICE_WEBHOOK_SECRET` from the server environment. Use **Use .env fallback** to remove the workspace override.
 

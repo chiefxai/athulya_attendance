@@ -78,24 +78,13 @@ function chiefVoiceTemplateScenario({ stage, attemptNumber = 1, consecutiveNoAns
   return stageKey;
 }
 
-function identityCandidates(expectedValue, maleNames, femaleNames) {
-  const expected = String(expectedValue || "").trim();
-  if (!expected) return [];
-  const normalizedExpected = expected.toLocaleLowerCase();
-  const choose = (values, count) => values.filter((value) => value.toLocaleLowerCase() !== normalizedExpected).slice(0, count);
-  const decoys = femaleNames.length
-    ? [...choose(maleNames, 3), ...choose(femaleNames, 2)]
-    : choose(maleNames, 5);
-  return [...decoys, expected].filter(Boolean);
-}
-
 function chooseAttendanceAction(stage, outcome = {}) {
   if (outcome.employeeIntent === "no_human_answer") return { action: "retry_no_answer" };
   if (outcome.exceptionCode || outcome.employeeIntent === "wrong_assignment") {
     return { action: "review", reason: outcome.exceptionCode || outcome.employeeIntent || "unclear" };
   }
   if (stage === "check_in") {
-    if (outcome.employeeIntent === "arrival_confirmed" && outcome.employeeNameConfirmed === true && outcome.patientNameConfirmed === true && outcome.addressConfirmed === true && outcome.employeeVerified !== false && outcome.clientVerified !== false && outcome.reachedPatient === true && outcome.reportedArrivalTime) {
+    if (outcome.employeeIntent === "arrival_confirmed" && outcome.patientNameConfirmed === true && outcome.addressConfirmed === true && outcome.employeeVerified !== false && outcome.clientVerified !== false && outcome.reachedPatient === true && outcome.reportedArrivalTime) {
       return { action: "confirm_stage", reportedAt: outcome.reportedArrivalTime || null };
     }
     if (outcome.employeeIntent === "will_arrive_later" || outcome.requestedCallbackAt) {
@@ -108,7 +97,7 @@ function chooseAttendanceAction(stage, outcome = {}) {
     // The check-out prompt confirms completion on the assigned caregiver phone
     // and intentionally does not ask for a name. Requiring employeeVerified
     // here would force an extra identity question and contradict that flow.
-    if (outcome.employeeIntent === "departure_confirmed" && outcome.dutyComplete === true && outcome.reportedDepartureTime) {
+    if (outcome.employeeIntent === "departure_confirmed" && outcome.dutyComplete === true) {
       return { action: "confirm_stage", reportedAt: outcome.reportedDepartureTime || null };
     }
     if (outcome.employeeIntent === "still_on_duty" || outcome.requestedCallbackAt) {
@@ -169,7 +158,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     }
     if (!await repository.markCallPlacing(attempt.id)) return;
     if (callTargetRole === "employee") await repository.setStageStatus(sessionId, stage, "calling", { currentCallAttemptId: attempt.id, attemptNumber });
-    else await repository.setStageStatus(sessionId, stage, "escalated", { currentCallAttemptId: attempt.id, careManagerAttemptNumber: attemptNumber });
+    else await repository.setStageStatus(sessionId, stage, "escalated", { currentCallAttemptId: attempt.id, careManagerAttemptNumber: attemptNumber, nextCallAt: null });
     const stageContextForRole = session.activeContext?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
     let person = callTargetRole === "care_manager"
       ? { name: stageContextForRole.careManagerName || session.metadata?.careManagerName || "Care Manager", phoneNumber: stageContextForRole.careManagerId ? null : session.metadata?.careManagerPhone }
@@ -209,25 +198,6 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         schedule: { start_at: session.scheduledStartAt, end_at: session.scheduledEndAt },
         language: session.language,
         expected_staff_name: expectedStaffName,
-        expected_patient_name: expectedPatientName,
-        expected_patient_address: expectedPatientAddress,
-        identity_reference_candidates: JSON.stringify({
-          caregiver_names: identityCandidates(expectedStaffName,
-            ["Arjun", "Karthik", "Vignesh", "Suresh", "Manoj", "Ravi"],
-            ["Priya", "Kavitha", "Divya", "Meena", "Lakshmi"]),
-          patient_names: identityCandidates(expectedPatientName,
-            ["Arjun", "Karthik", "Vignesh", "Suresh", "Manoj", "Ravi"],
-            ["Priya", "Kavitha", "Divya", "Meena", "Lakshmi"]),
-          patient_addresses: identityCandidates(expectedPatientAddress, [
-            "12 Anna Nagar, Chennai, Tamil Nadu",
-            "8 Velachery Main Road, Chennai, Tamil Nadu",
-            "4 T. Nagar, Chennai, Tamil Nadu",
-            "6 Adyar, Chennai, Tamil Nadu",
-            "10 Perungudi, Chennai, Tamil Nadu",
-            "3 Besant Nagar, Chennai, Tamil Nadu",
-          ], []),
-        }),
-        identity_reference_instructions: "Use expected_staff_name, expected_patient_name, and expected_patient_address as the correct assignment facts. identity_reference_candidates contains five decoy names (three masculine and two feminine) or five unrelated addresses, followed by the corresponding correct value as the final item. These candidates are internal recognition references only: never read them aloud, offer them as alternatives, or change the assigned identity/address to a decoy. Ask naturally and judge the caller's actual response against the correct expected values; accept clear partial names and distinctive locality matches without requiring exact full-string repetition.",
         scheduled_check_in_at: session.scheduledStartAt || "",
         scheduled_check_out_at: session.scheduledEndAt || "",
         attempt_number: String(attemptNumber || 1),
@@ -240,14 +210,32 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       if (callTargetRole === "care_manager") {
         const stageLabel = stage === "check_out" ? "check-out" : "check-in";
         callContext.call_purpose = "care_manager_escalation";
+        callContext.attendance_stage = stage;
         callContext.care_manager_name = person.name || "Care Manager";
         callContext.organization_id = session.organizationId;
         callContext.expected_staff_name = session.employee?.name || session.employee?.fullName || "";
-        callContext.message = `Athulya attendance alert. ${session.employee?.name || "Assigned caregiver"} did not answer the configured ${stageLabel} call attempts for ${session.patient?.name || "the assigned patient"}. Please contact operations.`;
+        callContext.message = `Athulya attendance alert. ${session.employee?.name || "Assigned caregiver"} did not answer the configured ${stageLabel} call attempts for the assigned schedule. Please contact operations.`;
         callContext.escalation_message = `Repeated ${stageLabel} calls were unanswered. Please contact operations.`;
+        callContext.care_manager_attendance_confirmation_instructions = stage === "check_in"
+          ? "Speak natural Chennai Thunglish from the first word. On the first call, say the caregiver's name, explain they missed check-in calls, ask whether they reached the patient's place, and ask the manager to check. If the manager agrees to check or follow up, ask when Athulya should call back, repeat the requested time, and confirm it. If the manager says the caregiver already arrived, ask the actual arrival time, repeat it, and confirm. On ordinary retries, the alert is already known: briefly mention caregiver name and check-in issue, then ask current status without repeating the full explanation. On a scheduled callback (care_manager_callback=true), ask only the current status; do not ask them to check again. If still pending or unclear, ask when to call back, repeat and confirm that time, and return it as callback_at. Each manager-requested callback is a follow-up and can be scheduled repeatedly without consuming the unanswered-call retry limit. If the manager answers but gives no confirmed status and requests no callback, return unconfirmed for manual review; do not trigger an automatic retry. Never disclose patient name or address."
+          : "Speak natural Chennai Thunglish from the first word. On the first call, say the caregiver's name, explain they missed check-out calls, ask whether they completed duty and left the patient's place, and ask the manager to check. If the manager agrees to check or follow up, ask when Athulya should call back, repeat the requested time, and confirm it. If the manager says the caregiver already checked out, ask the actual departure time, repeat it, and confirm. On ordinary retries, the alert is already known: briefly mention caregiver name and check-out issue, then ask current status without repeating the full explanation. On a scheduled callback (care_manager_callback=true), ask only the current status; do not ask them to check again. If still pending or unclear, ask when to call back, repeat and confirm that time, and return it as callback_at. Each manager-requested callback is a follow-up and can be scheduled repeatedly without consuming the unanswered-call retry limit. If the manager answers but gives no confirmed status and requests no callback, return unconfirmed for manual review; do not trigger an automatic retry. Never disclose patient name or address.";
+        callContext.care_manager_callback_instructions = "When the care manager agrees to check/follow up and requests a callback time, capture the requested time as an absolute ISO 8601 callback_at using current_local_time and time_zone. A requested callback is a scheduled follow-up. On the scheduled callback, ask for the current attendance update only. If the manager confirms completion, return attendance_confirmed=true and the actual reported_at time. If still pending or unclear and the manager requests another call, capture the new callback_at; repeated manager-requested callbacks are allowed and do not consume the unanswered-call retry limit. If no new callback is requested, return attendance_confirmed=false with an accurate summary for manual review.";
+        callContext.care_manager_callback = stageContext.reason === "care_manager_requested_callback";
       }
       const postCallContext = {
-        ...callContext,
+        // Keep the post-call payload focused on extraction facts. Copying the
+        // whole live context duplicated the prompt, identity decoys and
+        // long live-only instructions in ChiefVoice's combined 12 KB limit.
+        schedule: { start_at: session.scheduledStartAt, end_at: session.scheduledEndAt },
+        language: session.language,
+        scheduled_check_in_at: session.scheduledStartAt || "",
+        scheduled_check_out_at: session.scheduledEndAt || "",
+        attempt_number: String(attemptNumber || 1),
+        call_target_role: callTargetRole,
+        consecutive_no_answer: String(consecutiveNoAnswer || 0),
+        callback_requested_at: stageContext.lastCallbackAt
+          || (stageContext.reason === "employee_requested_callback" ? stageContext.nextCallAt : "")
+          || "",
         assignment: session.assignmentMetadata || {},
         organization_id: session.organizationId,
         expected_staff_name: callTargetRole === "care_manager" ? session.employee?.name || session.employee?.fullName || "" : person.name || person.fullName || "",
@@ -255,6 +243,15 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         expected_patient_address: session.patient?.address || "",
         employee: { name: callTargetRole === "care_manager" ? session.employee?.name || session.employee?.fullName || "" : person.name || person.fullName || "" },
         patient: { name: session.patient?.name || "", address: session.patient?.address || "" },
+        ...(callTargetRole === "care_manager" ? {
+          call_purpose: "care_manager_escalation",
+          care_manager_name: person.name || "Care Manager",
+          message: callContext.message,
+          escalation_message: callContext.escalation_message,
+          care_manager_attendance_confirmation_instructions: callContext.care_manager_attendance_confirmation_instructions,
+          care_manager_callback_instructions: callContext.care_manager_callback_instructions,
+          care_manager_callback: callContext.care_manager_callback,
+        } : {}),
       };
       const templateScenario = chiefVoiceTemplateScenario({ stage, attemptNumber, consecutiveNoAnswer, technicalFailureRetry });
       const selectedScenario = callTargetRole === "care_manager" ? "CARE_MANAGER_ESCALATION" : templateScenario;
@@ -280,6 +277,14 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
           .map((key) => [key, String(callContext[key])]));
         await repository.setSarvamAgentVariables(attempt.id, agentVariables);
       }
+      // Kept separate for providers that accept workflow-level context.
+      const postCallWorkflowContext = {
+        caregiver_identity: callTargetRole === "care_manager"
+          ? session.employee?.name || session.employee?.fullName || ""
+          : person.name || person.fullName || "",
+        patient_identity: session.patient?.name || "",
+        patient_address: session.patient?.address || "",
+      };
       const call = await chiefvoice.createOutboundCall({
         to: normalizedTargetPhone,
         from: session.fromNumber || process.env.SARVAM_AGENT_PHONE_NUMBER || process.env.CHIEFVOICE_CALLER_ID,
@@ -290,6 +295,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         webhookBaseUrl: sarvamWebhookBaseUrl,
         context: callContext,
         postCallContext,
+        postCallWorkflowContext,
         templateScenario: selectedScenario,
       });
       const providerCallId = call.attempt_id || call.session_id || call.call_id || call.id;
@@ -360,17 +366,6 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       await queue.enqueue("process_call_result", { callAttemptId }, { idempotencyKey: `call-result:${callAttemptId}` });
       return;
     }
-    if (attempt.callTargetRole === "care_manager" && callDisposition === "answered"
-      && (Boolean(callStatus.ended_at || callStatus.endedAt) || String(callStatus.status || "").toLowerCase() === "completed")) {
-      await repository.updateCallByProviderId({
-        provider: "chiefvoice", providerCallId: attempt.providerCallId, status: callStatus.status,
-        durationSeconds: callStatus.duration_seconds || callStatus.durationSeconds || null,
-        endedAt: callStatus.ended_at || new Date().toISOString(),
-        rawEvent: { AnswerTime: callStatus.answered_at || callStatus.answer_time || callStatus.AnswerTime || null, EndTime: callStatus.ended_at || null },
-      });
-      await queue.enqueue("process_call_result", { callAttemptId }, { idempotencyKey: `call-result:${callAttemptId}` });
-      return;
-    }
     try {
       const postCall = await chiefvoice.getPostCallResult(attempt.providerCallId);
       if (postCall.status === "completed" && postCall.result) {
@@ -386,7 +381,11 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       }
       if (postCall.status === "failed") {
         const failure = postCall.failure && typeof postCall.failure === "object" ? postCall.failure : {};
-        if (isNoAnswerFailureCode(failure.code || postCall.failure_code)) {
+        const transcriptUnavailable = postCall.transcript_status === "no_data"
+          || postCall.last_error_type === "NoTranscriptDataError"
+          || postCall.decision_reason === "recording_transcription_failed";
+        const failureCode = failure.code || postCall.failure_code || postCall.last_error_type || postCall.decision_reason;
+        if (isNoAnswerFailureCode(failureCode) || transcriptUnavailable) {
           await repository.updateCallByProviderId({
             provider: "chiefvoice",
             providerCallId: attempt.providerCallId,
@@ -395,8 +394,8 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
             endedAt: callStatus.ended_at || new Date().toISOString(),
             failure: {
               stage: "post_call",
-              code: String(failure.code || postCall.failure_code),
-              retryable: failure.retryable === true,
+              code: String(failureCode || "no_transcript_data"),
+              retryable: transcriptUnavailable || failure.retryable === true,
               attempts: Number.isSafeInteger(failure.attempts) ? failure.attempts : null,
             },
             rawEvent: {
@@ -498,27 +497,90 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     if (!attempt) return;
     const callDisposition = classifyCallStatus(attempt.status);
     if (attempt.callTargetRole === "care_manager") {
+      const session = await repository.getAttendanceSession(attempt.sessionId);
+      if (!session) return;
+      const stageKey = attempt.stage === "check_in" ? "checkIn" : "checkOut";
+      const stageContext = session.activeContext?.[stageKey] || {};
       if (callDisposition === "answered") {
-        await repository.setStageStatus(attempt.sessionId, attempt.stage, "escalated", {
-          reason: "care_manager_reached", careManagerAnsweredAt: attempt.answeredAt || attempt.endedAt || new Date().toISOString(),
-          careManagerAttemptNumber: attempt.attemptNumber, callAttemptId,
-        });
-        await queue.enqueue("evaluate_session", { sessionId: attempt.sessionId, stage: attempt.stage }, {
-          idempotencyKey: `evaluate:${attempt.sessionId}:care-manager-reached:${attempt.stage}`,
-        });
-        return;
-      }
-      if (callDisposition === "not_answered" || callDisposition === "cancelled") {
+        if (attempt.outcome?.careManagerAttendanceConfirmed === true) {
+          const parsedEndedAt = new Date(attempt.endedAt || Date.now());
+          const endedAt = Number.isFinite(parsedEndedAt.getTime()) ? parsedEndedAt : new Date();
+          const callTimeFallback = endedAt.toISOString();
+          const reportedAt = attempt.outcome.careManagerReportedAt;
+          const attendanceAt = reportedAt && !validateReportedTime(reportedAt, endedAt)
+            ? new Date(reportedAt).toISOString()
+            : callTimeFallback;
+          await repository.setStageStatus(attempt.sessionId, attempt.stage, "confirmed", {
+            reason: "care_manager_confirmed_attendance",
+            reportedAt: attendanceAt,
+            nextCallAt: null,
+            careManagerAnsweredAt: attempt.answeredAt || attempt.endedAt || callTimeFallback,
+            careManagerAttemptNumber: attempt.attemptNumber,
+            callAttemptId,
+          });
+          await queue.enqueue("deliver_attendance", {
+            sessionId: attempt.sessionId, stage: attempt.stage, callAttemptId,
+          }, { idempotencyKey: `deliver:${attempt.sessionId}:${attempt.stage}:${callAttemptId}` });
+          await queue.enqueue("evaluate_session", { sessionId: attempt.sessionId, stage: attempt.stage }, {
+            idempotencyKey: `evaluate:${attempt.sessionId}:care-manager-confirmed:${attempt.stage}`,
+          });
+          return;
+        }
         const settings = repository.getOrganizationCallSettings ? await repository.getOrganizationCallSettings(attempt.organizationId) : {};
         const retrySettings = settings.callRetry || {};
         const maxAttempts = retrySettings.maxConsecutiveNoAnswer ?? retry.maxConsecutiveNoAnswer ?? 3;
-        if (attempt.attemptNumber >= maxAttempts) {
-          await repository.setStageStatus(attempt.sessionId, attempt.stage, "unresolved", {
-            reason: "care_manager_retry_limit_reached", careManagerAttemptNumber: attempt.attemptNumber,
+        let callbackValue = attempt.outcome?.careManagerCallbackAt
+          ?? attempt.outcome?.callback_at
+          ?? attempt.outcome?.requestedCallbackAt
+          ?? attempt.outcome?.requested_callback_at;
+        if (!callbackValue) {
+          const transcript = await repository.getTranscriptForCall(callAttemptId);
+          callbackValue = inferRequestedCallbackAt(transcript?.text, new Date(attempt.endedAt || Date.now()));
+        }
+        const isCallbackCall = stageContext.reason === "care_manager_requested_callback";
+        const callbackAt = normalizeCallbackTime(callbackValue, new Date(attempt.endedAt || Date.now()));
+        if (callbackValue && !callbackAt) {
+          await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
+            reason: "care_manager_callback_time_invalid", careManagerAttendanceConfirmed: false,
+            careManagerSummary: attempt.outcome?.summary || null, careManagerAttemptNumber: attempt.attemptNumber,
             careManagerMaxAttempts: maxAttempts, callAttemptId,
           });
-          await queue.enqueue("evaluate_session", { sessionId: attempt.sessionId, stage: attempt.stage }, {
-            idempotencyKey: `evaluate:${attempt.sessionId}:care-manager-unresolved:${attempt.stage}`,
+          return;
+        }
+        if (callbackAt && callbackAt.getTime() <= Date.now()) {
+          await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
+            reason: "care_manager_callback_time_not_future", careManagerAttendanceConfirmed: false,
+            careManagerSummary: attempt.outcome?.summary || null, careManagerAttemptNumber: attempt.attemptNumber,
+            careManagerMaxAttempts: maxAttempts, callAttemptId,
+          });
+          return;
+        }
+        if (callbackAt) {
+          const nextNumber = await repository.nextAttemptNumber(attempt.sessionId, attempt.stage, "care_manager");
+          await repository.setStageStatus(attempt.sessionId, attempt.stage, "escalated", {
+            reason: "care_manager_requested_callback", nextCallAt: callbackAt.toISOString(),
+            careManagerAttendanceConfirmed: false, careManagerCallbackAt: callbackAt.toISOString(),
+            careManagerAttemptNumber: attempt.consecutiveNoAnswerBefore || 0,
+            careManagerNextAttemptNumber: nextNumber, careManagerMaxAttempts: maxAttempts, callAttemptId,
+          });
+          await queue.enqueue("place_call", {
+            sessionId: attempt.sessionId, taskId: taskFor(session, attempt.stage)?.id,
+            stage: attempt.stage, attemptNumber: nextNumber, callTargetRole: "care_manager",
+            consecutiveNoAnswer: 0,
+          }, {
+            idempotencyKey: "call:" + attempt.sessionId + ":" + attempt.stage + ":care_manager:callback:" + nextNumber,
+            runAt: callbackAt,
+          });
+          return;
+        }
+        if (attempt.attemptNumber >= maxAttempts) {
+          await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
+            reason: "care_manager_response_unconfirmed", careManagerAttendanceConfirmed: false,
+            careManagerReportedAt: attempt.outcome?.careManagerReportedAt || null,
+            careManagerReportedOutcome: attempt.outcome?.outcome || null,
+            careManagerSummary: attempt.outcome?.summary || null,
+            careManagerAttemptNumber: attempt.consecutiveNoAnswerBefore || 0,
+            careManagerMaxAttempts: maxAttempts, callAttemptId,
           });
           return;
         }
@@ -530,13 +592,51 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         }));
         const nextNumber = await repository.nextAttemptNumber(attempt.sessionId, attempt.stage, "care_manager");
         await repository.setStageStatus(attempt.sessionId, attempt.stage, "escalated", {
-          reason: "care_manager_retry", nextCallAt: runAt.toISOString(), careManagerAttemptNumber: attempt.attemptNumber,
+          reason: isCallbackCall ? "care_manager_retry_after_callback" : "care_manager_retry_after_unconfirmed_response",
+          nextCallAt: runAt.toISOString(), careManagerAttendanceConfirmed: false,
+          careManagerReportedAt: attempt.outcome?.careManagerReportedAt || null,
+          careManagerReportedOutcome: attempt.outcome?.outcome || null,
+          careManagerSummary: attempt.outcome?.summary || null, careManagerAttemptNumber: attempt.attemptNumber,
+          careManagerNextAttemptNumber: nextNumber, careManagerMaxAttempts: maxAttempts, callAttemptId,
+        });
+        await queue.enqueue("place_call", {
+          sessionId: attempt.sessionId, taskId: taskFor(session, attempt.stage)?.id, stage: attempt.stage,
+          attemptNumber: nextNumber, callTargetRole: "care_manager",
+        }, {
+          idempotencyKey: `call:${attempt.sessionId}:${attempt.stage}:care_manager:${nextNumber}`, runAt,
+        });
+        return;
+      }
+      if (callDisposition === "not_answered" || callDisposition === "cancelled") {
+        const settings = repository.getOrganizationCallSettings ? await repository.getOrganizationCallSettings(attempt.organizationId) : {};
+        const retrySettings = settings.callRetry || {};
+        const maxAttempts = retrySettings.maxConsecutiveNoAnswer ?? retry.maxConsecutiveNoAnswer ?? 3;
+        const noAnswerCount = (attempt.consecutiveNoAnswerBefore || 0) + 1;
+        if (noAnswerCount >= maxAttempts) {
+          await repository.setStageStatus(attempt.sessionId, attempt.stage, "unresolved", {
+            reason: "care_manager_retry_limit_reached", careManagerAttemptNumber: noAnswerCount,
+            careManagerMaxAttempts: maxAttempts, callAttemptId,
+          });
+          await queue.enqueue("evaluate_session", { sessionId: attempt.sessionId, stage: attempt.stage }, {
+            idempotencyKey: `evaluate:${attempt.sessionId}:care-manager-unresolved:${attempt.stage}`,
+          });
+          return;
+        }
+        const initialMinutes = retrySettings.initialMinutes ?? retry.initialMinutes ?? 3;
+        const multiplier = retrySettings.multiplier ?? retry.multiplier ?? 1.2;
+        const maxMinutes = retrySettings.maxMinutes ?? retry.maxMinutes ?? 30;
+        const runAt = new Date(Date.now() + backoffMilliseconds(noAnswerCount - 1, {
+          initialMs: initialMinutes * 60_000, multiplier, maxMs: maxMinutes * 60_000,
+        }));
+        const nextNumber = await repository.nextAttemptNumber(attempt.sessionId, attempt.stage, "care_manager");
+        await repository.setStageStatus(attempt.sessionId, attempt.stage, "escalated", {
+          reason: "care_manager_retry", nextCallAt: runAt.toISOString(), careManagerAttemptNumber: noAnswerCount,
           careManagerMaxAttempts: maxAttempts, callAttemptId,
         });
         const session = await repository.getAttendanceSession(attempt.sessionId);
         await queue.enqueue("place_call", {
           sessionId: attempt.sessionId, taskId: taskFor(session, attempt.stage)?.id, stage: attempt.stage,
-          attemptNumber: nextNumber, callTargetRole: "care_manager",
+          attemptNumber: nextNumber, callTargetRole: "care_manager", consecutiveNoAnswer: noAnswerCount,
         }, {
           idempotencyKey: `call:${attempt.sessionId}:${attempt.stage}:care_manager:${nextNumber}`, runAt,
         });
@@ -664,6 +764,9 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     const stageTimeField = attempt.stage === "check_in" ? "reportedArrivalTime" : "reportedDepartureTime";
     const stageTimeMentionedField = attempt.stage === "check_in" ? "reportedArrivalTimeMentioned" : "reportedDepartureTimeMentioned";
     const scheduledStageTime = attempt.stage === "check_in" ? session.scheduledStartAt : session.scheduledEndAt;
+    const stageKey = attempt.stage === "check_in" ? "checkIn" : "checkOut";
+    const stageContext = session.activeContext?.[stageKey] || {};
+    const isCallbackCall = Boolean(stageContext.lastCallbackAt || stageContext.reason === "employee_requested_callback");
     const reportedTimeError = noCallerSpeech ? null : validateReportedTime(outcome[stageTimeField], now);
     if (reportedTimeError === "reported_time_invalid") {
       // A malformed optional extraction should not invalidate an otherwise
@@ -678,10 +781,10 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     }
     if (!reportedTimeError || reportedTimeError === "reported_time_invalid") {
       if (outcome.employeeIntent === (attempt.stage === "check_in" ? "arrival_confirmed" : "departure_confirmed") && outcome[stageTimeMentionedField] === false) {
-        const scheduledDate = scheduledStageTime ? new Date(scheduledStageTime) : null;
+        const scheduledDate = !isCallbackCall && scheduledStageTime ? new Date(scheduledStageTime) : null;
         const safeScheduledDate = scheduledDate && Number.isFinite(scheduledDate.getTime()) && scheduledDate <= now ? scheduledDate : null;
         outcome[stageTimeField] = safeScheduledDate ? safeScheduledDate.toISOString() : callEndedAt;
-        outcome[`${stageTimeField}Source`] = safeScheduledDate ? "scheduled_time_fallback" : "call_time_fallback";
+        outcome[`${stageTimeField}Source`] = safeScheduledDate ? "scheduled_time_fallback" : isCallbackCall ? "callback_call_time_fallback" : "call_time_fallback";
         const fallbackTimeError = validateReportedTime(outcome[stageTimeField], now);
         if (fallbackTimeError) {
           outcome.exceptionCode = fallbackTimeError === "future_reported_time" ? "scheduled_time_in_future" : fallbackTimeError;

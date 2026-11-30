@@ -5,7 +5,7 @@ import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded
 import PendingActionsRoundedIcon from "@mui/icons-material/PendingActionsRounded";
 import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
-import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchSessionArtifacts, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
+import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchCallingSettings, fetchSessionArtifacts, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
 import { MetricCard, PageHeader, StatusChip, OperationsTable } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
 
@@ -16,6 +16,23 @@ function todayInIndia() {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
   const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
   return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function attendanceTimeOnScheduleDate(dateValue: string | null | undefined, timeValue: string | null | undefined) {
+  const date = String(dateValue || "").slice(0, 10);
+  const time = String(timeValue || "").slice(0, 5);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) return null;
+  const instant = new Date(`${date}T${time}:00+05:30`);
+  return Number.isNaN(instant.getTime()) ? null : instant;
+}
+
+function currentTimeInIndia() {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(new Date());
 }
 
 function serviceDateBounds(date: string) {
@@ -126,7 +143,7 @@ function compactScheduleTime(value: string, scheduleDate: string | null | undefi
   return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(date);
 }
 
-function localStageHint(records: AttendanceRecord[], stage: "checkIn" | "checkOut", scheduleDate: string | null | undefined) {
+function localStageHint(records: AttendanceRecord[], stage: "checkIn" | "checkOut", scheduleDate: string | null | undefined, retryLimit?: number) {
   const candidates = records.map((record) => ({ record, value: record[stage], reason: record.stageReasons[stage] }));
   // A schedule can have multiple attendance sessions over time. Prefer the
   // most recently updated stage so an old `calling` session cannot mask a
@@ -141,13 +158,22 @@ function localStageHint(records: AttendanceRecord[], stage: "checkIn" | "checkOu
   if (current.value.status === "processing") return "Processing call";
   if (["review", "not_answered", "missed"].includes(current.value.status)) return "Needs review";
   if (current.value.status === "retry" || (current.value.status === "follow_up" && current.reason !== "employee_requested_callback")) {
-    return current.value.nextCallAt ? `Retry · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : "Retry scheduled";
+    const attempt = current.record[stage === "checkIn" ? "checkInAttemptCount" : "checkOutAttemptCount"] + 1;
+    const count = retryLimit ? ` · attempt ${attempt} of ${retryLimit}` : ` · attempt ${attempt}`;
+    return `Retry${count}${current.value.nextCallAt ? ` · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : " scheduled"}`;
   }
   if (current.value.status === "follow_up") {
     return current.value.nextCallAt ? `Callback · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : "Callback requested";
   }
   if (current.value.status === "escalated") {
-    return current.value.nextCallAt ? `Care manager · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : "Care manager follow-up";
+    if (current.reason === "care_manager_requested_callback") {
+      return `Care manager follow-up${current.value.nextCallAt ? ` · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : ""}`;
+    }
+    const storedAttempt = current.value.careManagerAttemptNumber || 0;
+    const attempt = current.value.nextCallAt ? storedAttempt + 1 : Math.max(storedAttempt, 1);
+    const limit = current.value.careManagerMaxAttempts || retryLimit;
+    const count = limit ? ` · ${attempt} of ${limit}` : ` · ${attempt}`;
+    return `Care manager retry${count}${current.value.nextCallAt ? ` · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : ""}`;
   }
   if (current.value.status === "unresolved") return "Manual follow-up needed";
   return null;
@@ -177,7 +203,7 @@ function dateTimeLabel(value: string | null | undefined) {
   }).format(date);
 }
 
-function AttendanceStage({ records, stage, scheduleDate, scheduledTime, emptyLabel, canAssessCall, onReviewClick }: { records: AttendanceRecord[]; stage: "checkIn" | "checkOut"; scheduleDate: string | null; scheduledTime: string | null | undefined; emptyLabel: string; canAssessCall: boolean; onReviewClick?: (sessionId: string, stage: "check_in" | "check_out") => void }) {
+function AttendanceStage({ records, stage, scheduleDate, scheduledTime, emptyLabel, canAssessCall, retryLimit, onReviewClick }: { records: AttendanceRecord[]; stage: "checkIn" | "checkOut"; scheduleDate: string | null; scheduledTime: string | null | undefined; emptyLabel: string; canAssessCall: boolean; retryLimit?: number; onReviewClick?: (sessionId: string, stage: "check_in" | "check_out") => void }) {
   const dueAt = scheduledInstant(scheduleDate, scheduledTime);
   const overdue = Boolean(dueAt && dueAt.getTime() <= Date.now());
   const stageName = stage === "checkIn" ? "Checked In" : "Completed";
@@ -211,18 +237,18 @@ function AttendanceStage({ records, stage, scheduleDate, scheduledTime, emptyLab
         : ["follow_up", "retry", "escalated"].includes(stageStatus.status) && stageStatus.nextCallAt
           ? stageStatus.nextCallAt
           : scheduledTime;
-      const hint = localStageHint([record], stage, scheduleDate);
+      const hint = localStageHint([record], stage, scheduleDate, retryLimit);
       return <Stack key={record.sessionId} spacing={0.35} alignItems="flex-start">
         {records.length > 1 && <Typography variant="caption" color="text.secondary">{record.employee.name}</Typography>}
         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="nowrap">
           <Typography variant="body2" color={stageStatus.status === "confirmed" ? "text.primary" : displayTime ? "text.secondary" : "text.disabled"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
             {displayTime ? scheduleClock(displayTime) : emptyLabel}
           </Typography>
-          {["review", "unresolved", "not_answered", "missed"].includes(stageStatus.status)
-            ? <Chip size="small" color="error" label="Review" clickable onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
+          {["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
+            ? <Chip size="small" color={stageStatus.status === "escalated" ? "warning" : "error"} label={stageStatus.status === "escalated" ? "Escalation" : "Review"} clickable onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
             : <StatusChip compact status={displayStatus} />}
         </Stack>
-        {hint && <Typography variant="caption" color={hint.includes("follow-up") ? "error.main" : "text.secondary"} sx={{ fontSize: 11, lineHeight: 1.2 }}>{hint}</Typography>}
+        {hint && <Typography variant="caption" color={hint.startsWith("Retry") ? "error.main" : hint.startsWith("Care manager") ? "warning.dark" : hint.includes("follow-up") ? "error.main" : "text.secondary"} sx={{ fontSize: 11, lineHeight: 1.2 }}>{hint}</Typography>}
       </Stack>;
     })}
   </Stack>;
@@ -235,15 +261,19 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const [sortBy, setSortBy] = useState<ScheduleSort>("check_in_descending");
   const [selectedSchedule, setSelectedSchedule] = useState<AthulyaSchedule | null>(null);
   const [reviewFocus, setReviewFocus] = useState<{ sessionId: string; stage: "check_in" | "check_out" } | null>(null);
-  const [reviewActualAt, setReviewActualAt] = useState("");
+  const [reviewActualTime, setReviewActualAt] = useState("");
   const [reviewMessage, setReviewMessage] = useState<{ severity: "success" | "error"; text: string } | null>(null);
   const queryClient = useQueryClient();
   const reviewDecision = useMutation({
     mutationFn: (action: "approve" | "cancel") => {
       if (!reviewFocus) throw new Error("Select an attendance stage to review.");
+      const actualAt = action === "approve"
+        ? attendanceTimeOnScheduleDate(selectedSchedule?.date, reviewActualTime)
+        : null;
+      if (action === "approve" && !actualAt) throw new Error("Select a valid attendance time.");
       return submitAttendanceReviewDecision(reviewFocus.sessionId, {
         action, stage: reviewFocus.stage,
-        ...(action === "approve" ? { actualAt: new Date(reviewActualAt).toISOString() } : {}),
+        ...(actualAt ? { actualAt: actualAt.toISOString() } : {}),
       });
     },
     onSuccess: async (_result, action) => {
@@ -274,6 +304,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     queryFn: () => fetchAttendance({ limit: 500 }),
     refetchInterval: 15_000,
   });
+  const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, staleTime: 60_000 });
   const scheduleAttendance = useQuery({
     queryKey: ["attendance", "schedule-detail", selectedSchedule?.id],
     enabled: Boolean(selectedSchedule),
@@ -377,8 +408,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
               <TableCell>{schedule.patient.name || "—"}</TableCell>
               <TableCell>{schedule.caregivers.map((caregiver) => caregiver.name || caregiver.phone).join(", ") || "—"}</TableCell>
               <TableCell>{schedule.service || "—"}</TableCell>
-              <TableCell><AttendanceStage records={localTasks} stage="checkIn" scheduleDate={schedule.date} scheduledTime={schedule.startTime} canAssessCall={attendance.isSuccess} emptyLabel={attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—"} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(""); setReviewMessage(null); }} /></TableCell>
-              <TableCell><AttendanceStage records={localTasks} stage="checkOut" scheduleDate={schedule.date} scheduledTime={schedule.endTime} canAssessCall={attendance.isSuccess} emptyLabel={attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—"} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(""); setReviewMessage(null); }} /></TableCell>
+              <TableCell><AttendanceStage records={localTasks} stage="checkIn" scheduleDate={schedule.date} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—"} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} /></TableCell>
+              <TableCell><AttendanceStage records={localTasks} stage="checkOut" scheduleDate={schedule.date} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—"} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} /></TableCell>
               <TableCell><StatusChip compact status={status} /></TableCell>
               <TableCell><Button size="small" onClick={() => setSelectedSchedule(schedule)}>Details</Button></TableCell>
             </TableRow>)}
@@ -424,9 +455,12 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   {transcript?.text && <Box sx={{ p: 1.25, bgcolor: "#f6f8f7", borderRadius: 1.5 }}><Typography variant="caption" fontWeight={750}>TRANSCRIPT</Typography><Typography variant="body2" sx={{ whiteSpace: "pre-wrap", mt: 0.5 }}>{transcript.text}</Typography></Box>}
                 </Stack>}
                 {reviewMessage && <Alert severity={reviewMessage.severity} sx={{ mb: 1.25 }}>{reviewMessage.text}</Alert>}
-                <TextField size="small" type="datetime-local" label="Actual attendance time" value={reviewActualAt} onChange={(event) => setReviewActualAt(event.target.value)} InputLabelProps={{ shrink: true }} helperText="Required to mark this stage completed." sx={{ mb: 1.25, width: { xs: "100%", sm: 330 } }} />
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 1.25 }}>
+                  <TextField size="small" type="date" label="Schedule date" value={selectedSchedule.date?.slice(0, 10) || ""} disabled InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 } }} />
+                  <TextField size="small" type="time" label="Actual attendance time" value={reviewActualTime} onChange={(event) => setReviewActualAt(event.target.value)} inputProps={{ step: 60 }} InputLabelProps={{ shrink: true }} helperText="Date is fixed to the schedule. Enter the confirmed time." sx={{ width: { xs: "100%", sm: 230 } }} />
+                </Stack>
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-                  <Button variant="contained" color="success" disabled={!attempt || reviewDecision.isPending || !reviewActualAt || !Number.isFinite(new Date(reviewActualAt).getTime())} onClick={() => reviewDecision.mutate("approve")}>Mark stage completed</Button>
+                  <Button variant="contained" color="success" disabled={!attempt || reviewDecision.isPending || !attendanceTimeOnScheduleDate(selectedSchedule.date, reviewActualTime)} onClick={() => reviewDecision.mutate("approve")}>{record[reviewFocus.stage === "check_in" ? "checkIn" : "checkOut"].status === "escalated" ? "Mark escalation done" : "Mark stage completed"}</Button>
                   <Button variant="outlined" color="error" disabled={reviewDecision.isPending} onClick={() => reviewDecision.mutate("cancel")}>Cancel duty</Button>
                 </Stack>
               </Card>;

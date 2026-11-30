@@ -16,6 +16,7 @@ async function main() {
   runtime.pool.on("error", (error) => console.error("[attendance-worker] postgres pool error", error.message));
   console.log(`[attendance-worker] started ${worker.workerIds.length} consumers`);
 
+
   async function shutdown(signal) {
     if (stopping) return;
     stopping = true;

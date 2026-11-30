@@ -6,7 +6,6 @@ import { AppBar, Avatar, Box, Divider, Drawer, IconButton, List, ListItemButton,
 import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
 import MenuRoundedIcon from "@mui/icons-material/MenuRounded";
 import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
-import HeadsetMicRoundedIcon from "@mui/icons-material/HeadsetMicRounded";
 import PersonSearchRoundedIcon from "@mui/icons-material/PersonSearchRounded";
 import ElderlyRoundedIcon from "@mui/icons-material/ElderlyRounded";
 import SettingsRoundedIcon from "@mui/icons-material/SettingsRounded";
@@ -17,7 +16,6 @@ import LockResetRoundedIcon from "@mui/icons-material/LockResetRounded";
 import ScienceRoundedIcon from "@mui/icons-material/ScienceRounded";
 import { ApiAccessPage } from "./pages/ApiAccessPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { CallCenterPage } from "./pages/CallCenterPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { StaffRecordsPage } from "./pages/StaffRecordsPage";
 import { PatientRecordsPage } from "./pages/PatientRecordsPage";
@@ -39,7 +37,6 @@ const navigation: Array<{ label: string; path: string; icon: ReactNode; adminOnl
   { label: "Patients", path: "/patients", icon: <ElderlyRoundedIcon /> },
   { label: "Schedule & Attendance", path: "/attendance", icon: <FactCheckRoundedIcon /> },
   { label: "Mock schedules", path: "/mock-schedules", icon: <ScienceRoundedIcon />, adminOnly: true, mockOnly: true },
-  { label: "Attendance calls", path: "/call-center", icon: <HeadsetMicRoundedIcon /> },
 ];
 
 function App() {
@@ -88,11 +85,11 @@ function App() {
           <ListItemIcon sx={{ minWidth: 38, color: settingsSectionOpen ? "primary.main" : "inherit" }}><SettingsRoundedIcon /></ListItemIcon>
           <ListItemText primary="Settings" primaryTypographyProps={{ fontSize: 14, fontWeight: 650 }} />
         </ListItemButton>}
-        <ListItemButton component={NavLink} to="/api-access" onClick={() => setMobileOpen(false)}
+        {user?.role === "admin" && <ListItemButton component={NavLink} to="/api-access" onClick={() => setMobileOpen(false)}
           sx={{ borderRadius: 2.5, mb: 0.5, py: 1.15, color: "text.secondary", "&.active": { color: "primary.dark", bgcolor: "#eaf3ef", "& .MuiListItemIcon-root": { color: "primary.main" } } }}>
           <ListItemIcon sx={{ minWidth: 38, color: "inherit" }}><MenuBookRoundedIcon /></ListItemIcon>
           <ListItemText primary="API documentation" primaryTypographyProps={{ fontSize: 14, fontWeight: 650 }} />
-        </ListItemButton>
+        </ListItemButton>}
       </List>
       <Box sx={{ flexGrow: 1 }} />
       <Divider sx={{ my: 2 }} />
@@ -129,7 +126,7 @@ function App() {
           <Route path="/mock-schedules" element={user.role === "admin" && mockSchedulesEnabled ? <MockSchedulesPage /> : <Navigate to="/settings" replace />} />
           <Route path="/scheduled-calls" element={user.role === "admin" ? <ScheduledCallsPage /> : <Navigate to="/" replace />} />
           <Route path="/schedules" element={<AttendanceSchedulesPage userRole={user.role} />} />
-          <Route path="/call-center" element={<CallCenterPage canEditPrompts={user.role === "admin"} />} />
+          <Route path="/call-center" element={<Navigate to="/attendance" replace />} />
           <Route path="/reports" element={<Navigate to="/" replace />} />
           <Route path="/staff" element={<StaffRecordsPage />} />
           <Route path="/patients" element={<PatientRecordsPage />} />
@@ -139,7 +136,7 @@ function App() {
           <Route path="/settings/calling" element={user.role === "admin" ? <SettingsPage section="calling" /> : <Navigate to="/" replace />} />
           <Route path="/settings/api" element={user.role === "admin" ? <SettingsPage section="api" /> : <Navigate to="/" replace />} />
           <Route path="/settings/athulya" element={user.role === "admin" ? <SettingsPage section="athulya" /> : <Navigate to="/" replace />} />
-          <Route path="/api-access" element={<ApiAccessPage section="docs" />} />
+          <Route path="/api-access" element={user.role === "admin" ? <ApiAccessPage section="docs" /> : <Navigate to="/" replace />} />
           <Route path="*" element={<OverviewPage />} />
         </Routes>
         </PageHeaderTargetContext.Provider>

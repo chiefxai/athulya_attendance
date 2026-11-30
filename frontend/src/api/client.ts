@@ -379,14 +379,16 @@ export interface AttendanceRecord {
   patient: { id: string | null; name: string };
   scheduledStartAt: string;
   scheduledEndAt: string;
-  checkIn: { status: string; reportedAt: string | null; nextCallAt: string | null };
-  checkOut: { status: string; reportedAt: string | null; nextCallAt: string | null };
+  checkIn: { status: string; reportedAt: string | null; nextCallAt: string | null; nextCallReason?: string | null; careManagerNextAttemptNumber?: number; careManagerAttemptNumber?: number; careManagerMaxAttempts?: number };
+  checkOut: { status: string; reportedAt: string | null; nextCallAt: string | null; careManagerAttemptNumber?: number; careManagerMaxAttempts?: number };
   stageReasons: { checkIn: string | null; checkOut: string | null };
   sessionStatus: string;
   backendDeliveryStatus: string;
   callAttemptCount: number;
   checkInAttemptCount: number;
   checkOutAttemptCount: number;
+  checkInCareManagerAttemptCount: number;
+  checkOutCareManagerAttemptCount: number;
   metadata: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -409,18 +411,6 @@ export interface CallingSettings {
   chiefvoiceApiKeyEnvironmentConfigured: boolean;
   chiefvoiceApiKeySource: "settings" | "environment" | "missing";
   source: { defaultFromNumber: "settings" | "environment"; lateScheduleGraceMinutes: "settings" | "environment"; retry: "settings" | "environment" };
-}
-
-export interface CallPromptScenario {
-  id: string;
-  label: string;
-  live: string;
-  post: string;
-}
-
-export interface CallPromptsResponse {
-  scenarios: CallPromptScenario[];
-  defaults?: Record<string, { live: string; post: string }>;
 }
 
 export type CallingSettingsUpdate = Omit<CallingSettings, "source" | "webhookSecretConfigured" | "webhookSecretEnvironmentConfigured" | "webhookSecretSource" | "chiefvoiceApiKeyConfigured" | "chiefvoiceApiKeyEnvironmentConfigured" | "chiefvoiceApiKeySource">
@@ -585,16 +575,6 @@ export async function saveCallingSettings(settings: CallingSettingsUpdate) {
 
 export async function resetCallingSettings() {
   const response = await api.post<CallingSettings>("/settings/calling/reset");
-  return response.data;
-}
-
-export async function fetchCallPrompts() {
-  const response = await api.get<CallPromptsResponse>("/settings/call-prompts");
-  return response.data;
-}
-
-export async function saveCallPrompts(prompts: Record<string, { live: string; post: string }>) {
-  const response = await api.put<CallPromptsResponse>("/settings/call-prompts", { prompts });
   return response.data;
 }
 

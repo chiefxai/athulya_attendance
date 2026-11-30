@@ -8,7 +8,6 @@ const { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAt
 const { verifyChiefVoiceSignature, normalizeChiefVoiceWebhook, normalizeChiefVoiceFailureWebhook } = require("../infrastructure/integrations/chiefvoice-webhook");
 const { normalizeSarvamWebhook } = require("../infrastructure/integrations/sarvam-webhook");
 const { processChiefVoiceResult, processChiefVoiceFailure } = require("../domain/attendance/chiefvoice-result");
-const { CALL_PROMPT_SCENARIOS, DEFAULT_CALL_PROMPTS, normalizeCallPrompts } = require("../domain/attendance/call-prompts");
 
 function createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler = null }) {
   if (!express?.Router) throw new Error("An Express-compatible module is required");
@@ -792,41 +791,6 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     } catch (error) { fail(res, error); }
   });
 
-  router.get("/settings/call-prompts", async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    try {
-      const settings = await repository.getOrganizationCallSettings(org(req));
-      const prompts = normalizeCallPrompts(settings.callPrompts);
-      res.set("Cache-Control", "private, no-store").json({
-        scenarios: CALL_PROMPT_SCENARIOS.map(({ id, label }) => ({ id, label, ...prompts[id] })),
-        defaults: DEFAULT_CALL_PROMPTS,
-      });
-    } catch (error) { fail(res, error); }
-  });
-
-  router.put("/settings/call-prompts", async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    try {
-      const incoming = req.body?.prompts;
-      if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) {
-        return res.status(400).json({ error: "prompts must be an object keyed by scenario." });
-      }
-      for (const { id } of CALL_PROMPT_SCENARIOS) {
-        const prompt = incoming[id];
-        if (!prompt || typeof prompt.live !== "string" || typeof prompt.post !== "string") {
-          return res.status(400).json({ error: `Both live and post-call prompts are required for ${id}.` });
-        }
-        if (prompt.live.trim().length < 10 || prompt.post.trim().length < 10 || prompt.live.length > 12000 || prompt.post.length > 12000) {
-          return res.status(400).json({ error: `Prompts for ${id} must be 10–12,000 characters.` });
-        }
-      }
-      const normalized = normalizeCallPrompts(incoming);
-      const settings = await repository.getOrganizationCallSettings(org(req));
-      await repository.saveOrganizationCallSettings(org(req), { ...settings, callPrompts: normalized });
-      res.json({ scenarios: CALL_PROMPT_SCENARIOS.map(({ id, label }) => ({ id, label, ...normalized[id] })) });
-    } catch (error) { fail(res, error); }
-  });
-
   router.post("/assignments", async (req, res) => {
     try {
       const organizationId = org(req);
@@ -997,7 +961,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       if (!["approve", "cancel"].includes(action)) return res.status(400).json({ error: "Choose approve or cancel." });
       if (!["check_in", "check_out"].includes(stage)) return res.status(400).json({ error: "Choose a check-in or check-out stage." });
       const stageStatus = stage === "check_in" ? session.checkInStatus : session.checkOutStatus;
-      if (action !== "cancel" && !["review", "unresolved", "not_answered", "missed"].includes(stageStatus)) {
+      if (action !== "cancel" && !["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus)) {
         return res.status(409).json({ error: "This stage is no longer waiting for a care manager decision." });
       }
 
