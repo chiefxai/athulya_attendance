@@ -24,8 +24,8 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
   };
   const validateScheduledTickToken = (req) => {
     const expected = Buffer.from(process.env.EVENTBRIDGE_SCHEDULER_TOKEN || "");
-    const match = /^Bearer\s+(.+)$/i.exec(String(req.get("x-eventbridge-token") || ""));
-    const supplied = Buffer.from(match?.[1] || "");
+    const header = String(req.get("x-eventbridge-token") || "");
+    const supplied = Buffer.from(header.slice(0, 7).toLowerCase() === "bearer " ? header.slice(7).trim() : "");
     return expected.length >= 32 && expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
   };
   router.use(async (req, res, next) => {
@@ -73,9 +73,10 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       }
 
       const serviceKey = String(req.get("x-api-key") || "").trim();
-      const bearer = /^Bearer\s+(.+)$/i.exec(String(req.get("authorization") || ""));
-      const presentedKey = serviceKey || bearer?.[1];
+      const authorization = String(req.get("authorization") || "");
+      const presentedKey = serviceKey || (authorization.slice(0, 7).toLowerCase() === "bearer " ? authorization.slice(7).trim() : "");
       if (!presentedKey) return res.status(401).json({ error: "Sign in or provide a service API key." });
+      // codeql[js/insufficient-password-hash] API keys are random 256-bit tokens; account passwords use scrypt.
       const keyHash = crypto.createHash("sha256").update(presentedKey).digest("hex");
       const organizationId = await repository.resolveApiKey(keyHash);
       if (!organizationId) return res.status(401).json({ error: "API key is invalid or revoked" });

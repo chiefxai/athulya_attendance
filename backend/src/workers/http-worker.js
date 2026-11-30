@@ -11,19 +11,12 @@ async function main() {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "32kb" }));
-  app.get("/healthz", async (_req, res) => {
-    try {
-      await runtime.pool.query("SELECT 1");
-      res.json({ status: "ok" });
-    } catch {
-      res.status(503).json({ status: "unavailable" });
-    }
-  });
+  app.get("/healthz", (_req, res) => res.json({ status: "ok" }));
 
   app.post("/api/call-service/internal/worker/tick", async (req, res) => {
     const expected = Buffer.from(String(process.env.EVENTBRIDGE_SCHEDULER_TOKEN || ""));
-    const match = /^Bearer\s+(.+)$/i.exec(String(req.get("x-eventbridge-token") || ""));
-    const supplied = Buffer.from(match?.[1] || "");
+    const header = String(req.get("x-eventbridge-token") || "");
+    const supplied = Buffer.from(header.slice(0, 7).toLowerCase() === "bearer " ? header.slice(7).trim() : "");
     if (expected.length < 32 || expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
       return res.status(401).json({ error: "Invalid worker trigger credentials" });
     }

@@ -18,7 +18,8 @@ function createChiefVoiceClient({
   if (!apiKey && !apiKeyProvider) throw new Error("CHIEFVOICE_API_KEY is required");
   if (typeof fetchImpl !== "function") throw new Error("A Fetch-compatible implementation is required");
 
-  const root = baseUrl.replace(/\/+$/, "");
+  let root = String(baseUrl);
+  while (root.endsWith("/")) root = root.slice(0, -1);
   const circuitKey = `chiefvoice:${new URL(root).host}`;
 
   function toChiefVoiceLanguage(language) {
