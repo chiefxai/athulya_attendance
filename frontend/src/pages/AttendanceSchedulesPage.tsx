@@ -5,7 +5,8 @@ import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded
 import PendingActionsRoundedIcon from "@mui/icons-material/PendingActionsRounded";
 import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
-import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchCallingSettings, fetchSessionArtifacts, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
+import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
+import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchAthulyaSyncRuns, fetchCallingSettings, fetchSessionArtifacts, startAthulyaSync, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
 import { MetricCard, PageHeader, StatusChip, OperationsTable } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
 
@@ -291,6 +292,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const [reviewFocus, setReviewFocus] = useState<{ sessionId: string; stage: "check_in" | "check_out" } | null>(null);
   const [reviewActualTime, setReviewActualAt] = useState("");
   const [reviewMessage, setReviewMessage] = useState<{ severity: "success" | "error"; text: string } | null>(null);
+  const [scheduleSyncNotice, setScheduleSyncNotice] = useState<{ severity: "info" | "success" | "error"; text: string } | null>(null);
+  const [activeScheduleSync, setActiveScheduleSync] = useState<{ runId: string; date: string } | null>(null);
   const queryClient = useQueryClient();
   const reviewDecision = useMutation({
     mutationFn: (action: "approve" | "cancel") => {
@@ -320,6 +323,34 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate }),
     refetchInterval: 30_000,
   });
+  const syncRuns = useQuery({
+    queryKey: ["athulya-sync-runs"],
+    queryFn: fetchAthulyaSyncRuns,
+    enabled: isAdmin && Boolean(activeScheduleSync),
+    refetchInterval: activeScheduleSync ? 2_000 : false,
+    retry: false,
+  });
+  const activeScheduleSyncRun = syncRuns.data?.find((run) => run.id === activeScheduleSync?.runId);
+  const scheduleSync = useMutation({
+    mutationFn: () => startAthulyaSync({ scheduleDate: selectedDate }),
+    onMutate: () => setScheduleSyncNotice(null),
+    onSuccess: ({ runId, scheduleDate }) => {
+      setActiveScheduleSync({ runId, date: scheduleDate });
+      setScheduleSyncNotice({ severity: "info", text: "Schedule refresh started for " + scheduleDate + "." });
+    },
+    onError: (error: any) => setScheduleSyncNotice({ severity: "error", text: error?.response?.data?.error || error.message || "Could not refresh schedules." }),
+  });
+  useEffect(() => {
+    if (!activeScheduleSync || !activeScheduleSyncRun || activeScheduleSyncRun.status === "running") return;
+    setScheduleSyncNotice(activeScheduleSyncRun.status === "succeeded"
+      ? { severity: "success", text: "Schedule refresh completed. " + activeScheduleSyncRun.recordsUpserted + " schedules updated." }
+      : { severity: "error", text: activeScheduleSyncRun.errorMessage || "Schedule refresh failed." });
+    void Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["athulya-schedules", activeScheduleSync.date] }),
+      queryClient.invalidateQueries({ queryKey: ["attendance"] }),
+    ]);
+    setActiveScheduleSync(null);
+  }, [activeScheduleSync, activeScheduleSyncRun, queryClient]);
   const submissionQuery = useQuery({
     queryKey: ["athulya-attendance-submissions", selectedDate],
     queryFn: () => fetchAthulyaAttendanceSubmissions({ ...serviceDateBounds(selectedDate), limit: 500 }),
@@ -422,8 +453,14 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       {schedules.isError && <Alert severity="error" sx={{ m: 2 }}>Scheduled duties could not be loaded.</Alert>}
       {attendance.isError && <Alert severity="warning" sx={{ m: 2 }}>Attendance updates could not be loaded.</Alert>}
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ xs: "stretch", sm: "center" }} sx={{ p: { xs: 1.25, sm: 2 }, borderBottom: "1px solid #e8edf3", flexShrink: 0 }}>
-        <Stack spacing={0.35} alignItems={{ xs: "flex-start", sm: "flex-end" }}><Chip label={`${schedulesData.length} patient schedules`} variant="outlined" /><Typography variant="caption" color="text.secondary">One schedule can include several caregivers</Typography></Stack>
+        <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-start" flexWrap="wrap" useFlexGap sx={{ width: "100%" }}>
+          <Chip label={schedulesData.length.toLocaleString() + " patient schedules"} variant="outlined" />
+          {isAdmin && <Button size="small" variant="outlined" startIcon={<SyncRoundedIcon />} aria-label="Resync schedules for selected date" disabled={scheduleSync.isPending || Boolean(activeScheduleSync)} onClick={() => scheduleSync.mutate()}>
+            {scheduleSync.isPending ? "Starting…" : activeScheduleSync ? "Syncing…" : "Refresh"}
+          </Button>}
+        </Stack>
       </Stack>
+      {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 1.5, sm: 2 }, mt: 1, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
       <OperationsTable sx={{ flex: 1, minHeight: { xs: 250, md: 0 }, maxHeight: { xs: "55dvh", md: "none" }, overflow: "auto" }}>
         <Table size="small" stickyHeader sx={{ minWidth: 850 }} aria-label="Attendance and schedules">
           <TableHead><TableRow>
@@ -482,14 +519,12 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{
                       verticalAlign: "middle",
                       bgcolor: isSharedServiceHighlighted ? "#eaf2ff" : undefined,
-                      boxShadow: isSharedServiceHighlighted ? "inset 3px 0 0 #5b7fc0" : undefined,
-                      fontWeight: isSharedServiceHighlighted ? 700 : undefined,
-                      transition: "background-color .15s ease, box-shadow .15s ease",
+                      transition: "background-color .15s ease",
                     }}>{schedule.service || "—"}</TableCell>}
-                  <TableCell sx={{ minWidth: 165 }}>
+                  <TableCell sx={{ minWidth: 165, bgcolor: isCaregiverHovered ? "#eff5ff" : undefined, transition: "background-color .15s ease" }}>
                     <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
                   </TableCell>
-                  <TableCell sx={{ minWidth: 165 }}>
+                  <TableCell sx={{ minWidth: 165, bgcolor: isCaregiverHovered ? "#eff5ff" : undefined, transition: "background-color .15s ease" }}>
                     <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
                   </TableCell>
                   {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{ verticalAlign: "middle" }}><StatusChip compact status={status} /></TableCell>}
