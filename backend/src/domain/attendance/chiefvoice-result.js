@@ -4,9 +4,10 @@ const { mapChiefVoiceAttendanceResult } = require("../../infrastructure/integrat
 const { isNoAnswerFailureCode } = require("./call-failure");
 
 async function processChiefVoiceResult({ event, repository, queue }) {
+  const provider = event.provider || "chiefvoice";
   return queue.transaction(async (client) => {
     const firstDelivery = await repository.claimChiefVoiceWebhookEvent({
-      eventId: event.eventId,
+      eventId: `${provider}:${event.eventId}`,
       providerCallId: event.providerCallId,
       eventType: event.eventType,
       client,
@@ -14,7 +15,7 @@ async function processChiefVoiceResult({ event, repository, queue }) {
     if (!firstDelivery) return { duplicate: true };
 
     const attempt = await repository.updateCallByProviderId({
-      provider: "chiefvoice", providerCallId: event.providerCallId, status: event.status,
+      provider, providerCallId: event.providerCallId, status: event.status,
       durationSeconds: event.durationSeconds, endedAt: event.endedAt,
       rawEvent: { event: event.eventType, status: event.status, EndTime: event.endedAt },
     });
@@ -36,6 +37,12 @@ async function processChiefVoiceResult({ event, repository, queue }) {
           language: event.transcriptLanguage || session?.language || "",
           text: event.transcript,
         });
+      }
+      if (event.resultInvalid) {
+        await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
+          reason: "sarvam_post_call_result_invalid", callAttemptId: attempt.id,
+        });
+        return { duplicate: false, reviewRequired: true };
       }
       const result = event.postCallResult;
       const outcome = {
@@ -66,19 +73,22 @@ async function processChiefVoiceResult({ event, repository, queue }) {
       await queue.enqueue("extract_intent", { callAttemptId: attempt.id }, {
         idempotencyKey: `extract:${attempt.id}`, client,
       });
-      await queue.enqueue("sync_chiefvoice_artifacts", { callAttemptId: attempt.id, pollCount: 0 }, {
-        idempotencyKey: `chiefvoice-artifacts:${attempt.id}:0`, client,
-        runAt: new Date(Date.now() + 10_000),
-      });
+      if (provider === "chiefvoice") {
+        await queue.enqueue("sync_chiefvoice_artifacts", { callAttemptId: attempt.id, pollCount: 0 }, {
+          idempotencyKey: `chiefvoice-artifacts:${attempt.id}:0`, client,
+          runAt: new Date(Date.now() + 10_000),
+        });
+      }
     }
     return { duplicate: false };
   });
 }
 
 async function processChiefVoiceFailure({ event, repository, queue }) {
+  const provider = event.provider || "chiefvoice";
   return queue.transaction(async (client) => {
     const firstDelivery = await repository.claimChiefVoiceWebhookEvent({
-      eventId: event.eventId,
+      eventId: `${provider}:${event.eventId}`,
       providerCallId: event.providerCallId,
       eventType: event.eventType,
       client,
@@ -86,7 +96,7 @@ async function processChiefVoiceFailure({ event, repository, queue }) {
     if (!firstDelivery) return { duplicate: true };
 
     const attempt = await repository.updateCallByProviderId({
-      provider: "chiefvoice",
+      provider,
       providerCallId: event.providerCallId,
       status: event.status,
       durationSeconds: event.durationSeconds,
@@ -110,7 +120,7 @@ async function processChiefVoiceFailure({ event, repository, queue }) {
       // retry path instead of making the stage terminal in Review.
       if (event.eventType === "call.post_call.failed" && noAnswer) {
         await repository.updateCallByProviderId({
-          provider: "chiefvoice",
+          provider,
           providerCallId: event.providerCallId,
           status: "no-answer",
           durationSeconds: event.durationSeconds,

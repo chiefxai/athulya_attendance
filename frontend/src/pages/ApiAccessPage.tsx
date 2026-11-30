@@ -153,7 +153,7 @@ export function ApiAccessPage({ section = "docs" }: { section?: "settings" | "do
       <Stack spacing={1.25}>
         <Typography variant="body2">Base URL: <Box component="code">https://calls.elvoryx.in/api/call-service</Box></Typography>
         <Typography variant="body2">Send <Box component="code">X-API-Key: &lt;YOUR_API_KEY&gt;</Box> and <Box component="code">Content-Type: application/json</Box> on API requests. Create and revoke keys from the signed-in app under Settings → API configuration; the full key is shown once.</Typography>
-        <Typography variant="caption" color="text.secondary">All records and recordings are scoped to the organization that owns the API key. ChiefVoice webhooks use provider signature validation instead of this bearer key.</Typography>
+        <Typography variant="caption" color="text.secondary">All records and recordings are scoped to the organization that owns the API key. Provider callbacks use their own request validation instead of this bearer key.</Typography>
       </Stack>
     </SectionCard>
     </Box>

@@ -25,7 +25,7 @@ function loadConfig() {
       maxMinutes: number("CALL_RETRY_MAX_MINUTES", 30),
     },
     callCapacity: {
-      maxConcurrentCalls: number("MAX_CONCURRENT_CALLS", 20),
+      maxConcurrentCalls: number("MAX_CONCURRENT_CALLS", process.env.CALL_PROVIDER === "chiefvoice" ? 20 : 3),
       capacityPollMs: number("CALL_CAPACITY_POLL_MS", 2_000),
       slotTtlMinutes: number("CALL_SLOT_TTL_MINUTES", 180),
     },

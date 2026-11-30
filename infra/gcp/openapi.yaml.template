@@ -48,6 +48,55 @@ paths:
           description: Invalid scheduler bearer token
         '429':
           description: Rate limited
+  /api/call-service/internal/tasks/place-call:
+    post:
+      operationId: dispatchSarvamCallTask
+      responses:
+        '204':
+          description: Call placed or terminally handled
+        '401':
+          description: Invalid task credential
+        '429':
+          description: Provider rate limit; retry task
+        '500':
+          description: Transient task failure; retry task
+  /api/call-service/sarvam/context:
+    post:
+      operationId: loadSarvamCallContext
+      x-google-backend:
+        address: ${sarvam_function_url}
+        path_translation: APPEND_PATH_TO_ADDRESS
+        jwt_audience: ${sarvam_function_url}
+      responses:
+        '200':
+          description: Per-call input variables for Sarvam agent
+        '401':
+          description: Invalid agent context credential
+        '404':
+          description: No unique active call matched
+  /api/call-service/webhooks/sarvam/{callAttemptId}/{callbackToken}:
+    post:
+      operationId: sarvamPostCallWebhook
+      x-google-backend:
+        address: ${sarvam_function_url}
+        path_translation: APPEND_PATH_TO_ADDRESS
+        jwt_audience: ${sarvam_function_url}
+      parameters:
+        - name: callAttemptId
+          in: path
+          required: true
+          type: string
+        - name: callbackToken
+          in: path
+          required: true
+          type: string
+      responses:
+        '200':
+          description: Callback accepted
+        '401':
+          description: Invalid per-call credential
+        '500':
+          description: Transient database failure; retry callback
   /api/call-service/{path=**}:
     get:
       operationId: callServiceGet

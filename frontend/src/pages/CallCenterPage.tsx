@@ -56,7 +56,7 @@ export function CallCenterPage({ canEditPrompts = false }: { canEditPrompts?: bo
     </Grid>
     {canEditPrompts && <SectionCard title="Call prompts" subtitle="Review and update the live-call and result-extraction guidance for each attendance scenario.">
       <Stack spacing={1.5}>
-        <Alert severity="info">Prompts are saved for this organization and sent as <code>app_live_prompt_instructions</code> and <code>app_post_call_prompt_instructions</code>. Add those context variables to the matching reusable ChiefVoice templates once. Keep identity safeguards and the required output schema in those templates; the service validates the resulting attendance data.</Alert>
+        <Alert severity="info">Prompts are saved for this organization and sent as <code>app_live_prompt_instructions</code> and <code>app_post_call_prompt_instructions</code> to Sarvam input variables. Add both variables to the Sarvam agent and keep the identity safeguards and result-extraction schema in its instructions; the service validates the resulting attendance data.</Alert>
         {prompts.isLoading && <LinearProgress />}
         {prompts.isError && <Alert severity="error">Could not load call prompts. Check backend connectivity and administrator access.</Alert>}
         {savePrompts.isError && <Alert severity="error">Could not save prompts. Review your changes and try again.</Alert>}

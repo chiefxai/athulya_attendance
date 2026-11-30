@@ -8,11 +8,13 @@ const {
   createMinioRecordingStore,
   createPostgresPool,
   createChiefVoiceClient,
+  createSarvamClient,
   loadConfig,
   PostgresJobQueue,
   PostgresRepository,
   startWorkers,
   createAttendanceBackendClient,
+  createCloudTasksDispatcher,
   createAthulyaScheduleSyncHandler,
   createAthulyaAttendanceClient,
   latestDueAthulyaSyncSlot,
@@ -28,7 +30,8 @@ async function main() {
     defaultMaxAttempts: config.worker.maxAttempts,
     retry: config.worker.retry,
   });
-  const chiefvoice = createChiefVoiceClient({
+  const provider = process.env.CALL_PROVIDER || "sarvam";
+  const chiefvoice = provider === "sarvam" ? createSarvamClient() : createChiefVoiceClient({
     apiKeyProvider: async () => {
       const settings = await repository.getOrganizationCallSettings(config.organizationId || process.env.DEFAULT_ORGANIZATION_ID);
       return settings.encryptedChiefVoiceApiKey
@@ -53,7 +56,8 @@ async function main() {
       scheduled_maintenance: createScheduledMaintenanceHandler({ repository, queue, callRetry: config.callRetry }),
     },
   });
-  const worker = startWorkers({ queue, handlers, ...config.worker });
+  const callDispatcher = process.env.CALL_TASK_TARGET_URL ? createCloudTasksDispatcher() : null;
+  const worker = startWorkers({ queue, handlers, dispatchCall: callDispatcher?.dispatch, ...config.worker });
   let stopping = false;
   pool.on("error", (error) => console.error("[attendance-worker] postgres pool error", error.message));
   console.log(`[attendance-worker] started ${worker.workerIds.length} consumers`);

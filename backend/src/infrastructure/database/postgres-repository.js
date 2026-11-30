@@ -744,7 +744,7 @@ class PostgresRepository {
   async createAthulyaAttendanceSession({ organizationId, scheduleId, schedulePk = "", caregiverId, staff, patient,
     fromNumber, scheduledStartAt, scheduledEndAt, language, sourceStatus = "", metadata = {} }) {
     const operationalIdentity = {
-      scheduleId, schedulePk, caregiverId, staff, patient, callProvider: "chiefvoice", fromNumber,
+      scheduleId, schedulePk, caregiverId, staff, patient, callProvider: process.env.CALL_PROVIDER || "sarvam", fromNumber,
       scheduledStartAt: new Date(scheduledStartAt).toISOString(),
       scheduledEndAt: new Date(scheduledEndAt).toISOString(),
       language, sourceStatus,
@@ -759,7 +759,7 @@ class PostgresRepository {
       ...metadata,
     };
     const assignment = {
-      organizationId, assignmentId: scheduleId, scheduleVersion, callProvider: "chiefvoice",
+      organizationId, assignmentId: scheduleId, scheduleVersion, callProvider: process.env.CALL_PROVIDER || "sarvam",
       language, fromNumber, employee: staff, patient,
       scheduledStartAt: operationalIdentity.scheduledStartAt,
       scheduledEndAt: operationalIdentity.scheduledEndAt,
@@ -1467,6 +1467,32 @@ class PostgresRepository {
     // in markCallPlacing below ensures only one worker can place the call.
     return { ...attempt, shouldPlace: attempt.status === "scheduled" && !attempt.providerCallId };
   }
+  async setSarvamWebhookTokenHash(callAttemptId, tokenHash) {
+    await this.pool.query("UPDATE attendance_call_attempts SET sarvam_webhook_token_hash=$2,updated_at=NOW() WHERE id=$1", [callAttemptId, tokenHash]);
+  }
+  async setSarvamAttemptTargetPhone(callAttemptId, phoneNumber) {
+    await this.pool.query("UPDATE attendance_call_attempts SET target_phone_e164=$2,updated_at=NOW() WHERE id=$1", [callAttemptId, phoneNumber]);
+  }
+  async setSarvamAgentVariables(callAttemptId, variables) {
+    await this.pool.query("UPDATE attendance_call_attempts SET sarvam_agent_variables=$2::jsonb,updated_at=NOW() WHERE id=$1", [callAttemptId, JSON.stringify(variables)]);
+  }
+  async getSarvamCallContextForPhone(phoneNumber) {
+    const result = await this.pool.query(
+      `SELECT a.id AS attempt_id,a.sarvam_agent_variables
+       FROM attendance_call_attempts a JOIN attendance_sessions s ON s.id=a.session_id
+       WHERE a.target_phone_e164=$1 AND a.status IN ('placing','starting')
+         AND a.updated_at >= NOW()-INTERVAL '5 minutes'
+       ORDER BY a.updated_at DESC LIMIT 2`, [phoneNumber],
+    );
+    if (result.rows.length !== 1) return null;
+    const row = result.rows[0];
+    return row.sarvam_agent_variables && typeof row.sarvam_agent_variables === "object"
+      ? row.sarvam_agent_variables : null;
+  }
+  async verifySarvamWebhookToken(callAttemptId, tokenHash) {
+    const result = await this.pool.query("SELECT id FROM attendance_call_attempts WHERE id=$1 AND sarvam_webhook_token_hash=$2", [callAttemptId, tokenHash]);
+    return result.rowCount === 1;
+  }
   mapAttempt(row) {
     if (!row) return null;
     return { id: row.id, organizationId: row.organization_id, sessionId: row.session_id, stage: row.stage,
@@ -1527,6 +1553,9 @@ class PostgresRepository {
   async markCallPlacementFailed(id, reason) {
     await this.pool.query("UPDATE attendance_call_attempts SET status='placement_failed',raw_provider_event=$2::jsonb,updated_at=NOW() WHERE id=$1",
       [id, JSON.stringify({ error: String(reason || "Call placement failed") })]);
+  }
+  async resetCallAttemptForRetry(id) {
+    await this.pool.query("UPDATE attendance_call_attempts SET status='scheduled',raw_provider_event=NULL,updated_at=NOW() WHERE id=$1 AND provider_call_id IS NULL", [id]);
   }
   async claimCallStream(id) {
     const r = await this.pool.query(

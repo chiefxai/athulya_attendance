@@ -102,12 +102,12 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
         <Stack component="form" onSubmit={submit} spacing={2.5}>
           <Box><Typography variant="h6">Outbound caller ID</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used when an assignment does not provide its own fromNumber.</Typography></Box>
           <TextField
-            fullWidth label="Default ChiefVoice caller ID" placeholder="+918071580130" value={form.defaultFromNumber}
+            fullWidth label="Default Sarvam caller ID" placeholder="+918071580130" value={form.defaultFromNumber}
             onChange={(event) => setForm((current) => ({ ...current, defaultFromNumber: event.target.value }))}
             helperText={settings.data.source.defaultFromNumber === "settings" ? "Workspace setting override · E.164 format" : "Using .env fallback · saving here overrides it"}
             inputProps={{ inputMode: "tel" }}
           />
-          <Box><Typography variant="h6">ChiefVoice webhook signing secret</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used to verify incoming ChiefVoice callbacks. Workspace overrides are encrypted in the database and never displayed after saving.</Typography></Box>
+          <Box><Typography variant="h6">Legacy ChiefVoice webhook secret</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used only when CALL_PROVIDER=chiefvoice. Sarvam callbacks use per-call credentials managed by the GCP webhook function.</Typography></Box>
           <TextField
             fullWidth type="password" label="Webhook signing secret" autoComplete="new-password"
             value={form.chiefvoiceWebhookSecret}
@@ -127,7 +127,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
             variant="text" sx={{ alignSelf: "flex-start" }}
             onClick={() => setForm((current) => ({ ...current, chiefvoiceWebhookSecret: "", clearChiefVoiceWebhookSecret: !current.clearChiefVoiceWebhookSecret }))}
           >{form.clearChiefVoiceWebhookSecret ? "Keep workspace override" : "Use .env fallback"}</Button>}
-          <Box><Typography variant="h6">ChiefVoice API key</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used for outbound calls and recordings. Workspace overrides are encrypted in the database and never shown after saving.</Typography></Box>
+          <Box><Typography variant="h6">Legacy ChiefVoice API key</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used only when CALL_PROVIDER=chiefvoice. Configure SARVAM_API_KEY in Secret Manager for production Sarvam calls.</Typography></Box>
           <TextField
             fullWidth type="password" label="ChiefVoice API key" autoComplete="new-password"
             value={form.chiefvoiceApiKey}
