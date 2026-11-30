@@ -40,7 +40,7 @@ The instant outbound webhook documentation does not specify a signature header. 
 
 ## Local development
 
-Copy `.env.docker.example` to `.env` and configure PostgreSQL, MinIO, API keys, and the selected call provider before starting the Compose stack. For local Sarvam calls, point `SARVAM_WEBHOOK_BASE_URL` and `PUBLIC_BASE_URL` at a secured HTTPS development tunnel to the API and use a random `SARVAM_CONTEXT_TOKEN`; configure the Sarvam on-start tool to call `/api/call-service/sarvam/context` with that token. Production uses the Cloud Run Function and API Gateway provisioned by `infra/gcp`. `CALL_PROVIDER=chiefvoice` remains available as a transition fallback.
+Copy `.env.docker.example` to `.env` and configure PostgreSQL, a private GCS bucket and its restricted S3-compatible HMAC credentials, API keys, and the selected call provider before starting the Compose stack. Create the HMAC key for a dedicated service account with access scoped to the recordings bucket; see the [GCP storage setup](infra/gcp/README.md). Compose writes actual recording objects to that bucket, so they persist independently of local containers. For local Sarvam calls, point `SARVAM_WEBHOOK_BASE_URL` and `PUBLIC_BASE_URL` at a secured HTTPS development tunnel to the API and use a random `SARVAM_CONTEXT_TOKEN`; configure the Sarvam on-start tool to call `/api/call-service/sarvam/context` with that token. Production uses the Cloud Run Function and API Gateway provisioned by `infra/gcp`. `CALL_PROVIDER=chiefvoice` remains available as a transition fallback.
 
 For manual startup:
 
