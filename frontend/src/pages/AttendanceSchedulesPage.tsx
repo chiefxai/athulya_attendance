@@ -135,6 +135,36 @@ function unifiedAttendanceStatus(schedule: AthulyaSchedule, records: AttendanceR
   return "pending check-in";
 }
 
+function caregiverInitials(caregiver: AthulyaSchedule["caregivers"][number]) {
+  const words = String(caregiver.name || caregiver.id || "Caregiver").trim().split(/\s+/).filter(Boolean);
+  return words.length > 1
+    ? `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase()
+    : words[0].slice(0, 2).toUpperCase();
+}
+
+function CaregiverSummary({ caregivers }: { caregivers: AthulyaSchedule["caregivers"] }) {
+  if (!caregivers.length) return <Typography variant="body2" color="text.secondary">No caregivers assigned</Typography>;
+  const visibleCaregivers = caregivers.slice(0, 2);
+  return <Stack spacing={0.75} sx={{ minWidth: 175, maxWidth: 245 }}>
+    <Chip
+      size="small"
+      label={`${caregivers.length} ${caregivers.length === 1 ? "caregiver" : "caregivers"}`}
+      sx={{ alignSelf: "flex-start", height: 22, bgcolor: "#eef3ff", color: "#3558a5", fontWeight: 700, "& .MuiChip-label": { px: 1 } }}
+    />
+    <Stack spacing={0.6}>
+      {visibleCaregivers.map((caregiver, index) => <Stack key={`${caregiver.id}:${caregiver.phone}:${index}`} direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+        <Box aria-hidden="true" sx={{ width: 25, height: 25, flexShrink: 0, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: index ? "#edf6f2" : "#f1efff", color: index ? "#28705b" : "#5b4ca1", fontSize: 10, fontWeight: 750 }}>
+          {caregiverInitials(caregiver)}
+        </Box>
+        <Typography variant="body2" noWrap sx={{ minWidth: 0, fontWeight: 600 }} title={caregiver.name || caregiver.id || "Caregiver"}>
+          {caregiver.name || caregiver.id || "Caregiver"}
+        </Typography>
+      </Stack>)}
+    </Stack>
+    {caregivers.length > visibleCaregivers.length && <Typography variant="caption" color="primary.main" fontWeight={650}>+{caregivers.length - visibleCaregivers.length} more · open details</Typography>}
+  </Stack>;
+}
+
 function compactScheduleTime(value: string, scheduleDate: string | null | undefined) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
@@ -393,20 +423,20 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ xs: "stretch", sm: "center" }} sx={{ p: { xs: 1.25, sm: 2 }, borderBottom: "1px solid #e8edf3", flexShrink: 0 }}>
         <TextField type="date" size="small" required label="Schedule date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value || todayInIndia())} InputLabelProps={{ shrink: true }} sx={{ minWidth: { sm: 200 } }} />
         <Button size="small" onClick={() => setSelectedDate(todayInIndia())} disabled={selectedDate === todayInIndia()}>Today</Button>
-        <Chip label={`${schedulesData.length} schedules`} variant="outlined" sx={{ alignSelf: { xs: "flex-start", sm: "center" } }} />
+        <Stack spacing={0.35} alignItems={{ xs: "flex-start", sm: "flex-end" }}><Chip label={`${schedulesData.length} patient schedules`} variant="outlined" /><Typography variant="caption" color="text.secondary">One schedule can include several caregivers</Typography></Stack>
       </Stack>
       <OperationsTable sx={{ flex: 1, minHeight: { xs: 250, md: 0 }, maxHeight: { xs: "55dvh", md: "none" }, overflow: "auto" }}>
         <Table size="small" stickyHeader sx={{ minWidth: 850 }} aria-label="Attendance and schedules">
           <TableHead><TableRow>
-            {([{ key: "patient", label: "Patient" }, { key: "caregivers", label: "Care givers" }, { key: "service", label: "Service" }, { key: "check_in", label: "Check in" }, { key: "check_out", label: "Check out" }, { key: "status", label: "Status" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? activeSortDirection : false} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>
+            {([{ key: "patient", label: "Patient" }, { key: "caregivers", label: "Care team" }, { key: "service", label: "Service" }, { key: "check_in", label: "Check in" }, { key: "check_out", label: "Check out" }, { key: "status", label: "Status" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? activeSortDirection : false} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>
               <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? activeSortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
             </TableCell>)}
             <TableCell sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>Details</TableCell>
           </TableRow></TableHead>
           <TableBody>
             {pageRows.map(({ schedule, localTasks, status }) => <TableRow key={schedule.id} hover>
-              <TableCell>{schedule.patient.name || "—"}</TableCell>
-              <TableCell>{schedule.caregivers.map((caregiver) => caregiver.name || caregiver.phone).join(", ") || "—"}</TableCell>
+              <TableCell><Typography variant="body2" fontWeight={650}>{schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography></TableCell>
+              <TableCell><CaregiverSummary caregivers={schedule.caregivers} /></TableCell>
               <TableCell>{schedule.service || "—"}</TableCell>
               <TableCell><AttendanceStage records={localTasks} stage="checkIn" scheduleDate={schedule.date} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—"} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} /></TableCell>
               <TableCell><AttendanceStage records={localTasks} stage="checkOut" scheduleDate={schedule.date} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—"} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} /></TableCell>
@@ -514,16 +544,25 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
 
             <Card variant="outlined" sx={{ p: { xs: 1.75, sm: 2.25 }, boxShadow: "none" }}>
               <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: 1.5 }}>
-                <Box><Typography variant="subtitle2" fontWeight={750}>Assigned caregivers</Typography><Typography variant="caption" color="text.secondary">{selectedSchedule.caregivers.length} assigned</Typography></Box>
+                <Box><Typography variant="subtitle2" fontWeight={750}>Care team for this patient</Typography><Typography variant="caption" color="text.secondary">One schedule · {selectedSchedule.caregivers.length} {selectedSchedule.caregivers.length === 1 ? "caregiver" : "caregivers"} assigned</Typography></Box>
               </Stack>
-              {selectedSchedule.caregivers.length ? <Stack spacing={1}>
-                {selectedSchedule.caregivers.map((caregiver) => <Card key={`${caregiver.id}:${caregiver.phone}`} variant="outlined" sx={{ p: 1.5, boxShadow: "none", bgcolor: "#fff" }}>
-                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ sm: "center" }} justifyContent="space-between">
-                    <Box><Typography fontWeight={700}>{caregiver.name || "Caregiver"}</Typography><Typography variant="body2" color="text.secondary">{caregiver.id ? `ID ${caregiver.id} · ` : ""}{caregiver.phone || "Phone unavailable"}</Typography></Box>
-                    <StatusChip status={caregiver.status || "pending"} />
+              {selectedSchedule.caregivers.length ? <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))" }, gap: 1 }}>
+                {selectedSchedule.caregivers.map((caregiver, index) => <Card key={`${caregiver.id}:${caregiver.phone}:${index}`} variant="outlined" sx={{ p: 1.25, boxShadow: "none", bgcolor: "#fff", minWidth: 0 }}>
+                  <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                    <Box aria-hidden="true" sx={{ width: 34, height: 34, flexShrink: 0, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: index % 2 ? "#edf6f2" : "#f1efff", color: index % 2 ? "#28705b" : "#5b4ca1", fontSize: 12, fontWeight: 750 }}>
+                      {caregiverInitials(caregiver)}
+                    </Box>
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Typography variant="caption" color="text.secondary" fontWeight={650}>CAREGIVER {index + 1}</Typography>
+                      <Typography variant="body2" fontWeight={700} noWrap title={caregiver.name || caregiver.id || "Caregiver"}>{caregiver.name || "Caregiver"}</Typography>
+                      <Typography variant="caption" color="text.secondary" display="block" noWrap title={[caregiver.id && `ID ${caregiver.id}`, caregiver.phone].filter(Boolean).join(" · ")}>
+                        {[caregiver.id && `ID ${caregiver.id}`, caregiver.phone || "Phone unavailable"].filter(Boolean).join(" · ")}
+                      </Typography>
+                    </Box>
+                    <StatusChip compact status={caregiver.status || "pending"} />
                   </Stack>
                 </Card>)}
-              </Stack> : <Alert severity="info">No caregivers are listed on this schedule.</Alert>}
+              </Box> : <Alert severity="info">No caregivers are listed on this schedule.</Alert>}
             </Card>
 
             <Card variant="outlined" sx={{ p: { xs: 1.75, sm: 2.25 }, boxShadow: "none" }}>
