@@ -35,7 +35,7 @@ const navigation: Array<{ label: string; path: string; icon: ReactNode; adminOnl
   { label: "Care Managers", path: "/care-managers", icon: <SupervisorAccountRoundedIcon />, adminOnly: true },
   { label: "Care Givers", path: "/staff", icon: <PersonSearchRoundedIcon /> },
   { label: "Patients", path: "/patients", icon: <ElderlyRoundedIcon /> },
-  { label: "Schedule & Attendance", path: "/attendance", icon: <FactCheckRoundedIcon /> },
+  { label: "Attendance", path: "/attendance", icon: <FactCheckRoundedIcon /> },
   { label: "Mock schedules", path: "/mock-schedules", icon: <ScienceRoundedIcon />, adminOnly: true, mockOnly: true },
 ];
 
