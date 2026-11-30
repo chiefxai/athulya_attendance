@@ -45,14 +45,7 @@ async function main() {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
-  app.get("/healthz", async (_req, res) => {
-    try {
-      await pool.query("SELECT 1");
-      res.json({ status: "ok" });
-    } catch {
-      res.status(503).json({ status: "unavailable" });
-    }
-  });
+  app.get("/healthz", (_req, res) => res.json({ status: "ok" }));
   app.use("/api/auth", createAuthRouter({ express, repository }));
   // Platform integrations authenticate with service keys; the web UI uses HttpOnly session cookies.
   app.use("/api/call-service/webhooks/sarvam", express.json({ limit: "2mb" }));

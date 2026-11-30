@@ -20,10 +20,11 @@ function normalizeCallbackTime(value, referenceDate = new Date()) {
   if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
 
   const text = String(value).trim();
+  if (text.length > 128) return null;
   const absolute = new Date(text);
   if (Number.isFinite(absolute.getTime()) && /\d{4}-\d{2}-\d{2}/.test(text)) return absolute;
 
-  const relative = text.match(/(?:in\s+)?(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h)\b/i);
+  const relative = text.match(/^(?:in[ \t]+)?(\d{1,6}(?:\.\d{1,2})?)[ \t]*(minutes?|mins?|m|hours?|hrs?|h)$/i);
   if (!relative) return null;
   const amount = Number(relative[1]);
   const unit = relative[2].toLowerCase();
