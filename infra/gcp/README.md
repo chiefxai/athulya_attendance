@@ -18,11 +18,43 @@ The webhook function is a Gen 2 Cloud Run function source build. It verifies eac
 
 Build and push backend and frontend images to Artifact Registry. The same backend image runs the API, scale-to-zero worker service, and migration job. The frontend image supports runtime gateway configuration and same-origin API proxying. Create `terraform.tfvars` with project, region, images, bucket name, `database_password_secret_id`, organization ID, `aws_schedule_manager_url` (blank on the first apply), and the environment-name-to-secret-ID maps. Keep that file out of Git and use Secret Manager for actual runtime secrets.
 
-From `infra/gcp`, run `terraform init -backend-config=backend.hcl`, `terraform plan`, and `terraform apply` using the protected GCS remote state backend. For the first apply, leave `aws_schedule_manager_url` empty; Terraform keeps the Cloud Scheduler job paused. This provisions the 4 GB PostgreSQL VM and 30 GB persistent disk, daily disk snapshots retained for 14 days, private VPC/subnet and NAT, PostgreSQL and IAP SSH firewall rules, private recordings bucket, least-privilege runtime and storage accounts, API/frontend/worker services, the paused twice-daily Cloud Scheduler job and schedule-sync function, migration job, and API Gateway. Wait for the VM startup script to finish installing and initializing PostgreSQL before executing migrations or enabling calls. Admin SSH access uses IAP and OS Login; grant operators the required IAP tunnel and OS Login roles. After the first apply, create the recordings HMAC key and populate the storage Secret Manager versions described above. The API Gateway config routes `/api/auth/*` and normal `/api/call-service/*` traffic to the API, routes the worker tick to the private worker service, and requires both a restricted API key and a separate bearer token for worker ticks. Gateway backend calls use a dedicated service account with `roles/run.invoker`; the API has no `allUsers` invoker binding.
+From `infra/gcp`, run `terraform init -backend-config=backend.hcl`, `terraform plan -var-file=terraform.tfvars -out=cloud.tfplan`, review the plan, and `terraform apply cloud.tfplan` using the protected GCS remote state backend. For the first apply, leave `aws_schedule_manager_url` empty; Terraform keeps the Cloud Scheduler job paused. This provisions the 4 GB PostgreSQL VM and 30 GB persistent disk, daily disk snapshots retained for 14 days, private VPC/subnet and NAT, PostgreSQL and IAP SSH firewall rules, private recordings bucket, least-privilege runtime and storage accounts, API/frontend/worker services, the paused twice-daily Cloud Scheduler job and schedule-sync function, migration job, and API Gateway. Wait for the VM startup script to finish installing and initializing PostgreSQL before executing migrations or enabling calls. Admin SSH access uses IAP and OS Login; grant operators the required IAP tunnel and OS Login roles. After the first apply, create the recordings HMAC key and populate the storage Secret Manager versions described above. The API Gateway config routes `/api/auth/*` and normal `/api/call-service/*` traffic to the API, routes the worker tick to the private worker service, and requires both a restricted API key and a separate bearer token for worker ticks. Gateway backend calls use a dedicated service account with `roles/run.invoker`; the API has no `allUsers` invoker binding.
 
 For a fresh environment, point `DATABASE_URL` at the VM's private address before deploying. If replacing an existing Cloud SQL database, first restore or replicate its data to this VM and verify it; then update the `DATABASE_URL` secret and redeploy the API, worker, migration job, and webhook. Terraform deliberately removes old Cloud SQL resources from state without deleting them. Keep the old database until cutover is verified, then delete it separately to stop its charges.
 
 After the instance and schema are ready, run `gcloud run jobs execute attendance-migrate --region=REGION --wait` once for the first deployment and after each schema change. Set Sarvam's agent IDs and connection information in the Terraform variables. In the Sarvam agent, add an on-start API tool that posts its `user_identifier` (or destination phone field) to `https://GATEWAY_HOST/api/call-service/sarvam/context` and sends `X-Sarvam-Context-Token` from the `SARVAM_CONTEXT_TOKEN` secret; map returned `agent_variables` to the agent's configured input variables. The function returns only fields used in the existing call prompt (caregiver/patient identity, schedule, stage, language, retry context, and prompt instructions) and fails closed if a phone number matches multiple active calls. Those fields contain personal information and should be mapped only to Sarvam variables marked/handled as PII.
+
+### Application release
+
+For each release, use immutable image tags and update `api_image`, `worker_image`, and `frontend_image` in the ignored `terraform.tfvars` file to those same tags. The Artifact Registry repository must exist before the first image push.
+
+```bash
+export PROJECT_ID="your-project"
+export REGION="asia-south1"
+export REPOSITORY="attendance"
+export IMAGE_TAG="$(git rev-parse --short HEAD)"
+export REGISTRY="$REGION-docker.pkg.dev/$PROJECT_ID/$REPOSITORY"
+export BACKEND_IMAGE="$REGISTRY/backend:$IMAGE_TAG"
+export FRONTEND_IMAGE="$REGISTRY/frontend:$IMAGE_TAG"
+
+gcloud builds submit ./backend --project="$PROJECT_ID" --tag="$BACKEND_IMAGE"
+gcloud builds submit ./frontend --project="$PROJECT_ID" --tag="$FRONTEND_IMAGE"
+```
+
+Update the migration job first and run the additive schema migration once. Then review and apply the saved Terraform plan; this publishes the API, worker, frontend and function revisions against the new image/source versions. Do not run migrations from multiple application instances.
+
+```bash
+gcloud run jobs update attendance-migrate --region="$REGION" --image="$BACKEND_IMAGE"
+gcloud run jobs execute attendance-migrate --region="$REGION" --wait
+terraform -chdir=infra/gcp plan -var-file=terraform.tfvars -out=cloud.tfplan
+terraform -chdir=infra/gcp apply cloud.tfplan
+```
+
+The migration branch CI validates and audits builds but does not apply infrastructure or deploy services. Use the protected production environment and a reviewed Terraform plan for production changes. Keep the existing VM deployment and database available until cloud traffic, callback delivery, attendance writes and rollback have been verified.
+
+### Rollback
+
+Record the last known-good image tags and Terraform plan with each release. To roll back application code, restore those image tags in `terraform.tfvars`, plan, review, and apply. Keep additive database migrations in place; do not roll back schema by dropping tables or columns. To roll back AWS scheduling changes, restore the previous reviewed AWS configuration and apply its plan; inspect queued PostgreSQL jobs before disabling EventBridge/SQS so delayed calls are not stranded. If the cloud cutover itself must be reversed, restore traffic to the still-running VM deployment, verify its database is current, and leave the GCE database and Cloud Storage recordings intact until reconciliation is complete. Never use `terraform destroy` as a rollback step.
 
 Terraform configures the outbound callback base as `https://GATEWAY_HOST/api/call-service/webhooks/sarvam`. Each call appends its attempt ID and a fresh random callback token. The callback writes to PostgreSQL over private VPC networking and runs the same idempotent attendance processor as the API. Keep Sarvam retry/delivery settings enabled and monitor callback failures. Set `sarvam_webhook_min_instances=1` only if observed callback cold-start latency requires it; zero is the cost-minimizing default. Frontend requests pass through Nginx to API Gateway, preserving same-origin cookies. Because API Gateway replaces incoming `Authorization` with its Cloud Run identity token, machine clients must send their app key as `X-API-Key`; direct/local bearer-key requests remain supported.
 
