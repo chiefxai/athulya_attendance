@@ -263,11 +263,15 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTi
   return <Stack spacing={compact ? 0.35 : 0.65}>
     {records.map((record) => {
       const stageStatus = record[stage];
+      const recordScheduledTime = stage === "checkIn" ? record.scheduledStartAt : record.scheduledEndAt;
+      const stageScheduledTime = recordScheduledTime || scheduledTime;
+      const recordDueAt = scheduledInstant(scheduleDate, stageScheduledTime);
+      const recordOverdue = Boolean(recordDueAt && recordDueAt.getTime() <= Date.now());
       const attemptCount = stage === "checkIn" ? record.checkInAttemptCount : record.checkOutAttemptCount;
       const reason = stage === "checkIn" ? record.stageReasons.checkIn : record.stageReasons.checkOut;
       const employeeRequestedDelay = stageStatus.status === "follow_up" && reason === "employee_requested_callback";
       const retryScheduled = stageStatus.status === "retry" || (stageStatus.status === "follow_up" && !employeeRequestedDelay);
-      const wasNotPlaced = overdue && attemptCount === 0 && stageStatus.status === "scheduled";
+      const wasNotPlaced = recordOverdue && attemptCount === 0 && stageStatus.status === "scheduled";
       let displayStatus = stageStatus.status;
       if (stageStatus.status === "confirmed") displayStatus = stageName;
       else if (stageStatus.status === "scheduled") displayStatus = wasNotPlaced ? "call not placed" : "upcoming";
@@ -279,10 +283,10 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTi
       else if (retryScheduled) displayStatus = "retry scheduled";
       else if (stageStatus.status === "review") displayStatus = "needs review";
       const displayTime = stageStatus.status === "confirmed"
-        ? stageStatus.reportedAt || scheduledTime
+        ? stageStatus.reportedAt || stageScheduledTime
         : ["follow_up", "retry", "escalated"].includes(stageStatus.status) && stageStatus.nextCallAt
           ? stageStatus.nextCallAt
-          : scheduledTime;
+          : stageScheduledTime;
       const hint = localStageHint([record], stage, scheduleDate, retryLimit);
       const displayDayHint = scheduleDayHint(displayTime, scheduleDate);
       return <Stack key={record.sessionId} spacing={0.45} sx={compact ? { minWidth: 0 } : { p: 0.75, border: "1px solid #dce5ef", borderLeft: "3px solid #91a9cf", borderRadius: 1.25, bgcolor: "#fff" }}>
@@ -390,17 +394,17 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     retry: false,
   });
   const attendance = useQuery({
-    queryKey: ["attendance", "schedule-status"],
-    queryFn: () => fetchAttendance({ limit: 500 }),
+    queryKey: ["attendance", "schedule-status", selectedDate],
+    queryFn: () => fetchAttendance({ limit: 500, fromDate: selectedDate, toDate: selectedDate }),
     refetchInterval: 15_000,
   });
   const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, staleTime: 60_000 });
   const scheduleAttendance = useQuery({
-    queryKey: ["attendance", "schedule-detail", selectedSchedule?.id],
+    queryKey: ["attendance", "schedule-detail", selectedSchedule?.id, selectedDate],
     enabled: Boolean(selectedSchedule),
     queryFn: async () => {
       const ids = [selectedSchedule?.athulyaScheduleId, selectedSchedule?.athulyaSchedulePk].filter((value): value is string => Boolean(value));
-      const matches = (await Promise.all(ids.map((search) => fetchAttendance({ search, limit: 500 })))).flat()
+      const matches = (await Promise.all(ids.map((search) => fetchAttendance({ search, limit: 500, fromDate: selectedDate, toDate: selectedDate })))).flat()
         .filter((record) => ids.includes(record.assignmentId));
       return [...new Map(matches.map((record) => [record.sessionId, record])).values()];
     },

@@ -110,17 +110,15 @@ function normalizeMatchingScheduleTimes(startValue, endValue) {
   const end = scheduleClock(endValue);
   if (!start || !end) return { startTime: startValue, endTime: endValue, endDayOffset: 0, normalized: false };
 
-  const format = (clock, meridiem = clock.meridiem) =>
-    `${String(clock.hour12).padStart(2, "0")}:${String(clock.minute).padStart(2, "0")}:${String(clock.second).padStart(2, "0")} ${meridiem}`;
-  const sameClock = start.hour12 === end.hour12 && start.minute === end.minute && start.second === end.second;
-
-  if (sameClock && start.explicitMeridiem && end.explicitMeridiem && start.meridiem === end.meridiem) {
-    // Matching explicit AM/PM times represent a 24-hour shift.
-    return { startTime: format(start, start.meridiem), endTime: format(end, end.meridiem), endDayOffset: 1, normalized: true };
-  }
-
-  // Preserve the supplied endpoints; do not infer or swap AM/PM values.
-  return { startTime: startValue, endTime: endValue, endDayOffset: 0, normalized: false };
+  // Keep the supplied clock values exactly as given. When dates are absent,
+  // an end clock at or before the start clock belongs to the following day.
+  const endDayOffset = end.hour24 <= start.hour24
+    && (end.hour24 < start.hour24
+      || end.minute < start.minute
+      || (end.minute === start.minute && end.second <= start.second))
+    ? 1
+    : 0;
+  return { startTime: startValue, endTime: endValue, endDayOffset, normalized: endDayOffset > 0 };
 }
 
 function shiftScheduleDate(dateValue, dayOffset) {
@@ -135,10 +133,21 @@ function sourceRecords(payload) {
   if (!Array.isArray(rows)) throw new Error("Athulya response did not contain a schedule array");
   if (rows.length > 5000) throw new Error("Athulya returned more than the documented 5,000-record limit");
   return rows.filter((item) => item && typeof item === "object").map((source) => {
-    const times = normalizeMatchingScheduleTimes(source.start_time, source.end_time);
-    const scheduleDate = dateOnly(source.schedule_date ?? source.current_date);
-    const scheduleEndDate = shiftScheduleDate(scheduleDate, times.endDayOffset || 0);
-    const overnightEndTime = times.endDayOffset
+    const startValue = source.check_in_time ?? source.checkin_time ?? source.check_in_datetime ?? source.checkInDateTime ?? source.scheduled_start_at ?? source.start_datetime ?? source.startDateTime ?? source.start_time;
+    const endValue = source.check_out_time ?? source.checkout_time ?? source.check_out_datetime ?? source.checkOutDateTime ?? source.scheduled_end_at ?? source.end_datetime ?? source.endDateTime ?? source.end_time;
+    const times = normalizeMatchingScheduleTimes(startValue, endValue);
+    const scheduleDate = dateOnly(
+      source.check_in_date ?? source.checkin_date ?? source.check_in_schedule_date
+        ?? source.start_date ?? source.schedule_start_date ?? source.scheduleStartDate,
+    ) || dateOnly(startValue) || dateOnly(source.schedule_date ?? source.current_date);
+    const explicitEndDate = dateOnly(
+      source.check_out_date ?? source.checkout_date ?? source.check_out_schedule_date
+        ?? source.end_date ?? source.schedule_end_date ?? source.scheduleEndDate,
+    ) || dateOnly(endValue);
+    const scheduleEndDate = explicitEndDate || shiftScheduleDate(scheduleDate, times.endDayOffset || 0);
+    const endDateDiffers = Boolean(scheduleDate && scheduleEndDate && scheduleDate !== scheduleEndDate);
+    const endValueHasDate = /^\d{4}-\d{2}-\d{2}[T ]/.test(String(endValue || "").trim());
+    const datedEndTime = endDateDiffers && !endValueHasDate
       ? localScheduleDateTimeToUtc(scheduleEndDate, times.endTime)
       : null;
     return {
@@ -146,7 +155,7 @@ function sourceRecords(payload) {
       scheduleDate,
       scheduleEndDate,
       scheduleStartTime: times.startTime,
-      scheduleEndTime: overnightEndTime || times.endTime,
+      scheduleEndTime: datedEndTime || times.endTime,
       scheduleTimesNormalized: times.normalized,
       serviceFromDate: dateOnly(source.service_from_date),
       serviceToDate: dateOnly(source.service_to_date),
@@ -173,6 +182,8 @@ function localScheduleDateTimeToUtc(dateValue, timeValue, timeZone = process.env
   const dateText = dateOnly(dateValue);
   if (!dateText || timeValue == null || timeValue === "") return null;
   const timeText = String(timeValue).trim();
+  const localDateTime = timeText.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?)(?:\s*)$/);
+  if (localDateTime) return localScheduleDateTimeToUtc(localDateTime[1], localDateTime[2], timeZone);
   const zonedDateTime = timeText.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)((?:Z|[+-]\d{2}:?\d{2}))$/i);
   if (zonedDateTime) {
     const direct = new Date(timeText);
@@ -238,10 +249,16 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
   if (!apiKey) throw new Error("Athulya API key is not configured");
   const base = validateBaseUrl(apiBaseUrl);
   const url = new URL(`${base}/caremanager/clients`);
-  for (const key of ["from_date", "to_date", "care_manager_id", "branch_id", "client_id"]) {
-    if (filters[key] != null && String(filters[key]).trim()) url.searchParams.set(key, String(filters[key]).trim());
-  }
   if (filters.from_date && filters.to_date && filters.to_date < filters.from_date) throw new Error("to_date must be the same as or later than from_date");
+  const requestFilters = { ...filters };
+  // A one-day sync must also fetch prior-day shifts whose checkout falls today.
+  if (requestFilters.from_date && requestFilters.to_date
+    && String(requestFilters.from_date) === String(requestFilters.to_date)) {
+    requestFilters.from_date = shiftScheduleDate(String(requestFilters.from_date), -1);
+  }
+  for (const key of ["from_date", "to_date", "care_manager_id", "branch_id", "client_id"]) {
+    if (requestFilters[key] != null && String(requestFilters[key]).trim()) url.searchParams.set(key, String(requestFilters[key]).trim());
+  }
   return resilientRequest(`athulya:${new URL(base).host}`, async () => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
@@ -260,8 +277,8 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
       const records = sourceRecords(payload);
       const fromDate = filters.from_date ? String(filters.from_date) : null;
       const toDate = filters.to_date ? String(filters.to_date) : null;
-      return records.filter(({ scheduleDate }) => scheduleDate
-        && (!fromDate || scheduleDate >= fromDate)
+      return records.filter(({ scheduleDate, scheduleEndDate }) => scheduleDate && scheduleEndDate
+        && (!fromDate || scheduleEndDate >= fromDate)
         && (!toDate || scheduleDate <= toDate));
     } finally { clearTimeout(timeout); }
   });
@@ -324,8 +341,8 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
           console.warn(`[athulya-sync] not scheduling calls for unrecognized schedule status schedule=${scheduleId} status=${status || "empty"}`);
           continue;
         }
-        if (item.scheduleTimesNormalized) {
-          console.info(`[athulya-sync] normalized check-in/check-out times schedule=${scheduleId} checkIn=${item.scheduleStartTime} checkOut=${item.scheduleEndTime} checkOutDate=${item.scheduleEndDate || item.scheduleDate}`);
+        if (item.scheduleDate && item.scheduleEndDate && (item.scheduleTimesNormalized || item.scheduleDate !== item.scheduleEndDate)) {
+          console.info(`[athulya-sync] resolved schedule stage dates schedule=${scheduleId} checkIn=${item.scheduleStartTime} checkInDate=${item.scheduleDate} checkOut=${item.scheduleEndTime} checkOutDate=${item.scheduleEndDate}`);
         }
         const scheduledStartAt = localScheduleDateTimeToUtc(item.scheduleDate, item.scheduleStartTime);
         const scheduledEndAt = localScheduleDateTimeToUtc(item.scheduleDate, item.scheduleEndTime);

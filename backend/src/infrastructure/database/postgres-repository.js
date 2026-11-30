@@ -1003,9 +1003,13 @@ class PostgresRepository {
               OR COALESCE(s.patient->>'name','') ILIKE '%'||$2||'%' OR COALESCE(s.patient->>'id','') ILIKE '%'||$2||'%')
          AND ($3='all' OR s.check_in_status=$3 OR s.check_out_status=$3 OR s.session_status=$3)
          AND ($6::text IS NULL OR EXISTS (SELECT 1 FROM athulya_schedules aps WHERE aps.organization_id=s.organization_id AND aps.athulya_schedule_id=s.external_assignment_id AND aps.care_manager_external_id=$6))
-         AND ($7::date IS NULL OR s.scheduled_start_at >= ($7::date::timestamp AT TIME ZONE $9))
-         AND ($8::date IS NULL OR s.scheduled_start_at < (($8::date + 1)::timestamp AT TIME ZONE $9))
-       GROUP BY s.id ORDER BY s.scheduled_start_at DESC LIMIT $4 OFFSET $5`,
+         AND (($7::date IS NULL AND $8::date IS NULL) OR EXISTS (
+           SELECT 1 FROM attendance_stage_tasks stage_date
+           WHERE stage_date.assignment_session_id=s.id
+             AND ($7::date IS NULL OR stage_date.scheduled_at >= ($7::date::timestamp AT TIME ZONE $9))
+             AND ($8::date IS NULL OR stage_date.scheduled_at < (($8::date + 1)::timestamp AT TIME ZONE $9))
+         ))
+       GROUP BY s.id ORDER BY GREATEST(s.scheduled_start_at,s.scheduled_end_at) DESC LIMIT $4 OFFSET $5`,
       [organizationId, String(search || "").trim(), status, safeLimit, safeOffset, careManagerExternalId || null, fromDate, toDate, timezone],
     );
     return r.rows.map((row) => this.mapAttendanceSummary(row));
@@ -1017,8 +1021,12 @@ class PostgresRepository {
       `SELECT COUNT(*)::int AS total FROM attendance_sessions s
        WHERE s.organization_id=$1
          AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM athulya_schedules aps WHERE aps.organization_id=s.organization_id AND aps.athulya_schedule_id=s.external_assignment_id AND aps.care_manager_external_id=$2))
-         AND ($3::date IS NULL OR s.scheduled_start_at >= ($3::date::timestamp AT TIME ZONE $5))
-         AND ($4::date IS NULL OR s.scheduled_start_at < (($4::date + 1)::timestamp AT TIME ZONE $5))`,
+         AND (($3::date IS NULL AND $4::date IS NULL) OR EXISTS (
+           SELECT 1 FROM attendance_stage_tasks stage_date
+           WHERE stage_date.assignment_session_id=s.id
+             AND ($3::date IS NULL OR stage_date.scheduled_at >= ($3::date::timestamp AT TIME ZONE $5))
+             AND ($4::date IS NULL OR stage_date.scheduled_at < (($4::date + 1)::timestamp AT TIME ZONE $5))
+         ))`,
       [organizationId, careManagerExternalId || null, fromDate, toDate, timezone],
     );
     return Number(rows[0]?.total || 0);
@@ -1029,11 +1037,14 @@ class PostgresRepository {
       this.pool.query(
         `WITH bounds AS (SELECT date_trunc('day', NOW() AT TIME ZONE $2) AT TIME ZONE $2 AS day_start)
          SELECT
-           COUNT(*) FILTER (WHERE scheduled_start_at >= bounds.day_start AND scheduled_start_at < bounds.day_start + INTERVAL '1 day')::int AS scheduled_today,
+           COUNT(*) FILTER (WHERE
+             (scheduled_start_at >= bounds.day_start AND scheduled_start_at < bounds.day_start + INTERVAL '1 day')
+             OR (scheduled_end_at >= bounds.day_start AND scheduled_end_at < bounds.day_start + INTERVAL '1 day')
+           )::int AS scheduled_today,
            COUNT(*) FILTER (WHERE check_in_status='confirmed' AND scheduled_start_at >= bounds.day_start AND scheduled_start_at < bounds.day_start + INTERVAL '1 day')::int AS check_ins_confirmed,
-           COUNT(*) FILTER (WHERE check_out_status='confirmed' AND scheduled_start_at >= bounds.day_start AND scheduled_start_at < bounds.day_start + INTERVAL '1 day')::int AS check_outs_confirmed,
+           COUNT(*) FILTER (WHERE check_out_status='confirmed' AND scheduled_end_at >= bounds.day_start AND scheduled_end_at < bounds.day_start + INTERVAL '1 day')::int AS check_outs_confirmed,
            COUNT(*) FILTER (WHERE check_in_status IN ('scheduled','calling','processing','retry','follow_up','escalated') AND scheduled_start_at >= bounds.day_start AND scheduled_start_at < bounds.day_start + INTERVAL '1 day')::int AS check_ins_pending,
-           COUNT(*) FILTER (WHERE check_out_status IN ('scheduled','calling','processing','retry','follow_up','escalated') AND scheduled_start_at >= bounds.day_start AND scheduled_start_at < bounds.day_start + INTERVAL '1 day')::int AS check_outs_pending,
+           COUNT(*) FILTER (WHERE check_out_status IN ('scheduled','calling','processing','retry','follow_up','escalated') AND scheduled_end_at >= bounds.day_start AND scheduled_end_at < bounds.day_start + INTERVAL '1 day')::int AS check_outs_pending,
            COUNT(*) FILTER (WHERE check_in_status IN ('not_answered','unresolved','missed','review') OR check_out_status IN ('not_answered','unresolved','missed','review'))::int AS exceptions
            ,COUNT(*) FILTER (WHERE session_status='completed')::int AS completed_schedules
          FROM attendance_sessions s CROSS JOIN bounds WHERE s.organization_id=$1 AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM athulya_schedules aps WHERE aps.organization_id=s.organization_id AND aps.athulya_schedule_id=s.external_assignment_id AND aps.care_manager_external_id=$3))`, [organizationId, timezone, careManagerExternalId || null],
