@@ -1,7 +1,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
-const { Connector } = require("@google-cloud/cloud-sql-connector");
+const { Pool } = require("pg");
 const { PostgresRepository } = require("../infrastructure/database/postgres-repository");
 const { PostgresJobQueue } = require("../infrastructure/database/postgres-queue");
 const { normalizeSarvamWebhook } = require("../infrastructure/integrations/sarvam-webhook");
@@ -11,18 +11,8 @@ const { normalizeIndianMobile } = require("../domain/attendance/phone-number");
 let dependenciesPromise;
 async function getDependencies() {
   if (!dependenciesPromise) dependenciesPromise = (async () => {
-    const { Pool } = require("pg");
-    const databaseUrl = new URL(process.env.DATABASE_URL);
-    const connector = new Connector();
-    const connectionOptions = await connector.getOptions({
-      instanceConnectionName: process.env.INSTANCE_CONNECTION_NAME,
-      ipType: process.env.CLOUD_SQL_IP_TYPE || "PUBLIC",
-    });
     const pool = new Pool({
-      ...connectionOptions,
-      user: decodeURIComponent(databaseUrl.username),
-      password: decodeURIComponent(databaseUrl.password),
-      database: databaseUrl.pathname.replace(/^\//, ""),
+      connectionString: process.env.DATABASE_URL,
       max: Number(process.env.FUNCTION_DB_POOL_MAX) || 1,
       connectionTimeoutMillis: 10_000,
       idleTimeoutMillis: 30_000,
