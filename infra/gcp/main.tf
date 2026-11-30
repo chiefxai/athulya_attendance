@@ -65,10 +65,6 @@ variable "sarvam_app_version" {
 variable "sarvam_connection_id" { type = string }
 variable "sarvam_agent_phone_number" { type = string }
 variable "bucket_name" { type = string }
-variable "storage_hmac_service_account_email" {
-  type        = string
-  description = "Dedicated service account whose Cloud Storage HMAC key is supplied via Secret Manager."
-}
 variable "api_gateway_api_id" {
   type    = string
   default = "attendance-call-api"
@@ -174,6 +170,11 @@ resource "google_service_account" "worker" {
   display_name = "Attendance queue worker runtime"
 }
 
+resource "google_service_account" "recordings_s3" {
+  account_id   = "attendance-recordings-s3"
+  display_name = "Attendance recordings S3-compatible storage"
+}
+
 resource "google_service_account" "sarvam_webhook" {
   account_id   = "attendance-sarvam-webhook"
   display_name = "Attendance Sarvam webhook function"
@@ -229,7 +230,7 @@ resource "google_service_account_iam_member" "cloud_tasks_token_creator" {
 resource "google_storage_bucket_iam_member" "recordings_hmac" {
   bucket = google_storage_bucket.recordings.name
   role   = "roles/storage.objectAdmin"
-  member = "serviceAccount:${var.storage_hmac_service_account_email}"
+  member = "serviceAccount:${google_service_account.recordings_s3.email}"
 }
 
 resource "google_secret_manager_secret_iam_member" "api_secrets" {
@@ -699,3 +700,4 @@ output "api_gateway_url" { value = google_api_gateway_gateway.attendance.default
 output "cloud_sql_connection_name" { value = local.cloud_sql_connection }
 output "migration_job_name" { value = google_cloud_run_v2_job.migrate.name }
 output "recordings_bucket" { value = google_storage_bucket.recordings.name }
+output "recordings_s3_service_account_email" { value = google_service_account.recordings_s3.email }
