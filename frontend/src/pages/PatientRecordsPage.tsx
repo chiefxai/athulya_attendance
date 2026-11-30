@@ -81,7 +81,6 @@ export function PatientRecordsPage() {
   const activeFilters = Number(hub !== "all") + Number(category !== "all") + Number(language !== "all") + Number(status !== "all");
   const openEdit = (record: PatientRecord) => {
     setNewPatient({ id: record.id, name: record.name, phoneNumber: record.phoneNumber || "", address: record.address || "", language: record.language || "en", careCategory: record.careCategory === "Not specified" ? "" : record.careCategory, hub: record.hub === "Not specified" ? "" : record.hub });
-    setPhoneError("");
     setEditOpen(true);
   };
   const closeEditDialog = () => {
