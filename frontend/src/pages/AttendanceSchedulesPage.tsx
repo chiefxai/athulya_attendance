@@ -210,6 +210,23 @@ function scheduleClock(value: string | null | undefined) {
   return value;
 }
 
+function scheduleDayHint(value: string | null | undefined, scheduleDate: string | null | undefined) {
+  if (!value || !scheduleDate || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
+  const instant = new Date(value);
+  if (Number.isNaN(instant.getTime())) return null;
+  const localDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(instant);
+  const serviceDate = scheduleDate.slice(0, 10);
+  if (localDate === serviceDate) return null;
+  const nextDate = new Date(`${serviceDate}T00:00:00.000Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  if (localDate === nextDate.toISOString().slice(0, 10)) return "Tomorrow";
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric",
+  }).format(instant);
+}
+
 function dateTimeLabel(value: string | null | undefined) {
   if (!value) return "—";
   const date = new Date(value);
@@ -234,6 +251,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTi
   const stageName = stage === "checkIn" ? "Checked In" : "Completed";
   const missingCaregivers = caregivers.filter((caregiver) => !records.some((record) => caregiverMatchesAttendance(record, caregiver)));
   const scheduledTimeLabel = scheduleClock(scheduledTime) === "—" ? emptyLabel : scheduleClock(scheduledTime);
+  const scheduledDayHint = scheduleDayHint(scheduledTime, scheduleDate);
   if (!records.length && !caregivers.length) return <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
     <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
       {scheduledTimeLabel}
@@ -265,6 +283,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTi
           ? stageStatus.nextCallAt
           : scheduledTime;
       const hint = localStageHint([record], stage, scheduleDate, retryLimit);
+      const displayDayHint = scheduleDayHint(displayTime, scheduleDate);
       return <Stack key={record.sessionId} spacing={0.45} sx={compact ? { minWidth: 0 } : { p: 0.75, border: "1px solid #dce5ef", borderLeft: "3px solid #91a9cf", borderRadius: 1.25, bgcolor: "#fff" }}>
         {!compact && <Typography variant="caption" color="primary.dark" fontWeight={750}>Caregiver · {record.employee.name || record.employee.id || "Unknown"}</Typography>}
         {!compact && record.employee.id && record.employee.name && <Typography variant="caption" color="text.secondary" sx={{ mt: "-3px !important" }}>ID {record.employee.id}</Typography>}
@@ -272,6 +291,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTi
           <Typography variant="body2" color={stageStatus.status === "confirmed" ? "text.primary" : displayTime ? "text.secondary" : "text.disabled"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
             {displayTime ? scheduleClock(displayTime) : emptyLabel}
           </Typography>
+          {displayDayHint && <Typography variant="caption" color="text.secondary" fontWeight={650}>{displayDayHint}</Typography>}
           {["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
             ? <Chip size="small" color={stageStatus.status === "escalated" ? "warning" : "error"} label={stageStatus.status === "escalated" ? "Escalation" : "Review"} clickable onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
             : <StatusChip compact status={displayStatus} />}
@@ -284,6 +304,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTi
       {!compact && caregiver.id && caregiver.name && <Typography variant="caption" color="text.secondary" sx={{ mt: "-3px !important" }}>ID {caregiver.id}</Typography>}
       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
         <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>{scheduledTimeLabel}</Typography>
+        {scheduledDayHint && <Typography variant="caption" color="text.secondary" fontWeight={650}>{scheduledDayHint}</Typography>}
         {canAssessCall && <StatusChip compact status={overdue ? "call not placed" : "upcoming"} />}
       </Stack>
     </Stack>)}
