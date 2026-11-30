@@ -6,9 +6,10 @@ const { normalizeIndianMobile } = require("../domain/attendance/phone-number");
 const { assertRepository } = require("../domain/repository-contract");
 const { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAthulyaSchedules, resolveAthulyaConnection, localDateInTimeZone } = require("../infrastructure/integrations/athulya-platform");
 const { verifyChiefVoiceSignature, normalizeChiefVoiceWebhook, normalizeChiefVoiceFailureWebhook } = require("../infrastructure/integrations/chiefvoice-webhook");
+const { normalizeSarvamWebhook } = require("../infrastructure/integrations/sarvam-webhook");
 const { processChiefVoiceResult, processChiefVoiceFailure } = require("../domain/attendance/chiefvoice-result");
 
-function createCallServiceRouter({ express, repository, queue, recordings }) {
+function createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler = null }) {
   if (!express?.Router) throw new Error("An Express-compatible module is required");
   assertRepository(repository);
   if (!queue?.enqueue || !queue?.transaction) throw new Error("A transactional durable job queue is required");
@@ -29,6 +30,8 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
   };
   router.use(async (req, res, next) => {
     if (req.method === "POST" && req.path === "/webhooks/chiefvoice") return next();
+    if (req.method === "POST" && (req.path === "/sarvam/context" || req.path.startsWith("/webhooks/sarvam/"))) return next();
+    if (req.method === "POST" && req.path === "/internal/tasks/place-call") return next();
     if (req.method === "POST" && req.path === "/internal/scheduled-tick") {
       if (!validateScheduledTickToken(req)) return res.status(401).json({ error: "Valid scheduler credentials are required" });
       try {
@@ -88,6 +91,60 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
     }
     return req.orgId;
   };
+
+  router.post("/internal/tasks/place-call", async (req, res) => {
+    const expected = Buffer.from(String(process.env.CALL_TASK_SHARED_SECRET || ""));
+    const supplied = Buffer.from(String(req.get("x-call-task-token") || ""));
+    if (expected.length < 32 || expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+      return res.status(401).json({ error: "Invalid task credentials" });
+    }
+    if (typeof placeCallHandler !== "function") return res.status(503).json({ error: "Call task handler is unavailable" });
+    const payload = req.body?.payload;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return res.status(400).json({ error: "Invalid task payload" });
+    try {
+      await placeCallHandler(payload);
+      return res.status(204).send();
+    } catch (error) {
+      if (error.safeToRetry === false) return res.status(204).send();
+      if (error.status === 429) return res.status(429).send();
+      return res.status(500).json({ error: "Call task processing failed" });
+    }
+  });
+
+  router.post("/sarvam/context", async (req, res) => {
+    const expected = Buffer.from(String(process.env.SARVAM_CONTEXT_TOKEN || ""));
+    const supplied = Buffer.from(String(req.get("x-sarvam-context-token") || ""));
+    if (expected.length < 32 || expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+      return res.status(401).json({ error: "Invalid context credentials" });
+    }
+    const phoneNumber = normalizeIndianMobile(req.body?.user_identifier || req.body?.user_phone_number || req.body?.phone_number);
+    if (!phoneNumber) return res.status(400).json({ error: "A valid call phone number is required" });
+    try {
+      const context = await repository.getSarvamCallContextForPhone(phoneNumber);
+      if (!context) return res.status(404).json({ error: "No unique active call context matched" });
+      return res.status(200).json({ agent_variables: context });
+    } catch (error) { return next(error); }
+  });
+
+  router.post("/webhooks/sarvam/:callAttemptId/:callbackToken", async (req, res) => {
+    const { callAttemptId, callbackToken } = req.params;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(callAttemptId)
+      || !/^[A-Za-z0-9_-]{43}$/.test(callbackToken)) return res.status(404).json({ error: "Not found" });
+    try {
+      const tokenHash = crypto.createHash("sha256").update(callbackToken).digest("hex");
+      if (!await repository.verifySarvamWebhookToken(callAttemptId, tokenHash)) return res.status(401).json({ error: "Invalid callback credential" });
+      const event = normalizeSarvamWebhook(req.body);
+      if (event.callAttemptId && event.callAttemptId !== callAttemptId) return res.status(400).json({ error: "Callback correlation mismatch" });
+      const result = event.failure
+        ? await processChiefVoiceFailure({ event, repository, queue })
+        : await processChiefVoiceResult({ event, repository, queue });
+      return res.status(200).json({ received: true, ...(result.duplicate ? { duplicate: true } : {}) });
+    } catch (error) {
+      const status = error.status === 400 ? 400 : error.status === 404 ? 404 : 500;
+      console.error("[sarvam-webhook] processing failed", { code: String(error.safeCode || error.code || "webhook_processing_failed").replace(/[^a-z0-9_-]/gi, "").slice(0, 40) });
+      return res.status(status).json({ error: "Webhook processing failed" });
+    }
+  });
   const requireAdmin = (req, res) => {
     if (req.webUser?.role === "admin") return true;
     res.status(403).json({ error: "Admin access is required for this action." });
@@ -112,7 +169,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
     const configuredGrace = envNumber("ATHULYA_LATE_SCHEDULE_GRACE_MINUTES", 2);
     const environmentGrace = Number.isInteger(configuredGrace) && configuredGrace >= 0 && configuredGrace <= 30 ? configuredGrace : 2;
     return {
-      defaultFromNumber: stored.defaultFromNumber ?? process.env.CHIEFVOICE_CALLER_ID ?? "",
+      defaultFromNumber: stored.defaultFromNumber ?? process.env.SARVAM_AGENT_PHONE_NUMBER ?? process.env.CHIEFVOICE_CALLER_ID ?? "",
       unansweredCallEscalation: stored.unansweredCallEscalation ?? "call_care_manager",
       lateScheduleGraceMinutes: stored.lateScheduleGraceMinutes ?? environmentGrace,
       retry: {
@@ -749,7 +806,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
       const patientPhoneInput = String(body.patient?.phoneNumber || "").trim();
       const patientPhone = patientPhoneInput ? normalizeIndianMobile(patientPhoneInput) : "";
       if (missing.length || !fromNumber || !body.employee?.id || !body.employee?.name || !body.patient?.id || !body.patient?.name || !body.patient?.address) {
-        return res.status(400).json({ error: "Assignment requires assignmentId, language, scheduledStartAt, scheduledEndAt, employee identity, patient identity and address, and either fromNumber or the default ChiefVoice caller ID in Settings/.env" });
+        return res.status(400).json({ error: "Assignment requires assignmentId, language, scheduledStartAt, scheduledEndAt, employee identity, patient identity and address, and either fromNumber or the configured provider caller ID" });
       }
       if (!employeePhone) return res.status(400).json({ error: "Enter a valid 10-digit Indian employee mobile number, optionally prefixed with 91 or +91." });
       if (patientPhoneInput && !patientPhone) return res.status(400).json({ error: "Enter a valid 10-digit Indian patient mobile number, optionally prefixed with 91 or +91." });
@@ -777,7 +834,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
         }, client);
         const created = await repository.createAttendanceSession({
           organizationId, assignmentId: body.assignmentId, scheduleVersion: body.scheduleVersion || "1",
-          callProvider: "chiefvoice", fromNumber, language: body.language,
+          callProvider: process.env.CALL_PROVIDER || "sarvam", fromNumber, language: body.language,
           employee: { ...body.employee, companyName: employeeCompanyName, phoneNumber: employeePhone },
           patient: { ...body.patient, phoneNumber: patientPhone || undefined }, scheduledStartAt: startAt,
           scheduledEndAt: endAt, metadata: body.metadata || {},

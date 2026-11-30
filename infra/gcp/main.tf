@@ -9,6 +9,10 @@ terraform {
       source  = "hashicorp/google-beta"
       version = "~> 7.0"
     }
+    archive = {
+      source  = "hashicorp/archive"
+      version = "~> 2.7"
+    }
   }
 }
 
@@ -45,12 +49,21 @@ variable "frontend_image" { type = string }
 variable "default_organization_id" { type = string }
 variable "api_secret_env" {
   type        = map(string)
-  description = "Environment variable name to Secret Manager secret ID. Must include DATABASE_URL, API_KEY_ADMIN_TOKEN, ATHULYA_CREDENTIALS_ENCRYPTION_KEY, CHIEFVOICE_API_KEY, CHIEFVOICE_WEBHOOK_SECRET, EVENTBRIDGE_SCHEDULER_TOKEN, OBJECT_STORAGE_ACCESS_KEY, and OBJECT_STORAGE_SECRET_KEY."
+  description = "Environment variable name to Secret Manager secret ID. Include DATABASE_URL, API_KEY_ADMIN_TOKEN, ATHULYA_CREDENTIALS_ENCRYPTION_KEY, SARVAM_API_KEY, SARVAM_CONTEXT_TOKEN, CALL_TASK_SHARED_SECRET, EVENTBRIDGE_SCHEDULER_TOKEN, OBJECT_STORAGE_ACCESS_KEY, and OBJECT_STORAGE_SECRET_KEY."
 }
 variable "worker_secret_env" {
   type        = map(string)
-  description = "Environment variable name to Secret Manager secret ID for worker-only dependencies."
+  description = "Environment variable name to Secret Manager secret ID. Include DATABASE_URL, SARVAM_API_KEY, CALL_TASK_SHARED_SECRET, and any configured integration/storage secrets used by the worker."
 }
+variable "sarvam_org_id" { type = string }
+variable "sarvam_workspace_id" { type = string }
+variable "sarvam_app_id" { type = string }
+variable "sarvam_app_version" {
+  type    = number
+  default = 1
+}
+variable "sarvam_connection_id" { type = string }
+variable "sarvam_agent_phone_number" { type = string }
 variable "bucket_name" { type = string }
 variable "storage_hmac_service_account_email" {
   type        = string
@@ -60,6 +73,20 @@ variable "api_gateway_api_id" {
   type    = string
   default = "attendance-call-api"
 }
+variable "sarvam_max_active_calls" {
+  type        = number
+  default     = 3
+  description = "App-level ceiling; defaults to 3 to leave one PAYG concurrency slot for other organization traffic."
+  validation {
+    condition     = var.sarvam_max_active_calls >= 1 && var.sarvam_max_active_calls <= 4
+    error_message = "sarvam_max_active_calls must be between 1 and the PAYG plan's documented cap of 4."
+  }
+}
+variable "sarvam_webhook_min_instances" {
+  type        = number
+  default     = 0
+  description = "Use 0 for lowest cost; set to 1 if webhook cold-start latency is unacceptable."
+}
 
 locals {
   cloud_sql_connection = google_sql_database_instance.attendance.connection_name
@@ -67,17 +94,27 @@ locals {
   api_gateway_spec = templatefile("${path.module}/openapi.yaml.template", {
     api_gateway_host = local.api_gateway_host
     api_backend_url  = google_cloud_run_v2_service.api.uri
+    sarvam_function_url = google_cloudfunctions2_function.sarvam_webhook.service_config[0].uri
   })
+  call_task_url = "${google_cloud_run_v2_service.api.uri}/api/call-service/internal/tasks/place-call"
 }
 
 resource "google_project_service" "required" {
   for_each = toset([
     "apigateway.googleapis.com", "artifactregistry.googleapis.com", "cloudresourcemanager.googleapis.com",
-    "iam.googleapis.com", "run.googleapis.com", "servicemanagement.googleapis.com", "servicecontrol.googleapis.com",
+    "cloudbuild.googleapis.com", "cloudfunctions.googleapis.com", "cloudtasks.googleapis.com", "eventarc.googleapis.com",
+    "iam.googleapis.com", "iamcredentials.googleapis.com", "run.googleapis.com", "servicemanagement.googleapis.com", "servicecontrol.googleapis.com",
     "sqladmin.googleapis.com", "storage.googleapis.com", "secretmanager.googleapis.com"
   ])
   service            = each.value
   disable_on_destroy = false
+}
+
+resource "google_project_service_identity" "cloud_tasks" {
+  provider = google-beta
+  project  = var.project_id
+  service  = "cloudtasks.googleapis.com"
+  depends_on = [google_project_service.required]
 }
 
 resource "google_sql_database_instance" "attendance" {
@@ -137,6 +174,33 @@ resource "google_service_account" "worker" {
   display_name = "Attendance queue worker runtime"
 }
 
+resource "google_service_account" "sarvam_webhook" {
+  account_id   = "attendance-sarvam-webhook"
+  display_name = "Attendance Sarvam webhook function"
+}
+
+resource "google_storage_bucket" "function_source" {
+  name                        = "${var.project_id}-attendance-function-source"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = false
+  depends_on                  = [google_project_service.required]
+}
+
+data "archive_file" "sarvam_webhook" {
+  type        = "zip"
+  source_dir  = "${path.module}/../../backend"
+  output_path = "${path.module}/.terraform/sarvam-webhook-source.zip"
+  excludes    = ["node_modules/**", "test/**", ".env", ".env.*", ".git/**"]
+}
+
+resource "google_storage_bucket_object" "sarvam_webhook_source" {
+  name   = "functions/sarvam-webhook-${data.archive_file.sarvam_webhook.output_sha256}.zip"
+  bucket = google_storage_bucket.function_source.name
+  source = data.archive_file.sarvam_webhook.output_path
+}
+
 resource "google_project_iam_member" "api_cloudsql_client" {
   project = var.project_id
   role    = "roles/cloudsql.client"
@@ -147,6 +211,19 @@ resource "google_project_iam_member" "worker_cloudsql_client" {
   project = var.project_id
   role    = "roles/cloudsql.client"
   member  = "serviceAccount:${google_service_account.worker.email}"
+}
+
+resource "google_project_iam_member" "sarvam_webhook_cloudsql_client" {
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member  = "serviceAccount:${google_service_account.sarvam_webhook.email}"
+}
+
+resource "google_service_account_iam_member" "cloud_tasks_token_creator" {
+  service_account_id = google_service_account.worker.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_project_service_identity.cloud_tasks.email}"
+  depends_on         = [google_project_service.required]
 }
 
 resource "google_storage_bucket_iam_member" "recordings_hmac" {
@@ -169,6 +246,105 @@ resource "google_secret_manager_secret_iam_member" "worker_secrets" {
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.worker.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "sarvam_webhook_secrets" {
+  for_each  = toset([var.api_secret_env["DATABASE_URL"], var.api_secret_env["SARVAM_CONTEXT_TOKEN"]])
+  project   = var.project_id
+  secret_id = each.value
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.sarvam_webhook.email}"
+}
+
+resource "google_cloud_tasks_queue" "sarvam_call_dispatch" {
+  name     = "sarvam-call-dispatch"
+  location = var.region
+  rate_limits {
+    max_dispatches_per_second = 0.25
+    max_concurrent_dispatches = 4
+  }
+  retry_config {
+    max_attempts       = 10
+    max_retry_duration = "1800s"
+    min_backoff        = "5s"
+    max_backoff        = "180s"
+    max_doublings      = 5
+  }
+  depends_on = [google_project_service.required]
+}
+
+resource "google_cloud_tasks_queue_iam_member" "worker_enqueues_sarvam_calls" {
+  project  = var.project_id
+  location = google_cloud_tasks_queue.sarvam_call_dispatch.location
+  name     = google_cloud_tasks_queue.sarvam_call_dispatch.name
+  role     = "roles/cloudtasks.enqueuer"
+  member   = "serviceAccount:${google_service_account.worker.email}"
+}
+
+resource "google_cloudfunctions2_function" "sarvam_webhook" {
+  name        = "attendance-sarvam-webhook"
+  location    = var.region
+  description = "Validates Sarvam callbacks and persists call outcomes through Cloud SQL."
+  build_config {
+    runtime     = "nodejs22"
+    entry_point = "sarvamWebhook"
+    source {
+      storage_source {
+        bucket = google_storage_bucket.function_source.name
+        object = google_storage_bucket_object.sarvam_webhook_source.name
+      }
+    }
+  }
+  service_config {
+    service_account_email            = google_service_account.sarvam_webhook.email
+    available_memory                  = "512M"
+    timeout_seconds                   = 30
+    max_instance_count                = 10
+    min_instance_count                = var.sarvam_webhook_min_instances
+    max_instance_request_concurrency  = 1
+    ingress_settings                  = "ALLOW_ALL"
+    all_traffic_on_latest_revision    = true
+    environment_variables = {
+      INSTANCE_CONNECTION_NAME = local.cloud_sql_connection
+      FUNCTION_DB_POOL_MAX     = "1"
+      NODE_ENV                 = "production"
+    }
+    secret_environment_variables {
+      key        = "DATABASE_URL"
+      project_id = var.project_id
+      secret     = var.api_secret_env["DATABASE_URL"]
+      version    = "latest"
+    }
+    secret_environment_variables {
+      key        = "SARVAM_CONTEXT_TOKEN"
+      project_id = var.project_id
+      secret     = var.api_secret_env["SARVAM_CONTEXT_TOKEN"]
+      version    = "latest"
+    }
+  }
+  depends_on = [
+    google_project_service.required,
+    google_storage_bucket_object.sarvam_webhook_source,
+    google_secret_manager_secret_iam_member.sarvam_webhook_secrets,
+    google_project_iam_member.sarvam_webhook_cloudsql_client,
+    google_sql_database.attendance,
+    google_sql_user.attendance,
+  ]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_sarvam_webhook" {
+  project  = var.project_id
+  name     = google_cloudfunctions2_function.sarvam_webhook.name
+  location = google_cloudfunctions2_function.sarvam_webhook.location
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.api_gateway.email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "cloud_tasks_invokes_api" {
+  name     = google_cloud_run_v2_service.api.name
+  location = google_cloud_run_v2_service.api.location
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.worker.email}"
 }
 
 resource "google_cloud_run_v2_job" "migrate" {
@@ -220,6 +396,10 @@ resource "google_cloud_run_v2_service" "api" {
       image = var.api_image
       ports { container_port = 3000 }
       env {
+        name  = "GOOGLE_CLOUD_PROJECT"
+        value = var.project_id
+      }
+      env {
         name  = "NODE_ENV"
         value = "production"
       }
@@ -246,6 +426,54 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "PG_POOL_MAX"
         value = "5"
+      }
+      env {
+        name  = "CALL_PROVIDER"
+        value = "sarvam"
+      }
+      env {
+        name  = "MAX_CONCURRENT_CALLS"
+        value = tostring(var.sarvam_max_active_calls)
+      }
+      env {
+        name  = "SARVAM_ORG_ID"
+        value = var.sarvam_org_id
+      }
+      env {
+        name  = "SARVAM_WORKSPACE_ID"
+        value = var.sarvam_workspace_id
+      }
+      env {
+        name  = "SARVAM_APP_ID"
+        value = var.sarvam_app_id
+      }
+      env {
+        name  = "SARVAM_APP_VERSION"
+        value = tostring(var.sarvam_app_version)
+      }
+      env {
+        name  = "SARVAM_CONNECTION_ID"
+        value = var.sarvam_connection_id
+      }
+      env {
+        name  = "SARVAM_AGENT_PHONE_NUMBER"
+        value = var.sarvam_agent_phone_number
+      }
+      env {
+        name  = "CALL_TASK_TARGET_URL"
+        value = local.call_task_url
+      }
+      env {
+        name  = "CALL_TASK_QUEUE"
+        value = google_cloud_tasks_queue.sarvam_call_dispatch.name
+      }
+      env {
+        name  = "CALL_TASK_LOCATION"
+        value = var.region
+      }
+      env {
+        name  = "CALL_TASK_INVOKER_SERVICE_ACCOUNT"
+        value = google_service_account.worker.email
       }
       dynamic "env" {
         for_each = var.api_secret_env
@@ -289,6 +517,10 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
       image   = var.worker_image
       command = ["node", "src/workers/start-worker.js"]
       env {
+        name  = "GOOGLE_CLOUD_PROJECT"
+        value = var.project_id
+      }
+      env {
         name  = "NODE_ENV"
         value = "production"
       }
@@ -311,6 +543,58 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
       env {
         name  = "DEFAULT_ORGANIZATION_ID"
         value = var.default_organization_id
+      }
+      env {
+        name  = "CALL_PROVIDER"
+        value = "sarvam"
+      }
+      env {
+        name  = "MAX_CONCURRENT_CALLS"
+        value = tostring(var.sarvam_max_active_calls)
+      }
+      env {
+        name  = "SARVAM_ORG_ID"
+        value = var.sarvam_org_id
+      }
+      env {
+        name  = "SARVAM_WORKSPACE_ID"
+        value = var.sarvam_workspace_id
+      }
+      env {
+        name  = "SARVAM_APP_ID"
+        value = var.sarvam_app_id
+      }
+      env {
+        name  = "SARVAM_APP_VERSION"
+        value = tostring(var.sarvam_app_version)
+      }
+      env {
+        name  = "SARVAM_CONNECTION_ID"
+        value = var.sarvam_connection_id
+      }
+      env {
+        name  = "SARVAM_AGENT_PHONE_NUMBER"
+        value = var.sarvam_agent_phone_number
+      }
+      env {
+        name  = "SARVAM_WEBHOOK_BASE_URL"
+        value = "https://${google_api_gateway_gateway.attendance.default_hostname}/api/call-service/webhooks/sarvam"
+      }
+      env {
+        name  = "CALL_TASK_LOCATION"
+        value = var.region
+      }
+      env {
+        name  = "CALL_TASK_QUEUE"
+        value = google_cloud_tasks_queue.sarvam_call_dispatch.name
+      }
+      env {
+        name  = "CALL_TASK_INVOKER_SERVICE_ACCOUNT"
+        value = google_service_account.worker.email
+      }
+      env {
+        name  = "CALL_TASK_TARGET_URL"
+        value = local.call_task_url
       }
       dynamic "env" {
         for_each = var.worker_secret_env
@@ -395,7 +679,10 @@ resource "google_api_gateway_api_config" "attendance" {
     }
   }
   lifecycle { create_before_destroy = true }
-  depends_on = [google_cloud_run_v2_service_iam_member.gateway_invokes_api]
+  depends_on = [
+    google_cloud_run_v2_service_iam_member.gateway_invokes_api,
+    google_cloud_run_v2_service_iam_member.gateway_invokes_sarvam_webhook,
+  ]
 }
 
 resource "google_api_gateway_gateway" "attendance" {

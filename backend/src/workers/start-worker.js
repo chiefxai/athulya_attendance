@@ -7,11 +7,13 @@ const {
   createMinioRecordingStore,
   createPostgresPool,
   createChiefVoiceClient,
+  createSarvamClient,
   loadConfig,
   PostgresJobQueue,
   PostgresRepository,
   startWorkers,
   createAttendanceBackendClient,
+  createCloudTasksDispatcher,
   createAthulyaScheduleSyncHandler,
   createAthulyaAttendanceClient,
   latestDueAthulyaSyncSlot,
@@ -27,7 +29,8 @@ async function main() {
     defaultMaxAttempts: config.worker.maxAttempts,
     retry: config.worker.retry,
   });
-  const chiefvoice = createChiefVoiceClient({
+  const provider = process.env.CALL_PROVIDER || "sarvam";
+  const chiefvoice = provider === "sarvam" ? createSarvamClient() : createChiefVoiceClient({
     apiKeyProvider: async () => {
       const settings = await repository.getOrganizationCallSettings(config.organizationId || process.env.DEFAULT_ORGANIZATION_ID);
       return settings.encryptedChiefVoiceApiKey
@@ -51,7 +54,8 @@ async function main() {
       sync_athulya_schedules: createAthulyaScheduleSyncHandler({ repository, queue }),
     },
   });
-  const worker = startWorkers({ queue, handlers, ...config.worker });
+  const callDispatcher = process.env.CALL_TASK_TARGET_URL ? createCloudTasksDispatcher() : null;
+  const worker = startWorkers({ queue, handlers, dispatchCall: callDispatcher?.dispatch, ...config.worker });
   let stopping = false;
   const autoSyncIntervalMs = Math.max(15_000, Number(process.env.ATHULYA_AUTO_SYNC_SCAN_INTERVAL_MS) || 60_000);
   let schedulingAthulyaSync = false;
