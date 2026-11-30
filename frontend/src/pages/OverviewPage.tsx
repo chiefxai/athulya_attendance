@@ -1,17 +1,13 @@
 import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
-import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Stack, TextField, Typography } from "@mui/material";
 import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 import GroupRoundedIcon from "@mui/icons-material/GroupRounded";
 import HowToRegRoundedIcon from "@mui/icons-material/HowToRegRounded";
 import CrisisAlertRoundedIcon from "@mui/icons-material/CrisisAlertRounded";
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
-import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
-import MarkEmailReadRoundedIcon from "@mui/icons-material/MarkEmailReadRounded";
-import NotificationsActiveRoundedIcon from "@mui/icons-material/NotificationsActiveRounded";
-import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
-import { fetchAttendance, fetchCareManagerNotifications, markCareManagerNotificationRead, type AttendanceRecord } from "../api/client";
+import { fetchAttendance, type AttendanceRecord } from "../api/client";
 import { AttendanceStatusChart, AttendanceTrendChart, LanguageOutcomeChart, RetryVolumeChart, type AttendanceChartStatus } from "../components/BusinessCharts";
 import { MetricCard, PageHeader, SectionCard, StatusChip } from "../components/OperationsUI";
 import { ReportsPage } from "./ReportsPage";
@@ -85,11 +81,6 @@ export function OverviewPage({ userRole = "admin" }: { userRole?: "admin" | "car
     queryFn: () => fetchAttendance({ fromDate: chartStartDate, toDate: dashboardDate, limit: 500 }),
     refetchInterval: dashboardDate === todayKey ? 15_000 : false,
   });
-  const queryClient = useQueryClient();
-  const careManagerAlerts = useQuery({ queryKey: ["care-manager-notifications"], queryFn: fetchCareManagerNotifications, enabled: userRole === "care_manager", refetchInterval: 30_000 });
-  const markAlertRead = useMutation({ mutationFn: markCareManagerNotificationRead, onSuccess: () => queryClient.invalidateQueries({ queryKey: ["care-manager-notifications"] }) });
-  const careManagerAlertItems = careManagerAlerts.data || [];
-  const unreadCareManagerAlerts = careManagerAlertItems.filter((item) => !item.readAt).length;
   const records = attendanceQuery.data || [];
   const dashboardRecords = records.filter((record) => appDateKey(record.scheduledStartAt) === dashboardDate);
   const charts = useMemo(() => buildDashboardCharts(records, dashboardDate), [records, dashboardDate]);
@@ -108,77 +99,7 @@ export function OverviewPage({ userRole = "admin" }: { userRole?: "admin" | "car
 
   return <Stack spacing={2.5}>
     <PageHeader title="Attendance dashboard" actions={<><TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={(event) => setDashboardDate(event.target.value)} InputLabelProps={{ shrink: true }} inputProps={{ max: todayKey }} /><Button component={RouterLink} to="/attendance" variant="contained" endIcon={<ArrowForwardRoundedIcon />}>Open attendance</Button></>} />
-    {userRole === "care_manager" && <SectionCard title="Care manager alerts" subtitle="Review attendance calls that need follow-up.">
-      <Stack spacing={1.5}>
-        {careManagerAlerts.isLoading && <Stack direction="row" spacing={1} alignItems="center" sx={{ py: 1 }}>
-          <CircularProgress size={18} />
-          <Typography variant="body2" color="text.secondary">Loading alerts…</Typography>
-        </Stack>}
-        {careManagerAlerts.isError && <Alert severity="error" action={<Button color="inherit" size="small" onClick={() => void careManagerAlerts.refetch()}>Retry</Button>}>
-          Care Manager alerts could not be loaded.
-        </Alert>}
-        {careManagerAlerts.isSuccess && careManagerAlertItems.length === 0 && <Alert severity="success" icon={<TaskAltRoundedIcon />}>
-          You’re all caught up. New follow-up alerts will appear here.
-        </Alert>}
-        {careManagerAlertItems.length > 0 && <>
-          <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap>
-            <Typography variant="body2" color="text.secondary">
-              {unreadCareManagerAlerts > 0 ? "Alerts that need your review" : "All alerts have been reviewed"}
-            </Typography>
-            <Chip
-              size="small"
-              color={unreadCareManagerAlerts > 0 ? "warning" : "default"}
-              variant={unreadCareManagerAlerts > 0 ? "filled" : "outlined"}
-              label={unreadCareManagerAlerts > 0 ? `${unreadCareManagerAlerts} to review` : `${careManagerAlertItems.length} reviewed`}
-            />
-          </Stack>
-          <Stack spacing={1.25}>
-            {careManagerAlertItems.map((alert) => <Box key={alert.id} sx={{
-              p: { xs: 1.25, sm: 1.75 },
-              border: "1px solid",
-              borderColor: alert.readAt ? "#e4e9ef" : "#f3d59a",
-              borderLeft: alert.readAt ? "3px solid #cbd5e1" : "3px solid #e6a23c",
-              borderRadius: 2.5,
-              bgcolor: alert.readAt ? "#fff" : "#fffaf1",
-            }}>
-              <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} justifyContent="space-between" alignItems={{ sm: "center" }}>
-                <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ minWidth: 0, flex: 1 }}>
-                  <Box aria-hidden="true" sx={{
-                    width: 38, height: 38, flexShrink: 0, borderRadius: 2,
-                    display: "grid", placeItems: "center",
-                    color: alert.readAt ? "text.secondary" : "warning.dark",
-                    bgcolor: alert.readAt ? "#f1f4f7" : "#fff0cc",
-                  }}>
-                    {alert.readAt ? <MarkEmailReadRoundedIcon fontSize="small" /> : <NotificationsActiveRoundedIcon fontSize="small" />}
-                  </Box>
-                  <Stack spacing={0.5} sx={{ minWidth: 0, flex: 1 }}>
-                    <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                      <Typography variant="body2" fontWeight={750} sx={{ overflowWrap: "anywhere" }}>{alert.title}</Typography>
-                      <Chip size="small" label={alert.readAt ? "Reviewed" : "Needs review"} color={alert.readAt ? "default" : "warning"} variant={alert.readAt ? "outlined" : "filled"} sx={{ height: 22 }} />
-                    </Stack>
-                    <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.45, overflowWrap: "anywhere" }}>{alert.message}</Typography>
-                    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ pt: 0.25 }}>
-                      <AccessTimeRoundedIcon sx={{ fontSize: 14, color: "text.secondary" }} />
-                      <Typography variant="caption" color="text.secondary">{formatAppDateTime(alert.createdAt)}</Typography>
-                    </Stack>
-                  </Stack>
-                </Stack>
-                {!alert.readAt && <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<TaskAltRoundedIcon />}
-                  onClick={() => markAlertRead.mutate(alert.id)}
-                  disabled={markAlertRead.isPending}
-                  sx={{ minHeight: 40, flexShrink: 0, alignSelf: { xs: "stretch", sm: "center" } }}
-                >
-                  {markAlertRead.isPending ? "Saving…" : "Mark reviewed"}
-                </Button>}
-              </Stack>
-            </Box>)}
-          </Stack>
-        </>}
-      </Stack>
-    </SectionCard>}
+
     {attendanceQuery.isError && <Alert severity="error">Could not load attendance data for the selected date. Check backend availability and authenticated organization access.</Alert>}
     <Grid container spacing={1.75}>{metrics.map((metric) => <Grid key={metric.label} size={{ xs: 12, sm: 6, md: 3 }}><MetricCard {...metric} /></Grid>)}</Grid>
     {records.length >= 500 && <Typography variant="caption" color="text.secondary">Insights show up to 500 sessions across the selected date and prior six days.</Typography>}
