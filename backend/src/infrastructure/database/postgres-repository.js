@@ -403,7 +403,9 @@ class PostgresRepository {
            raw_source_data=EXCLUDED.raw_source_data,last_synced_at=NOW(),updated_at=NOW() RETURNING id`,
           [organizationId,scheduleId,schedulePk,patientId,patientUhid,String(source.client_name ?? "").trim(),
             careManagerId,careManagerName,String(careManagerPhone ?? "").trim(),
-            item.scheduleDate || null,source.start_time == null ? null : String(source.start_time),source.end_time == null ? null : String(source.end_time),
+            item.scheduleDate || null,
+            (item.scheduleStartTime ?? source.start_time) == null ? null : String(item.scheduleStartTime ?? source.start_time),
+            (item.scheduleEndTime ?? source.end_time) == null ? null : String(item.scheduleEndTime ?? source.end_time),
             String(source.schedule_status ?? ""),String(source.service_name ?? ""),item.serviceFromDate || null,item.serviceToDate || null,
             String(source.active_service_status ?? ""),String(source.care_plan ?? ""),String(source.branch ?? ""),String(source.vendor_company ?? ""),JSON.stringify(source)],
         );

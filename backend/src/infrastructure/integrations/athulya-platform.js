@@ -87,17 +87,58 @@ function caregiverRows(record) {
   return [...unique.values()];
 }
 
+function scheduleClock(value) {
+  const text = String(value ?? "").trim();
+  if (/^\d{4}-/.test(text)) return null;
+  const match = text.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+  if (!match) return null;
+  const rawHour = Number(match[1]);
+  const minute = Number(match[2]);
+  const second = Number(match[3] || 0);
+  const meridiem = String(match[4] || "").toUpperCase();
+  if (minute > 59 || second > 59) return null;
+  if (meridiem ? rawHour < 1 || rawHour > 12 : rawHour > 23) return null;
+  const hour24 = meridiem
+    ? rawHour % 12 + (meridiem === "PM" ? 12 : 0)
+    : rawHour;
+  const hour12 = hour24 % 12 || 12;
+  return { hour12, minute, second };
+}
+
+function normalizeMatchingScheduleTimes(startValue, endValue) {
+  const start = scheduleClock(startValue);
+  const end = scheduleClock(endValue);
+  if (!start || !end
+    || start.hour12 !== end.hour12
+    || start.minute !== end.minute
+    || start.second !== end.second) {
+    return { startTime: startValue, endTime: endValue, normalized: false };
+  }
+  const format = (clock, meridiem) => `${String(clock.hour12).padStart(2, "0")}:${String(clock.minute).padStart(2, "0")}:${String(clock.second).padStart(2, "0")} ${meridiem}`;
+  return {
+    startTime: format(start, "AM"),
+    endTime: format(end, "PM"),
+    normalized: true,
+  };
+}
+
 function sourceRecords(payload) {
   const rows = Array.isArray(payload) ? payload : payload?.data ?? payload?.clients ?? payload?.records;
   if (!Array.isArray(rows)) throw new Error("Athulya response did not contain a schedule array");
   if (rows.length > 5000) throw new Error("Athulya returned more than the documented 5,000-record limit");
-  return rows.filter((item) => item && typeof item === "object").map((source) => ({
-    source,
-    scheduleDate: dateOnly(source.schedule_date ?? source.current_date),
-    serviceFromDate: dateOnly(source.service_from_date),
-    serviceToDate: dateOnly(source.service_to_date),
-    caregivers: caregiverRows(source),
-  }));
+  return rows.filter((item) => item && typeof item === "object").map((source) => {
+    const times = normalizeMatchingScheduleTimes(source.start_time, source.end_time);
+    return {
+      source,
+      scheduleDate: dateOnly(source.schedule_date ?? source.current_date),
+      scheduleStartTime: times.startTime,
+      scheduleEndTime: times.endTime,
+      scheduleTimesNormalized: times.normalized,
+      serviceFromDate: dateOnly(source.service_from_date),
+      serviceToDate: dateOnly(source.service_to_date),
+      caregivers: caregiverRows(source),
+    };
+  });
 }
 
 function dateOnly(value) {
@@ -269,8 +310,11 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
           console.warn(`[athulya-sync] not scheduling calls for unrecognized schedule status schedule=${scheduleId} status=${status || "empty"}`);
           continue;
         }
-        const scheduledStartAt = localScheduleDateTimeToUtc(item.scheduleDate, source.start_time);
-        const scheduledEndAt = localScheduleDateTimeToUtc(item.scheduleDate, source.end_time);
+        if (item.scheduleTimesNormalized) {
+          console.info(`[athulya-sync] normalized matching check-in/check-out times schedule=${scheduleId} checkIn=${item.scheduleStartTime} checkOut=${item.scheduleEndTime}`);
+        }
+        const scheduledStartAt = localScheduleDateTimeToUtc(item.scheduleDate, item.scheduleStartTime);
+        const scheduledEndAt = localScheduleDateTimeToUtc(item.scheduleDate, item.scheduleEndTime);
         if (!scheduledStartAt || !scheduledEndAt || new Date(scheduledEndAt) <= new Date(scheduledStartAt)) {
           skippedSchedules += 1;
           console.warn(`[athulya-sync] invalid schedule date or time; calls skipped schedule=${scheduleId}`);
@@ -358,4 +402,4 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
   };
 }
 
-module.exports = { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAthulyaSchedules, resolveAthulyaConnection, sourceRecords, caregiverRows, localScheduleDateTimeToUtc, localDateInTimeZone, latestDueAthulyaSyncSlot, createAthulyaScheduleSyncHandler };
+module.exports = { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAthulyaSchedules, resolveAthulyaConnection, sourceRecords, caregiverRows, normalizeMatchingScheduleTimes, localScheduleDateTimeToUtc, localDateInTimeZone, latestDueAthulyaSyncSlot, createAthulyaScheduleSyncHandler };
