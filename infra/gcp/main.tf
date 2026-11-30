@@ -780,10 +780,6 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.sarvam_agent_phone_number
       }
       env {
-        name  = "CALL_TASK_TARGET_URL"
-        value = local.call_task_url
-      }
-      env {
         name  = "CALL_TASK_QUEUE"
         value = google_cloud_tasks_queue.sarvam_call_dispatch.name
       }
@@ -932,7 +928,7 @@ resource "google_cloud_run_v2_service" "worker" {
       }
       env {
         name  = "SARVAM_WEBHOOK_BASE_URL"
-        value = "https://${google_api_gateway_gateway.attendance.default_hostname}/api/call-service/webhooks/sarvam"
+        value = "https://${local.api_gateway_host}/api/call-service/webhooks/sarvam"
       }
       env {
         name  = "CALL_TASK_LOCATION"
