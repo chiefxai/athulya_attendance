@@ -8,7 +8,11 @@ Attendance automation for scheduled caregiver check-in and check-out calls. The 
 flowchart LR
   UI[Dashboard / Athulya API] --> API[Cloud Run API]
   API --> DB[(PostgreSQL on private GCE VM)]
-  DB --> Worker[Cloud Run Worker Pool]
+  DB --> Worker[Cloud Run Worker Service]
+  EventBridge[AWS EventBridge] --> WakeQueue[Encrypted SQS wake queue]
+  WakeQueue --> Bridge[AWS Lambda bridge]
+  Bridge --> Gateway
+  Worker --> DB
   Worker -->|due place-call job| Tasks[Cloud Tasks rate-limited queue]
   Tasks -->|OIDC + task secret| API
   API -->|start outbound call| Sarvam[Sarvam Voice Agents]
@@ -64,6 +68,6 @@ In another terminal, run `npm run worker`.
 
 ## GCP deployment
 
-Production Terraform lives under [`infra/gcp`](infra/gcp/README.md). It provisions Cloud Run API/frontend services, a Cloud Run worker pool, Cloud Tasks, the Sarvam webhook function, a private PostgreSQL VM, private Cloud Storage, Secret Manager access, migrations, and Google API Gateway. The app uses a standard PostgreSQL `DATABASE_URL` so another PostgreSQL provider can replace the VM later. AWS EventBridge continues to call the protected scheduler route every minute for maintenance/recovery. Follow the GCP guide to set up the Sarvam app variables and secrets before enabling calls.
+Production Terraform lives under [`infra/gcp`](infra/gcp/README.md). It provisions Cloud Run API/frontend services, a scale-to-zero Cloud Run worker service, Cloud Tasks, the Sarvam webhook function, a private PostgreSQL VM, private Cloud Storage, Secret Manager access, migrations, and Google API Gateway. The app uses a standard PostgreSQL `DATABASE_URL` so another PostgreSQL provider can replace the VM later. AWS EventBridge sends one-minute wakeups through encrypted SQS and a bounded Lambda bridge to the protected GCP worker route for maintenance/recovery. PostgreSQL is authoritative for queued work; Cloud Tasks enforces outbound call dispatch limits. Follow the GCP guide to set up the Sarvam app variables and secrets before enabling calls.
 
 Do not commit `.env`, API keys, callback tokens, scheduler tokens, Cloud Tasks secrets, or Terraform state. The S3-compatible GCS HMAC keys and all API secrets belong in Secret Manager and should be rotated under your organization policy.

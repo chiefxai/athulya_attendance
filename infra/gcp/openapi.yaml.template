@@ -48,6 +48,30 @@ paths:
           description: Invalid scheduler bearer token
         '429':
           description: Rate limited
+  /api/call-service/internal/worker/tick:
+    post:
+      operationId: wakeAttendanceWorker
+      security:
+        - scheduler_key: []
+      parameters:
+        - name: x-eventbridge-token
+          in: header
+          required: true
+          type: string
+      x-google-backend:
+        address: ${worker_backend_url}
+        path_translation: APPEND_PATH_TO_ADDRESS
+        jwt_audience: ${worker_backend_url}
+        deadline: 110.0
+      responses:
+        '200':
+          description: Due jobs processed or no work available
+        '401':
+          description: Invalid scheduler credentials
+        '429':
+          description: Worker capacity unavailable; retry wakeup
+        '500':
+          description: Transient worker failure; retry wakeup
   /api/call-service/internal/tasks/place-call:
     post:
       operationId: dispatchSarvamCallTask
