@@ -478,7 +478,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                           {(caregiverRow.caregiver?.id || caregiverRow.employee?.id) && <Typography variant="caption" color="text.secondary" display="block" noWrap>ID {caregiverRow.caregiver?.id || caregiverRow.employee?.id}</Typography>}
                         </Box>
                       </Stack>
-                    </TableCell>}
+                    </TableCell>
                     {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{
                       verticalAlign: "middle",
                       bgcolor: isSharedServiceHighlighted ? "#eaf2ff" : undefined,
