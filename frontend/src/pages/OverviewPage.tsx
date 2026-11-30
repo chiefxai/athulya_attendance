@@ -71,7 +71,7 @@ function buildDashboardCharts(records: AttendanceRecord[], selectedDate: string)
   return { trend, statusSlices: dashboardStatuses.map((status) => ({ status, value: counts[status] })), retryBuckets, languageRows };
 }
 
-export function OverviewPage({ userRole = "admin" }: { userRole?: "admin" | "care_manager"; embedded?: boolean }) {
+export function OverviewPage() {
   const [drilldown, setDrilldown] = useState<{ title: string; records: AttendanceRecord[] } | null>(null);
   const [dashboardDate, setDashboardDate] = useState(() => appDateKey(new Date()));
   const todayKey = appDateKey(new Date());

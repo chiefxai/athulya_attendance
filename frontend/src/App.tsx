@@ -121,7 +121,7 @@ function App() {
       <Box component="main" sx={{ flex: "1 1 auto", minWidth: 0, maxWidth: { xs: "100%", md: `calc(100% - ${drawerWidth}px)` }, boxSizing: "border-box", px: { xs: 1.5, sm: 3, lg: 5 }, pt: { xs: "128px", sm: "104px" }, pb: 6 }}>
         <PageHeaderTargetContext.Provider value={headerTarget}>
         <Routes>
-          <Route path="/" element={<OperationsPage userRole={user.role} />} />
+          <Route path="/" element={<OperationsPage />} />
           <Route path="/attendance" element={<AttendanceSchedulesPage userRole={user.role} />} />
           <Route path="/mock-schedules" element={user.role === "admin" && mockSchedulesEnabled ? <MockSchedulesPage /> : <Navigate to="/settings" replace />} />
           <Route path="/scheduled-calls" element={user.role === "admin" ? <ScheduledCallsPage /> : <Navigate to="/" replace />} />
