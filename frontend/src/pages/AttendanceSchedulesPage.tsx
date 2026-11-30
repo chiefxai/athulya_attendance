@@ -20,6 +20,21 @@ function todayInIndia() {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+function shiftCalendarDate(value: string, offset: number) {
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + offset)).toISOString().slice(0, 10);
+}
+
+function scheduleDateLabel(value: string | null | undefined, referenceDate: string) {
+  const date = String(value || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date || "—";
+  const difference = (Date.parse(date + "T00:00:00Z") - Date.parse(referenceDate + "T00:00:00Z")) / 86_400_000;
+  const relative = difference === -1 ? "Yesterday" : difference === 0 ? "Today" : difference === 1 ? "Tomorrow" : "";
+  const formatted = new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })
+    .format(new Date(date + "T12:00:00Z"));
+  return relative ? relative + " · " + formatted : formatted;
+}
+
 function attendanceTimeOnScheduleDate(dateValue: string | null | undefined, timeValue: string | null | undefined) {
   const date = String(dateValue || "").slice(0, 10);
   const time = String(timeValue || "").slice(0, 5);
@@ -111,7 +126,9 @@ function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRecord[]):
 
 function matchingAttendance(schedule: AthulyaSchedule, records: AttendanceRecord[]) {
   const ids = new Set([schedule.athulyaScheduleId, schedule.athulyaSchedulePk].filter(Boolean));
-  return records.filter((record) => ids.has(record.assignmentId));
+  const scheduledStart = scheduledInstant(schedule.date, schedule.startTime)?.getTime();
+  return records.filter((record) => ids.has(record.assignmentId)
+    && (scheduledStart == null || new Date(record.scheduledStartAt).getTime() === scheduledStart));
 }
 
 function scheduleSubmissionEvents(schedule: AthulyaSchedule, submissions: AthulyaAttendanceSubmission[]) {
@@ -211,18 +228,18 @@ function scheduleClock(value: string | null | undefined) {
   return value;
 }
 
-function scheduleDayHint(value: string | null | undefined, scheduleDate: string | null | undefined) {
-  if (!value || !scheduleDate || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
+function scheduleDayHint(value: string | null | undefined, referenceDate: string | null | undefined, showToday = false) {
+  if (!value || !referenceDate || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
   const instant = new Date(value);
   if (Number.isNaN(instant.getTime())) return null;
   const localDate = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(instant);
-  const serviceDate = scheduleDate.slice(0, 10);
-  if (localDate === serviceDate) return null;
-  const nextDate = new Date(`${serviceDate}T00:00:00.000Z`);
-  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
-  if (localDate === nextDate.toISOString().slice(0, 10)) return "Tomorrow";
+  const reference = referenceDate.slice(0, 10);
+  const difference = (Date.parse(localDate + "T00:00:00Z") - Date.parse(reference + "T00:00:00Z")) / 86_400_000;
+  if (difference === 0) return showToday ? "Today" : null;
+  if (difference === -1) return "Yesterday";
+  if (difference === 1) return "Tomorrow";
   return new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric",
   }).format(instant);
@@ -246,13 +263,13 @@ function caregiverMatchesAttendance(record: AttendanceRecord, caregiver: Athulya
   return Boolean(caregiverName && employeeName && caregiverName === employeeName);
 }
 
-function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTime, emptyLabel, canAssessCall, retryLimit, compact = false, onReviewClick }: { records: AttendanceRecord[]; caregivers: AthulyaSchedule["caregivers"]; stage: "checkIn" | "checkOut"; scheduleDate: string | null; scheduledTime: string | null | undefined; emptyLabel: string; canAssessCall: boolean; retryLimit?: number; compact?: boolean; onReviewClick?: (sessionId: string, stage: "check_in" | "check_out") => void }) {
+function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDate = scheduleDate, scheduledTime, emptyLabel, canAssessCall, retryLimit, compact = false, onReviewClick }: { records: AttendanceRecord[]; caregivers: AthulyaSchedule["caregivers"]; stage: "checkIn" | "checkOut"; scheduleDate: string | null; referenceDate?: string | null; scheduledTime: string | null | undefined; emptyLabel: string; canAssessCall: boolean; retryLimit?: number; compact?: boolean; onReviewClick?: (sessionId: string, stage: "check_in" | "check_out") => void }) {
   const dueAt = scheduledInstant(scheduleDate, scheduledTime);
   const overdue = Boolean(dueAt && dueAt.getTime() <= Date.now());
   const stageName = stage === "checkIn" ? "Checked In" : "Completed";
   const missingCaregivers = caregivers.filter((caregiver) => !records.some((record) => caregiverMatchesAttendance(record, caregiver)));
   const scheduledTimeLabel = scheduleClock(scheduledTime) === "—" ? emptyLabel : scheduleClock(scheduledTime);
-  const scheduledDayHint = scheduleDayHint(scheduledTime, scheduleDate);
+  const scheduledDayHint = scheduleDayHint(scheduledTime, referenceDate, true);
   if (!records.length && !caregivers.length) return <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
     <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
       {scheduledTimeLabel}
@@ -288,7 +305,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTi
           ? stageStatus.nextCallAt
           : stageScheduledTime;
       const hint = localStageHint([record], stage, scheduleDate, retryLimit);
-      const displayDayHint = scheduleDayHint(displayTime, scheduleDate);
+      const displayDayHint = scheduleDayHint(displayTime, referenceDate, true);
       return <Stack key={record.sessionId} spacing={0.45} sx={compact ? { minWidth: 0 } : { p: 0.75, border: "1px solid #dce5ef", borderLeft: "3px solid #91a9cf", borderRadius: 1.25, bgcolor: "#fff" }}>
         {!compact && <Typography variant="caption" color="primary.dark" fontWeight={750}>Caregiver · {record.employee.name || record.employee.id || "Unknown"}</Typography>}
         {!compact && record.employee.id && record.employee.name && <Typography variant="caption" color="text.secondary" sx={{ mt: "-3px !important" }}>ID {record.employee.id}</Typography>}
@@ -355,7 +372,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const isAdmin = userRole === "admin";
   const schedules = useQuery({
     queryKey: ["athulya-schedules", selectedDate],
-    queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate }),
+    queryFn: () => fetchAthulyaSchedules({ fromDate: shiftCalendarDate(selectedDate, -1), toDate: shiftCalendarDate(selectedDate, 1) }),
     refetchInterval: 30_000,
   });
   const syncRuns = useQuery({
@@ -395,7 +412,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   });
   const attendance = useQuery({
     queryKey: ["attendance", "schedule-status", selectedDate],
-    queryFn: () => fetchAttendance({ limit: 500, fromDate: selectedDate, toDate: selectedDate }),
+    queryFn: () => fetchAttendance({ limit: 500, fromDate: shiftCalendarDate(selectedDate, -1), toDate: shiftCalendarDate(selectedDate, 1) }),
     refetchInterval: 15_000,
   });
   const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, staleTime: 60_000 });
@@ -404,7 +421,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     enabled: Boolean(selectedSchedule),
     queryFn: async () => {
       const ids = [selectedSchedule?.athulyaScheduleId, selectedSchedule?.athulyaSchedulePk].filter((value): value is string => Boolean(value));
-      const matches = (await Promise.all(ids.map((search) => fetchAttendance({ search, limit: 500, fromDate: selectedDate, toDate: selectedDate })))).flat()
+      const matches = (await Promise.all(ids.map((search) => fetchAttendance({ search, limit: 500, fromDate: shiftCalendarDate(selectedDate, -1), toDate: shiftCalendarDate(selectedDate, 1) })))).flat()
         .filter((record) => ids.includes(record.assignmentId));
       return [...new Map(matches.map((record) => [record.sessionId, record])).values()];
     },
@@ -515,6 +532,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 <Box sx={{ minWidth: 0 }}>
                   <Typography variant="subtitle1" fontWeight={750} sx={{ lineHeight: 1.25, overflowWrap: "anywhere" }}>{schedule.patient.name || "Patient"}</Typography>
                   <Typography variant="caption" color="text.secondary" display="block">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">Shift date · {scheduleDateLabel(schedule.date, selectedDate)}</Typography>
                 </Box>
                 <StatusChip compact status={status} />
               </Stack>
@@ -530,13 +548,13 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     <Grid size={{ xs: 6 }}>
                       <Box sx={{ p: 0.9, minWidth: 0, height: "100%", borderRadius: 1.5, bgcolor: "#f7f9fb" }}>
                         <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.35 }}>Check in</Typography>
-                        <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                        <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
                       </Box>
                     </Grid>
                     <Grid size={{ xs: 6 }}>
                       <Box sx={{ p: 0.9, minWidth: 0, height: "100%", borderRadius: 1.5, bgcolor: "#f7f9fb" }}>
                         <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.35 }}>Check out</Typography>
-                        <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                        <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
                       </Box>
                     </Grid>
                   </Grid>
@@ -609,6 +627,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     >
                       <Typography variant="body2" fontWeight={700}>{schedule.patient.name || "—"}</Typography>
                       <Typography variant="caption" color="text.secondary" display="block">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">Shift date · {scheduleDateLabel(schedule.date, selectedDate)}</Typography>
                     </TableCell>}
                     <TableCell
                       tabIndex={0}
@@ -636,10 +655,10 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
                     >{schedule.service || "—"}</TableCell>}
                   <TableCell tabIndex={0} onMouseEnter={enterCaregiverRow} onMouseLeave={leaveCaregiverRow} onFocus={enterCaregiverRow} onBlur={leaveCaregiverRow} sx={{ minWidth: 165, ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}>
-                    <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                    <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
                   </TableCell>
                   <TableCell tabIndex={0} onMouseEnter={enterCaregiverRow} onMouseLeave={leaveCaregiverRow} onFocus={enterCaregiverRow} onBlur={leaveCaregiverRow} sx={{ minWidth: 165, ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}>
-                    <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                    <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
                   </TableCell>
                   {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><StatusChip compact status={status} /></TableCell>}
                   {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><Button size="small" onClick={() => setSelectedSchedule(schedule)}>Details</Button></TableCell>}

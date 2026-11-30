@@ -251,10 +251,13 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
   const url = new URL(`${base}/caremanager/clients`);
   if (filters.from_date && filters.to_date && filters.to_date < filters.from_date) throw new Error("to_date must be the same as or later than from_date");
   const requestFilters = { ...filters };
-  // A one-day sync must also fetch prior-day shifts whose checkout falls today.
-  if (requestFilters.from_date && requestFilters.to_date
-    && String(requestFilters.from_date) === String(requestFilters.to_date)) {
+  const isSingleScheduleDay = Boolean(requestFilters.from_date && requestFilters.to_date
+    && String(requestFilters.from_date) === String(requestFilters.to_date));
+  // Include adjacent dates so recurring shifts can retain yesterday's check-in
+  // and tomorrow's check-out when syncing the selected day.
+  if (isSingleScheduleDay) {
     requestFilters.from_date = shiftScheduleDate(String(requestFilters.from_date), -1);
+    requestFilters.to_date = shiftScheduleDate(String(requestFilters.to_date), 1);
   }
   for (const key of ["from_date", "to_date", "care_manager_id", "branch_id", "client_id"]) {
     if (requestFilters[key] != null && String(requestFilters[key]).trim()) url.searchParams.set(key, String(requestFilters[key]).trim());
@@ -277,9 +280,11 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
       const records = sourceRecords(payload);
       const fromDate = filters.from_date ? String(filters.from_date) : null;
       const toDate = filters.to_date ? String(filters.to_date) : null;
+      const includeFromDate = isSingleScheduleDay && fromDate ? shiftScheduleDate(fromDate, -1) : fromDate;
+      const includeToDate = isSingleScheduleDay && toDate ? shiftScheduleDate(toDate, 1) : toDate;
       return records.filter(({ scheduleDate, scheduleEndDate }) => scheduleDate && scheduleEndDate
-        && (!fromDate || scheduleEndDate >= fromDate)
-        && (!toDate || scheduleDate <= toDate));
+        && (!includeFromDate || scheduleEndDate >= includeFromDate)
+        && (!includeToDate || scheduleDate <= includeToDate));
     } finally { clearTimeout(timeout); }
   });
 }

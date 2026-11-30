@@ -394,7 +394,7 @@ class PostgresRepository {
            care_manager_external_id,care_manager_name,care_manager_phone,schedule_date,start_time,end_time,schedule_status,service_name,
            service_from_date,service_to_date,active_service_status,care_plan,branch,vendor_company,raw_source_data,last_synced_at)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,$12,$13,$14,$15::date,$16::date,$17,$18,$19,$20,$21::jsonb,NOW())
-           ON CONFLICT (organization_id,athulya_schedule_id,athulya_schedule_pk) DO UPDATE SET
+           ON CONFLICT (organization_id,athulya_schedule_id,athulya_schedule_pk,schedule_date) DO UPDATE SET
            patient_external_id=EXCLUDED.patient_external_id,patient_uhid=EXCLUDED.patient_uhid,patient_name=EXCLUDED.patient_name,
            care_manager_external_id=EXCLUDED.care_manager_external_id,care_manager_name=EXCLUDED.care_manager_name,care_manager_phone=EXCLUDED.care_manager_phone,
            schedule_date=EXCLUDED.schedule_date,start_time=EXCLUDED.start_time,end_time=EXCLUDED.end_time,schedule_status=EXCLUDED.schedule_status,
