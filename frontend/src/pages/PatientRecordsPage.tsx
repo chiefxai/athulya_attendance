@@ -18,7 +18,7 @@ type PatientSort = `${PatientSortKey}_${"ascending" | "descending"}`;
 
 function errorMessage(error: unknown) { return error instanceof AxiosError ? error.response?.data?.error || error.message : error instanceof Error ? error.message : "Request failed"; }
 
-export function PatientRecordsPage() {
+export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   const [search, setSearch] = useState("");
   const [hub, setHub] = useState("all");
   const [category, setCategory] = useState("all");
@@ -73,6 +73,7 @@ export function PatientRecordsPage() {
       && !["completed", "cancelled"].includes(task.sessionStatus.toLowerCase()))
     .sort((a, b) => new Date(a.scheduledStartAt).getTime() - new Date(b.scheduledStartAt).getTime());
   const savePatient = () => {
+    if (!canEdit) return;
     const payload = { ...newPatient, id: newPatient.id.trim(), name: newPatient.name.trim(), phoneNumber: newPatient.phoneNumber || undefined, address: newPatient.address.trim(), careCategory: newPatient.careCategory?.trim(), hub: newPatient.hub?.trim() };
     updateMutation.mutate({ payload, id: payload.id });
   };
@@ -80,6 +81,7 @@ export function PatientRecordsPage() {
   const hubs = [...new Set(records.map((row) => row.hub).filter((value) => value !== "Not specified"))];
   const activeFilters = Number(hub !== "all") + Number(category !== "all") + Number(language !== "all") + Number(status !== "all");
   const openEdit = (record: PatientRecord) => {
+    if (!canEdit) return;
     setNewPatient({ id: record.id, name: record.name, phoneNumber: record.phoneNumber || "", address: record.address || "", language: record.language || "en", careCategory: record.careCategory === "Not specified" ? "" : record.careCategory, hub: record.hub === "Not specified" ? "" : record.hub });
     setEditOpen(true);
   };
@@ -130,7 +132,7 @@ export function PatientRecordsPage() {
             </Grid>
             <Stack direction="row" spacing={1} sx={{ pt: 0.25 }}>
               <Button fullWidth variant="outlined" onClick={() => setViewPatient(row)} sx={{ minHeight: 42 }}>View profile</Button>
-              <Button fullWidth variant="contained" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)} sx={{ minHeight: 42 }}>Edit</Button>
+              {canEdit && <Button fullWidth variant="contained" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)} sx={{ minHeight: 42 }}>Edit</Button>}
             </Stack>
           </Stack>
         </DirectoryMobileCard>)}
@@ -144,13 +146,13 @@ export function PatientRecordsPage() {
           <TableCell>{row.id}</TableCell><TableCell>{row.patientUhid || "—"}</TableCell><TableCell>{row.branch || "—"}</TableCell>
           <TableCell sx={{ minWidth: 240, maxWidth: 360, whiteSpace: "normal" }}>{row.address || "Not provided"}</TableCell>
           <TableCell>{row.language.toUpperCase()}</TableCell>
-          <TableCell><Stack direction="row" spacing={.5}><Button size="small" onClick={() => setViewPatient(row)}>View</Button><Button size="small" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)}>Edit</Button></Stack></TableCell>
+          <TableCell><Stack direction="row" spacing={.5}><Button size="small" onClick={() => setViewPatient(row)}>View</Button>{canEdit && <Button size="small" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)}>Edit</Button>}</Stack></TableCell>
         </TableRow>)}</TableBody>
       </Table></OperationsTable>}
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Patients per page"} sx={isMobile ? { overflowX: "auto", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 52 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12 } } : undefined} />
       {query.isSuccess && filtered.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>No patient records match these filters.</Typography>}
     </Card>
-    <Dialog open={editOpen} onClose={closeEditDialog} fullWidth maxWidth="sm">
+    <Dialog open={canEdit && editOpen} onClose={closeEditDialog> fullWidth maxWidth="sm">
       <DialogTitle>Edit patient record</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>

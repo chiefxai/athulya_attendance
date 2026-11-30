@@ -37,7 +37,7 @@ function formatDutyInterval(start: string | null, end: string | null) {
   return `${formatDutyDateTime(start)} – ${formatDutyDateTime(end)}`;
 }
 
-export function StaffRecordsPage() {
+export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   const [search, setSearch] = useState("");
   const [language, setLanguage] = useState("all");
   const [status, setStatus] = useState("all");
@@ -95,6 +95,7 @@ export function StaffRecordsPage() {
     .sort((a, b) => new Date(a.scheduledStartAt).getTime() - new Date(b.scheduledStartAt).getTime());
   const contacts = records.filter((row) => row.phoneMasked).length;
   const saveStaff = () => {
+    if (!canEdit) return;
     const phoneNumber = normalizeIndianMobile(staffForm.phoneNumber);
     if (!phoneNumber) { setPhoneError(INDIAN_MOBILE_ERROR); return; }
     setPhoneError("");
@@ -103,6 +104,7 @@ export function StaffRecordsPage() {
   };
   const activeFilters = Number(language !== "all") + Number(status !== "all");
   const openEdit = (record: StaffRecord) => {
+    if (!canEdit) return;
     setStaffForm({ id: record.id, name: record.name, companyName: displayCompanyName(record.companyName), phoneNumber: record.phoneNumber || "", address: record.address || "", language: record.language || "en" });
     setPhoneError("");
     setEditOpen(true);
@@ -153,7 +155,7 @@ export function StaffRecordsPage() {
             </Grid>
             <Stack direction="row" spacing={1} sx={{ pt: 0.25 }}>
               <Button fullWidth variant="outlined" onClick={() => setSelected(row)} sx={{ minHeight: 42 }}>View profile</Button>
-              <Button fullWidth variant="contained" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)} sx={{ minHeight: 42 }}>Edit</Button>
+              {canEdit && <Button fullWidth variant="contained" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)} sx={{ minHeight: 42 }}>Edit</Button>}
             </Stack>
           </Stack>
         </DirectoryMobileCard>)}
@@ -168,13 +170,13 @@ export function StaffRecordsPage() {
           <TableCell>{row.phoneNumber || row.phoneMasked || "Not supplied"}</TableCell>
           <TableCell sx={{ minWidth: 220, maxWidth: 320, whiteSpace: "normal" }}>{row.address || "Not provided"}</TableCell>
           <TableCell>{row.language.toUpperCase()}</TableCell>
-          <TableCell><Stack direction="row" spacing={.5}><Button size="small" onClick={() => setSelected(row)}>View</Button><Button size="small" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)}>Edit</Button></Stack></TableCell>
+          <TableCell><Stack direction="row" spacing={.5}><Button size="small" onClick={() => setSelected(row)}>View</Button>{canEdit && <Button size="small" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)}>Edit</Button>}</Stack></TableCell>
         </TableRow>)}</TableBody>
       </Table></OperationsTable>}
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Staff per page"} sx={isMobile ? { overflowX: "auto", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 52 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12 } } : undefined} />
       {query.isSuccess && filtered.length === 0 && <Typography color="text.secondary" align="center" sx={{ py: 5 }}>No care givers match these filters.</Typography>}
     </Card>
-    <Dialog open={editOpen} onClose={closeEditDialog} fullWidth maxWidth="sm">
+    <Dialog open={canEdit && editOpen} onClose={closeEditDialog> fullWidth maxWidth="sm">
       <DialogTitle>Edit staff record</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>

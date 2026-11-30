@@ -507,6 +507,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
   });
 
   router.post("/staff", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
     const id = String(req.body?.id || "").trim();
     const name = String(req.body?.name || "").trim();
     const companyName = String(req.body?.companyName || "").trim() || "ATHULYA";
@@ -527,6 +528,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
   });
 
   router.put("/staff/:id", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
     const id = String(req.params.id || "").trim();
     const name = String(req.body?.name || "").trim();
     const companyName = String(req.body?.companyName || "").trim() || "ATHULYA";
@@ -551,6 +553,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
   });
 
   router.post("/patients", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
     const id = String(req.body?.id || "").trim();
     const name = String(req.body?.name || "").trim();
     const phoneInput = String(req.body?.phoneNumber || "").trim();
@@ -573,6 +576,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
   });
 
   router.put("/patients/:id", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
     const id = String(req.params.id || "").trim();
     const name = String(req.body?.name || "").trim();
     const phoneInput = String(req.body?.phoneNumber || "").trim();

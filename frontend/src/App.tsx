@@ -128,8 +128,8 @@ function App() {
           <Route path="/schedules" element={<AttendanceSchedulesPage userRole={user.role} />} />
           <Route path="/call-center" element={<Navigate to="/attendance" replace />} />
           <Route path="/reports" element={<Navigate to="/" replace />} />
-          <Route path="/staff" element={<StaffRecordsPage />} />
-          <Route path="/patients" element={<PatientRecordsPage />} />
+          <Route path="/staff" element={<StaffRecordsPage canEdit={user.role === "admin"} />} />
+          <Route path="/patients" element={<PatientRecordsPage canEdit={user.role === "admin"} />} />
           <Route path="/care-managers" element={user.role === "admin" ? <CareManagersPage /> : <Navigate to="/" replace />} />
           <Route path="/assignments/new" element={<Navigate to="/attendance" replace />} />
           <Route path="/settings" element={user.role === "admin" ? <Navigate to="/settings/calling" replace /> : <Navigate to="/" replace />} />
