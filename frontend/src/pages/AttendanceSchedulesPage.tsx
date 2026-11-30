@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, TablePagination, TextField, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded";
 import PendingActionsRoundedIcon from "@mui/icons-material/PendingActionsRounded";
 import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
-import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchSessionArtifacts, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
-import { MetricCard, PageHeader, StatusChip } from "../components/OperationsUI";
+import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchCallingSettings, fetchSessionArtifacts, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
+import { MetricCard, PageHeader, StatusChip, OperationsTable } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
 
 type ScheduleSortKey = "check_in" | "check_out" | "status" | "patient" | "caregivers" | "service";
@@ -142,12 +142,71 @@ function caregiverInitials(caregiver: AthulyaSchedule["caregivers"][number]) {
     : words[0].slice(0, 2).toUpperCase();
 }
 
+function CaregiverSummary({ caregivers }: { caregivers: AthulyaSchedule["caregivers"] }) {
+  if (!caregivers.length) return <Typography variant="body2" color="text.secondary">No caregivers assigned</Typography>;
+  const visibleCaregivers = caregivers.slice(0, 2);
+  return <Stack spacing={0.75} sx={{ minWidth: 175, maxWidth: 245 }}>
+    <Chip
+      size="small"
+      label={`${caregivers.length} ${caregivers.length === 1 ? "caregiver" : "caregivers"}`}
+      sx={{ alignSelf: "flex-start", height: 22, bgcolor: "#eef3ff", color: "#3558a5", fontWeight: 700, "& .MuiChip-label": { px: 1 } }}
+    />
+    <Stack spacing={0.6}>
+      {visibleCaregivers.map((caregiver, index) => <Stack key={`${caregiver.id}:${caregiver.phone}:${index}`} direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+        <Box aria-hidden="true" sx={{ width: 25, height: 25, flexShrink: 0, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: index ? "#edf6f2" : "#f1efff", color: index ? "#28705b" : "#5b4ca1", fontSize: 10, fontWeight: 750 }}>
+          {caregiverInitials(caregiver)}
+        </Box>
+        <Typography variant="body2" noWrap sx={{ minWidth: 0, fontWeight: 600 }} title={caregiver.name || caregiver.id || "Caregiver"}>
+          {caregiver.name || caregiver.id || "Caregiver"}
+        </Typography>
+      </Stack>)}
+    </Stack>
+    {caregivers.length > visibleCaregivers.length && <Typography variant="caption" color="primary.main" fontWeight={650}>+{caregivers.length - visibleCaregivers.length} more · open details</Typography>}
+  </Stack>;
+}
+
 function compactScheduleTime(value: string, scheduleDate: string | null | undefined) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   const dateKey = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
   if (dateKey === scheduleDate) return scheduleClock(value);
   return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(date);
+}
+
+function localStageHint(records: AttendanceRecord[], stage: "checkIn" | "checkOut", scheduleDate: string | null | undefined, retryLimit?: number) {
+  const candidates = records.map((record) => ({ record, value: record[stage], reason: record.stageReasons[stage] }));
+  // A schedule can have multiple attendance sessions over time. Prefer the
+  // most recently updated stage so an old `calling` session cannot mask a
+  // newer failed/finished attempt.
+  const priority = (status: string) => ["calling", "processing"].includes(status) ? 3 : ["retry", "follow_up", "escalated"].includes(status) ? 2 : ["review", "not_answered", "missed", "unresolved", "confirmed"].includes(status) ? 1 : 0;
+  const current = candidates.sort((left, right) => {
+    const updatedDifference = new Date(right.record.updatedAt).getTime() - new Date(left.record.updatedAt).getTime();
+    return updatedDifference || priority(right.value.status) - priority(left.value.status);
+  })[0];
+  if (!current) return null;
+  if (current.value.status === "calling") return "Calling now";
+  if (current.value.status === "processing") return "Processing call";
+  if (["review", "not_answered", "missed"].includes(current.value.status)) return "Needs review";
+  if (current.value.status === "retry" || (current.value.status === "follow_up" && current.reason !== "employee_requested_callback")) {
+    const attempt = current.record[stage === "checkIn" ? "checkInAttemptCount" : "checkOutAttemptCount"] + 1;
+    const count = retryLimit ? ` · attempt ${attempt} of ${retryLimit}` : ` · attempt ${attempt}`;
+    return `Retry${count}${current.value.nextCallAt ? ` · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : " scheduled"}`;
+  }
+  if (current.value.status === "follow_up") {
+    return current.value.nextCallAt ? `Callback · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : "Callback requested";
+  }
+  if (current.value.status === "escalated") {
+    if (current.reason === "care_manager_requested_callback") {
+      return `Care manager follow-up${current.value.nextCallAt ? ` · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : ""}`;
+    }
+    const storedAttempt = current.value.careManagerAttemptNumber || 0;
+    const attempt = current.value.nextCallAt ? storedAttempt + 1 : Math.max(storedAttempt, 1);
+    const limit = current.value.careManagerMaxAttempts || retryLimit;
+    const count = limit ? ` · ${attempt} of ${limit}` : ` · ${attempt}`;
+    return `Care manager retry${count}${current.value.nextCallAt ? ` · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : ""}`;
+  }
+  if (current.value.status === "unresolved") return "Manual follow-up needed";
+  return null;
 }
 
 function scheduleClock(value: string | null | undefined) {
@@ -165,17 +224,6 @@ function scheduleClock(value: string | null | undefined) {
   return value;
 }
 
-function scheduleDateLabel(value: string | null | undefined) {
-  if (!value) return "—";
-  const dateText = String(value).slice(0, 10);
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dateText)) return value;
-  const date = new Date(`${dateText}T12:00:00+05:30`);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en-IN", {
-    weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata",
-  }).format(date);
-}
-
 function dateTimeLabel(value: string | null | undefined) {
   if (!value) return "—";
   const date = new Date(value);
@@ -185,30 +233,55 @@ function dateTimeLabel(value: string | null | undefined) {
   }).format(date);
 }
 
-function caregiverStageProgress(records: AttendanceRecord[], stage: "checkIn" | "checkOut", assignedCount: number, scheduleDate: string | null | undefined, scheduledTime: string | null | undefined) {
-  const latestByCaregiver = new Map<string, AttendanceRecord>();
-  [...records].sort((a, b) => new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime()).forEach((record) => {
-    latestByCaregiver.set(record.employee.id || record.employee.name || record.sessionId, record);
-  });
-  const latest = [...latestByCaregiver.values()];
-  const stageRecords = latest.map((record) => record[stage]);
-  const confirmed = stageRecords.filter((item) => item.status === "confirmed").length;
-  const total = Math.max(assignedCount, latest.length);
-  const statuses = stageRecords.map((item) => item.status);
-  const reviewRecord = latest
-    .filter((record) => ["review", "not_answered", "missed", "unresolved", "escalated"].includes(record[stage].status))
-    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
+function AttendanceStage({ records, stage, scheduleDate, scheduledTime, emptyLabel, canAssessCall, retryLimit, onReviewClick }: { records: AttendanceRecord[]; stage: "checkIn" | "checkOut"; scheduleDate: string | null; scheduledTime: string | null | undefined; emptyLabel: string; canAssessCall: boolean; retryLimit?: number; onReviewClick?: (sessionId: string, stage: "check_in" | "check_out") => void }) {
   const dueAt = scheduledInstant(scheduleDate, scheduledTime);
-  let status = "pending";
-  if (!latest.length) status = dueAt && Date.now() > dueAt.getTime() ? "attention_required" : "upcoming";
-  else if (statuses.every((item) => item === "scheduled")) status = dueAt && Date.now() > dueAt.getTime() ? "attention_required" : "upcoming";
-  else if (statuses.some((item) => ["review", "not_answered", "missed", "unresolved"].includes(item))) status = "attention_required";
-  else if (statuses.includes("escalated")) status = "escalated";
-  else if (statuses.some((item) => ["retry", "follow_up"].includes(item))) status = "retry_scheduled";
-  else if (statuses.some((item) => ["calling", "processing"].includes(item))) status = "in_progress";
-  else if (total > 0 && confirmed === total) status = "completed";
-  else if (confirmed > 0) status = "in_progress";
-  return { confirmed, total, status, reviewSessionId: reviewRecord?.sessionId || null };
+  const overdue = Boolean(dueAt && dueAt.getTime() <= Date.now());
+  const stageName = stage === "checkIn" ? "Checked In" : "Completed";
+  if (!records.length) return <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
+    <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
+      {scheduleClock(scheduledTime) === "—" ? emptyLabel : scheduleClock(scheduledTime)}
+    </Typography>
+    {canAssessCall && <StatusChip compact status={overdue ? "call not placed" : "upcoming"} />}
+  </Stack>;
+
+  return <Stack spacing={0.75}>
+    {records.map((record) => {
+      const stageStatus = record[stage];
+      const attemptCount = stage === "checkIn" ? record.checkInAttemptCount : record.checkOutAttemptCount;
+      const reason = stage === "checkIn" ? record.stageReasons.checkIn : record.stageReasons.checkOut;
+      const employeeRequestedDelay = stageStatus.status === "follow_up" && reason === "employee_requested_callback";
+      const retryScheduled = stageStatus.status === "retry" || (stageStatus.status === "follow_up" && !employeeRequestedDelay);
+      const wasNotPlaced = overdue && attemptCount === 0 && stageStatus.status === "scheduled";
+      let displayStatus = stageStatus.status;
+      if (stageStatus.status === "confirmed") displayStatus = stageName;
+      else if (stageStatus.status === "scheduled") displayStatus = wasNotPlaced ? "call not placed" : "upcoming";
+      else if (employeeRequestedDelay) displayStatus = "delayed";
+      else if (stageStatus.status === "retry") displayStatus = "retry";
+      else if (stageStatus.status === "escalated") displayStatus = "escalated";
+      else if (stageStatus.status === "unresolved") displayStatus = "unresolved";
+      else if (retryScheduled && reason === "not_answered") displayStatus = "not answered";
+      else if (retryScheduled) displayStatus = "retry scheduled";
+      else if (stageStatus.status === "review") displayStatus = "needs review";
+      const displayTime = stageStatus.status === "confirmed"
+        ? stageStatus.reportedAt || scheduledTime
+        : ["follow_up", "retry", "escalated"].includes(stageStatus.status) && stageStatus.nextCallAt
+          ? stageStatus.nextCallAt
+          : scheduledTime;
+      const hint = localStageHint([record], stage, scheduleDate, retryLimit);
+      return <Stack key={record.sessionId} spacing={0.35} alignItems="flex-start">
+        {records.length > 1 && <Typography variant="caption" color="text.secondary">{record.employee.name}</Typography>}
+        <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="nowrap">
+          <Typography variant="body2" color={stageStatus.status === "confirmed" ? "text.primary" : displayTime ? "text.secondary" : "text.disabled"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
+            {displayTime ? scheduleClock(displayTime) : emptyLabel}
+          </Typography>
+          {["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
+            ? <Chip size="small" color={stageStatus.status === "escalated" ? "warning" : "error"} label={stageStatus.status === "escalated" ? "Escalation" : "Review"} clickable onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
+            : <StatusChip compact status={displayStatus} />}
+        </Stack>
+        {hint && <Typography variant="caption" color={hint.startsWith("Retry") ? "error.main" : hint.startsWith("Care manager") ? "warning.dark" : hint.includes("follow-up") ? "error.main" : "text.secondary"} sx={{ fontSize: 11, lineHeight: 1.2 }}>{hint}</Typography>}
+      </Stack>;
+    })}
+  </Stack>;
 }
 
 export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "admin" | "care_manager" }) {
@@ -261,6 +334,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     queryFn: () => fetchAttendance({ limit: 500 }),
     refetchInterval: 15_000,
   });
+  const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, staleTime: 60_000 });
   const scheduleAttendance = useQuery({
     queryKey: ["attendance", "schedule-detail", selectedSchedule?.id],
     enabled: Boolean(selectedSchedule),
@@ -326,6 +400,14 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const selectedScheduleEvents = selectedSchedule ? scheduleSubmissionEvents(selectedSchedule, submissionEvents) : [];
   const selectedCheckInSubmission = latestStageSubmission(selectedScheduleEvents, "check_in");
   const selectedCheckOutSubmission = latestStageSubmission(selectedScheduleEvents, "check_out");
+  const activeSortKey = sortBy.replace(/_(ascending|descending)$/, "") as ScheduleSortKey;
+  const activeSortDirection = sortBy.endsWith("descending") ? "desc" : "asc";
+  const changeSort = (key: ScheduleSortKey) => setSortBy((current) => {
+    const currentKey = current.replace(/_(ascending|descending)$/, "");
+    const nextDirection = currentKey === key && current.endsWith("ascending") ? "descending" : "ascending";
+    return `${key}_${nextDirection}` as ScheduleSort;
+  });
+
   return <Stack spacing={{ xs: 1.5, md: 1.75 }} sx={{ height: { xs: "auto", md: "calc(100dvh - 152px)" }, minHeight: { xs: 0, md: 440 }, pb: { xs: 1, md: 0 } }}>
     <PageHeader title="Schedule & Attendance" actions={<Chip icon={<EventAvailableRoundedIcon />} label={dateLabel} variant="outlined" />} />
     <Grid container spacing={1.75}>
@@ -341,61 +423,30 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ xs: "stretch", sm: "center" }} sx={{ p: { xs: 1.25, sm: 2 }, borderBottom: "1px solid #e8edf3", flexShrink: 0 }}>
         <TextField type="date" size="small" required label="Schedule date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value || todayInIndia())} InputLabelProps={{ shrink: true }} sx={{ minWidth: { sm: 200 } }} />
         <Button size="small" onClick={() => setSelectedDate(todayInIndia())} disabled={selectedDate === todayInIndia()}>Today</Button>
-        <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ xs: "stretch", sm: "center" }}>
-          <Chip label={`${schedulesData.length} schedules`} variant="outlined" />
-          <FormControl size="small" sx={{ minWidth: 190 }}>
-            <InputLabel id="schedule-sort-label">Sort by</InputLabel>
-            <Select labelId="schedule-sort-label" label="Sort by" value={sortBy} onChange={(event) => setSortBy(event.target.value as ScheduleSort)}>
-              <MenuItem value="check_in_ascending">Check-in · earliest</MenuItem><MenuItem value="check_in_descending">Check-in · latest</MenuItem>
-              <MenuItem value="check_out_ascending">Check-out · earliest</MenuItem><MenuItem value="check_out_descending">Check-out · latest</MenuItem>
-              <MenuItem value="status_ascending">Status</MenuItem><MenuItem value="patient_ascending">Patient</MenuItem>
-              <MenuItem value="caregivers_ascending">Care team</MenuItem><MenuItem value="service_ascending">Service</MenuItem>
-            </Select>
-          </FormControl>
-        </Stack>
+        <Stack spacing={0.35} alignItems={{ xs: "flex-start", sm: "flex-end" }}><Chip label={`${schedulesData.length} patient schedules`} variant="outlined" /><Typography variant="caption" color="text.secondary">One schedule can include several caregivers</Typography></Stack>
       </Stack>
-      <Stack spacing={1} sx={{ flex: 1, minHeight: { xs: 250, md: 0 }, maxHeight: { xs: "55dvh", md: "none" }, overflow: "auto", p: { xs: 1, sm: 1.5 }, bgcolor: "#f8fafc" }} aria-label="Schedule and attendance list">
-        {pageRows.map(({ schedule, localTasks, status }) => {
-          const checkIn = caregiverStageProgress(localTasks, "checkIn", schedule.caregivers.length, schedule.date, schedule.startTime);
-          const checkOut = caregiverStageProgress(localTasks, "checkOut", schedule.caregivers.length, schedule.date, schedule.endTime);
-          return <Card key={schedule.id} variant="outlined" sx={{ p: { xs: 1.5, sm: 1.75 }, borderColor: "#e2e8f0", boxShadow: "none", transition: "border-color .16s ease, box-shadow .16s ease", "&:hover": { borderColor: "#b7c8e6", boxShadow: "0 2px 8px rgba(30, 64, 120, .06)" } }}>
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", sm: "repeat(2, minmax(0, 1fr))", xl: "minmax(180px, 1.35fr) minmax(140px, .9fr) repeat(2, minmax(130px, 1fr)) minmax(190px, 1.15fr)" }, gap: { xs: 1.25, sm: 1.5 }, alignItems: "center" }}>
-              <Stack direction={{ xs: "column", sm: "row", xl: "column" }} spacing={1} alignItems={{ xs: "flex-start", sm: "center", xl: "flex-start" }} justifyContent="space-between" sx={{ minWidth: 0, gridColumn: { xs: "1 / -1", xl: "auto" } }}>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="body1" fontWeight={750} sx={{ overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }} title={schedule.patient.name || "Patient"}>{schedule.patient.name || "Patient"}</Typography>
-                  <Typography variant="caption" color="text.secondary" display="block" noWrap title={`Schedule ${schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"} · UHID ${schedule.patient.uhid || "—"}`}>Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"} · UHID {schedule.patient.uhid || "—"}</Typography>
-                </Box>
-                <StatusChip compact status={status} />
-              </Stack>
-              <Box sx={{ minWidth: 0 }}>
-                <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.2 }}>SHIFT</Typography>
-                <Typography variant="body2" fontWeight={700} noWrap>{scheduleClock(schedule.startTime)} – {scheduleClock(schedule.endTime)}</Typography>
-                <Typography variant="caption" color="text.secondary" noWrap>{scheduleDateLabel(schedule.date)}</Typography>
-              </Box>
-              <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap sx={{ minWidth: 0, order: { xl: 1 } }}>
-                <Typography variant="caption" color="text.secondary" fontWeight={700}>{schedule.caregivers.length} {schedule.caregivers.length === 1 ? "caregiver" : "caregivers"}</Typography>
-                <Button size="small" variant="outlined" onClick={() => setSelectedSchedule(schedule)}>Details</Button>
-              </Stack>
-              <Stack direction="row" spacing={1} sx={{ minWidth: 0, gridColumn: { xs: "1 / -1", xl: "auto" }, display: { xs: "grid", xl: "contents" }, gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))" } }}>
-              {([["Check-in", checkIn], ["Check-out", checkOut]] as const).map(([label, progress]) => <Box key={label} sx={{ minWidth: 0, border: { xs: "1px solid #e8edf3", xl: "none" }, borderRadius: { xs: 1.5, xl: 0 }, p: { xs: 1, xl: 0 } }}>
-                  <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.2 }}>{label.toUpperCase()}</Typography>
-                  <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                    <Typography variant="body2" fontWeight={700}>{progress.total ? `${progress.confirmed}/${progress.total} confirmed` : "No caregivers"}</Typography>
-                    {progress.reviewSessionId
-                      ? <Chip size="small" color={progress.status === "escalated" ? "warning" : "error"} label={progress.status === "escalated" ? "Escalation" : "Review"} clickable onClick={() => { setSelectedSchedule(schedule); setReviewFocus({ sessionId: progress.reviewSessionId!, stage: label === "Check-in" ? "check_in" : "check_out" }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
-                      : !["completed", "upcoming"].includes(progress.status) && <StatusChip compact status={progress.status} />}
-                  </Stack>
-                </Box>)}
-              </Stack>
-
-            </Box>
-          </Card>;
-        })}
-        {schedules.isSuccess && pageRows.length === 0 && <Box sx={{ py: 6, textAlign: "center", bgcolor: "#fff", border: "1px dashed #cbd5e1", borderRadius: 2 }}>
-          <Typography variant="subtitle2" fontWeight={700}>No schedules for this date</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>Choose another date or contact your administrator.</Typography>
-        </Box>}
-      </Stack>
+      <OperationsTable sx={{ flex: 1, minHeight: { xs: 250, md: 0 }, maxHeight: { xs: "55dvh", md: "none" }, overflow: "auto" }}>
+        <Table size="small" stickyHeader sx={{ minWidth: 850 }} aria-label="Attendance and schedules">
+          <TableHead><TableRow>
+            {([{ key: "patient", label: "Patient" }, { key: "caregivers", label: "Care team" }, { key: "service", label: "Service" }, { key: "check_in", label: "Check in" }, { key: "check_out", label: "Check out" }, { key: "status", label: "Status" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? activeSortDirection : false} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>
+              <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? activeSortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
+            </TableCell>)}
+            <TableCell sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>Details</TableCell>
+          </TableRow></TableHead>
+          <TableBody>
+            {pageRows.map(({ schedule, localTasks, status }) => <TableRow key={schedule.id} hover>
+              <TableCell><Typography variant="body2" fontWeight={650}>{schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography></TableCell>
+              <TableCell><CaregiverSummary caregivers={schedule.caregivers} /></TableCell>
+              <TableCell>{schedule.service || "—"}</TableCell>
+              <TableCell><AttendanceStage records={localTasks} stage="checkIn" scheduleDate={schedule.date} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—"} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} /></TableCell>
+              <TableCell><AttendanceStage records={localTasks} stage="checkOut" scheduleDate={schedule.date} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—"} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} /></TableCell>
+              <TableCell><StatusChip compact status={status} /></TableCell>
+              <TableCell><Button size="small" onClick={() => setSelectedSchedule(schedule)}>Details</Button></TableCell>
+            </TableRow>)}
+            {schedules.isSuccess && schedulesData.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}>No schedules found for {dateLabel}. Choose another date or contact your administrator.</TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </OperationsTable>
       <TablePagination component="div" count={sortedSchedules.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Schedules per page" />
     </Card>
 
