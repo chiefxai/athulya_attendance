@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.5"
+  required_version = ">= 1.7"
   required_providers {
     google = {
       source  = "hashicorp/google"
@@ -39,9 +39,9 @@ variable "database_user" {
   type    = string
   default = "attendance"
 }
-variable "database_password" {
-  type      = string
-  sensitive = true
+variable "database_password_secret_id" {
+  type        = string
+  description = "Secret Manager secret ID containing the PostgreSQL password used to bootstrap the VM database role."
 }
 variable "api_image" { type = string }
 variable "worker_image" { type = string }
@@ -85,7 +85,7 @@ variable "sarvam_webhook_min_instances" {
 }
 
 locals {
-  cloud_sql_connection = google_sql_database_instance.attendance.connection_name
+  postgres_private_ip  = google_compute_address.postgres.address
   api_gateway_host     = "${var.api_gateway_api_id}.apigateway.${var.project_id}.cloud.goog"
   api_gateway_spec = templatefile("${path.module}/openapi.yaml.template", {
     api_gateway_host = local.api_gateway_host
@@ -100,7 +100,7 @@ resource "google_project_service" "required" {
     "apigateway.googleapis.com", "artifactregistry.googleapis.com", "cloudresourcemanager.googleapis.com",
     "cloudbuild.googleapis.com", "cloudfunctions.googleapis.com", "cloudtasks.googleapis.com", "eventarc.googleapis.com",
     "iam.googleapis.com", "iamcredentials.googleapis.com", "run.googleapis.com", "servicemanagement.googleapis.com", "servicecontrol.googleapis.com",
-    "sqladmin.googleapis.com", "storage.googleapis.com", "secretmanager.googleapis.com"
+    "compute.googleapis.com", "storage.googleapis.com", "secretmanager.googleapis.com"
   ])
   service            = each.value
   disable_on_destroy = false
@@ -113,37 +113,169 @@ resource "google_project_service_identity" "cloud_tasks" {
   depends_on = [google_project_service.required]
 }
 
-resource "google_sql_database_instance" "attendance" {
-  name                = "attendance-postgres"
-  region              = var.region
-  database_version    = "POSTGRES_16"
-  deletion_protection = true
-  settings {
-    tier              = "db-custom-2-7680"
-    availability_type = "REGIONAL"
-    disk_type         = "PD_SSD"
-    disk_size         = 50
-    disk_autoresize   = true
-    backup_configuration {
-      enabled                        = true
-      point_in_time_recovery_enabled = true
-      transaction_log_retention_days = 7
-      backup_retention_settings { retained_backups = 14 }
-    }
-    ip_configuration { ipv4_enabled = true }
+removed {
+  from = google_sql_database_instance.attendance
+  lifecycle { destroy = false }
+}
+
+removed {
+  from = google_sql_database.attendance
+  lifecycle { destroy = false }
+}
+
+removed {
+  from = google_sql_user.attendance
+  lifecycle { destroy = false }
+}
+
+resource "google_compute_network" "postgres" {
+  name                    = "attendance-postgres-network"
+  auto_create_subnetworks = false
+  depends_on              = [google_project_service.required]
+}
+
+resource "google_compute_subnetwork" "postgres" {
+  name                     = "attendance-postgres-subnet"
+  region                   = var.region
+  network                  = google_compute_network.postgres.id
+  ip_cidr_range            = "10.42.0.0/24"
+  private_ip_google_access = true
+}
+
+resource "google_compute_router" "postgres" {
+  name    = "attendance-postgres-router"
+  region  = var.region
+  network = google_compute_network.postgres.id
+}
+
+resource "google_compute_router_nat" "postgres" {
+  name                               = "attendance-postgres-nat"
+  router                             = google_compute_router.postgres.name
+  region                             = var.region
+  nat_ip_allocate_option             = "AUTO_ONLY"
+  source_subnetwork_ip_ranges_to_nat = "ALL_SUBNETWORKS_ALL_IP_RANGES"
+  log_config {
+    enable = true
+    filter = "ERRORS_ONLY"
   }
+}
+
+resource "google_compute_address" "postgres" {
+  name         = "attendance-postgres-internal-ip"
+  region       = var.region
+  address_type = "INTERNAL"
+  address      = "10.42.0.10"
+  subnetwork   = google_compute_subnetwork.postgres.id
+}
+
+resource "google_compute_firewall" "postgres" {
+  name      = "attendance-postgres-private-access"
+  network   = google_compute_network.postgres.name
+  direction = "INGRESS"
+  allow {
+    protocol = "tcp"
+    ports    = ["5432"]
+  }
+  source_ranges = [google_compute_subnetwork.postgres.ip_cidr_range]
+  target_tags   = ["attendance-postgres"]
+}
+
+resource "google_compute_firewall" "postgres_iap_ssh" {
+  name      = "attendance-postgres-iap-ssh"
+  network   = google_compute_network.postgres.name
+  direction = "INGRESS"
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+  source_ranges = ["35.235.240.0/20"]
+  target_tags   = ["attendance-postgres"]
+}
+
+resource "google_service_account" "postgres_vm" {
+  account_id   = "attendance-postgres-vm"
+  display_name = "Attendance PostgreSQL VM"
+}
+
+resource "google_compute_disk" "postgres_boot" {
+  name  = "attendance-postgres-boot"
+  zone  = "${var.region}-a"
+  image = "debian-cloud/debian-12"
+  size  = 30
+  type  = "pd-balanced"
+  lifecycle { prevent_destroy = true }
   depends_on = [google_project_service.required]
 }
 
-resource "google_sql_database" "attendance" {
-  name     = var.database_name
-  instance = google_sql_database_instance.attendance.name
+resource "google_compute_resource_policy" "postgres_snapshots" {
+  name   = "attendance-postgres-daily-snapshots"
+  region = var.region
+  depends_on = [google_project_service.required]
+  snapshot_schedule_policy {
+    schedule {
+      daily_schedule {
+        days_in_cycle = 1
+        start_time    = "20:00"
+      }
+    }
+    retention_policy {
+      max_retention_days    = 14
+      on_source_disk_delete = "KEEP_AUTO_SNAPSHOTS"
+    }
+    snapshot_properties {
+      guest_flush       = true
+      storage_locations = [var.region]
+      labels            = { purpose = "attendance-postgres-backup" }
+    }
+  }
 }
 
-resource "google_sql_user" "attendance" {
-  name     = var.database_user
-  instance = google_sql_database_instance.attendance.name
-  password = var.database_password
+resource "google_compute_disk_resource_policy_attachment" "postgres_snapshots" {
+  name = google_compute_resource_policy.postgres_snapshots.name
+  disk = google_compute_disk.postgres_boot.name
+  zone = google_compute_disk.postgres_boot.zone
+}
+
+resource "google_secret_manager_secret_iam_member" "postgres_password" {
+  project   = var.project_id
+  secret_id = var.database_password_secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.postgres_vm.email}"
+}
+
+resource "google_compute_instance" "postgres" {
+  name                      = "attendance-postgres"
+  machine_type              = "e2-medium"
+  zone                      = "${var.region}-a"
+  allow_stopping_for_update = true
+  tags                      = ["attendance-postgres"]
+  boot_disk {
+    source      = google_compute_disk.postgres_boot.self_link
+    auto_delete = false
+  }
+  network_interface {
+    subnetwork         = google_compute_subnetwork.postgres.id
+    network_ip         = google_compute_address.postgres.address
+    stack_type         = "IPV4_ONLY"
+  }
+  service_account {
+    email  = google_service_account.postgres_vm.email
+    scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+  }
+  metadata_startup_script = templatefile("${path.module}/postgres-startup.sh.tftpl", {
+    project_id                 = var.project_id
+    database_password_secret_id = var.database_password_secret_id
+    database_name              = var.database_name
+    database_user              = var.database_user
+  })
+  metadata = { enable-oslogin = "TRUE" }
+  deletion_protection = true
+  depends_on = [
+    google_project_service.required,
+    google_compute_disk_resource_policy_attachment.postgres_snapshots,
+    google_secret_manager_secret_iam_member.postgres_password,
+    google_compute_router_nat.postgres,
+  ]
 }
 
 resource "google_storage_bucket" "recordings" {
@@ -200,24 +332,6 @@ resource "google_storage_bucket_object" "sarvam_webhook_source" {
   name   = "functions/sarvam-webhook-${data.archive_file.sarvam_webhook.output_sha256}.zip"
   bucket = google_storage_bucket.function_source.name
   source = data.archive_file.sarvam_webhook.output_path
-}
-
-resource "google_project_iam_member" "api_cloudsql_client" {
-  project = var.project_id
-  role    = "roles/cloudsql.client"
-  member  = "serviceAccount:${google_service_account.api.email}"
-}
-
-resource "google_project_iam_member" "worker_cloudsql_client" {
-  project = var.project_id
-  role    = "roles/cloudsql.client"
-  member  = "serviceAccount:${google_service_account.worker.email}"
-}
-
-resource "google_project_iam_member" "sarvam_webhook_cloudsql_client" {
-  project = var.project_id
-  role    = "roles/cloudsql.client"
-  member  = "serviceAccount:${google_service_account.sarvam_webhook.email}"
 }
 
 resource "google_service_account_iam_member" "cloud_tasks_token_creator" {
@@ -285,7 +399,7 @@ resource "google_cloud_tasks_queue_iam_member" "worker_enqueues_sarvam_calls" {
 resource "google_cloudfunctions2_function" "sarvam_webhook" {
   name        = "attendance-sarvam-webhook"
   location    = var.region
-  description = "Validates Sarvam callbacks and persists call outcomes through Cloud SQL."
+  description = "Validates Sarvam callbacks and persists call outcomes to PostgreSQL."
   build_config {
     runtime     = "nodejs22"
     entry_point = "sarvamWebhook"
@@ -305,10 +419,15 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
     max_instance_request_concurrency  = 1
     ingress_settings                  = "ALLOW_ALL"
     all_traffic_on_latest_revision    = true
+    direct_vpc_network_interface {
+      network    = google_compute_network.postgres.name
+      subnetwork = google_compute_subnetwork.postgres.name
+      tags       = ["attendance-postgres-client"]
+    }
+    direct_vpc_egress = "VPC_EGRESS_PRIVATE_RANGES_ONLY"
     environment_variables = {
-      INSTANCE_CONNECTION_NAME = local.cloud_sql_connection
-      FUNCTION_DB_POOL_MAX     = "1"
-      NODE_ENV                 = "production"
+      FUNCTION_DB_POOL_MAX = "1"
+      NODE_ENV             = "production"
     }
     secret_environment_variables {
       key        = "DATABASE_URL"
@@ -327,9 +446,7 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
     google_project_service.required,
     google_storage_bucket_object.sarvam_webhook_source,
     google_secret_manager_secret_iam_member.sarvam_webhook_secrets,
-    google_project_iam_member.sarvam_webhook_cloudsql_client,
-    google_sql_database.attendance,
-    google_sql_user.attendance,
+    google_compute_instance.postgres,
   ]
 }
 
@@ -370,20 +487,18 @@ resource "google_cloud_run_v2_job" "migrate" {
             }
           }
         }
-        volume_mounts {
-          name       = "cloudsql"
-          mount_path = "/cloudsql"
-        }
       }
-      volumes {
-        name = "cloudsql"
-        cloud_sql_instance {
-          instances = [local.cloud_sql_connection]
+      vpc_access {
+        egress = "PRIVATE_RANGES_ONLY"
+        network_interfaces {
+          network    = google_compute_network.postgres.name
+          subnetwork = google_compute_subnetwork.postgres.name
+          tags       = ["attendance-postgres-client"]
         }
       }
     }
   }
-  depends_on = [google_project_service.required, google_sql_database.attendance, google_sql_user.attendance]
+  depends_on = [google_project_service.required, google_compute_instance.postgres]
 }
 
 resource "google_cloud_run_v2_service" "api" {
@@ -488,20 +603,18 @@ resource "google_cloud_run_v2_service" "api" {
           }
         }
       }
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
-      }
       resources { limits = { cpu = "1", memory = "1Gi" } }
     }
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [local.cloud_sql_connection]
+    vpc_access {
+      egress = "PRIVATE_RANGES_ONLY"
+      network_interfaces {
+        network    = google_compute_network.postgres.name
+        subnetwork = google_compute_subnetwork.postgres.name
+        tags       = ["attendance-postgres-client"]
       }
     }
   }
-  depends_on = [google_project_service.required, google_sql_database.attendance, google_sql_user.attendance]
+  depends_on = [google_project_service.required, google_compute_instance.postgres]
 }
 
 resource "google_cloud_run_v2_worker_pool" "worker" {
@@ -609,20 +722,18 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
           }
         }
       }
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
-      }
       resources { limits = { cpu = "1", memory = "1Gi" } }
     }
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [local.cloud_sql_connection]
+    vpc_access {
+      egress = "PRIVATE_RANGES_ONLY"
+      network_interfaces {
+        network    = google_compute_network.postgres.name
+        subnetwork = google_compute_subnetwork.postgres.name
+        tags       = ["attendance-postgres-client"]
       }
     }
   }
-  depends_on = [google_project_service.required, google_sql_database.attendance, google_sql_user.attendance]
+  depends_on = [google_project_service.required, google_compute_instance.postgres]
 }
 
 resource "google_cloud_run_v2_service" "frontend" {
@@ -697,7 +808,7 @@ resource "google_api_gateway_gateway" "attendance" {
 output "api_url" { value = google_cloud_run_v2_service.api.uri }
 output "frontend_url" { value = google_cloud_run_v2_service.frontend.uri }
 output "api_gateway_url" { value = google_api_gateway_gateway.attendance.default_hostname }
-output "cloud_sql_connection_name" { value = local.cloud_sql_connection }
+output "postgres_private_ip" { value = local.postgres_private_ip }
 output "migration_job_name" { value = google_cloud_run_v2_job.migrate.name }
 output "recordings_bucket" { value = google_storage_bucket.recordings.name }
 output "recordings_s3_service_account_email" { value = google_service_account.recordings_s3.email }

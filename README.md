@@ -7,7 +7,7 @@ Attendance automation for scheduled caregiver check-in and check-out calls. The 
 ```mermaid
 flowchart LR
   UI[Dashboard / Athulya API] --> API[Cloud Run API]
-  API --> DB[(Cloud SQL PostgreSQL)]
+  API --> DB[(PostgreSQL on private GCE VM)]
   DB --> Worker[Cloud Run Worker Pool]
   Worker -->|due place-call job| Tasks[Cloud Tasks rate-limited queue]
   Tasks -->|OIDC + task secret| API
@@ -58,12 +58,12 @@ In another terminal, run `npm run worker`.
 - Each assignment creates separate check-in and check-out tasks.
 - PostgreSQL remains the source of truth for attendance records, due schedules, leases, and transactional follow-up work.
 - The worker hands due outbound calls to Cloud Tasks. Cloud Tasks enforces provider dispatch rate and retries task-level transient failures.
-- Sarvam completion callbacks are routed through API Gateway to a Cloud Run function, which verifies the per-attempt credential and writes the result directly through the Cloud SQL connector.
+- Sarvam completion callbacks are routed through API Gateway to a Cloud Run function, which verifies the per-attempt credential and writes the result to PostgreSQL through private VPC networking.
 - The worker validates the extracted result, applies deterministic attendance policy, and delivers confirmed events to Athulya with idempotency keys.
 - Ambiguous, incomplete, or inconsistent results go to human review.
 
 ## GCP deployment
 
-Production Terraform lives under [`infra/gcp`](infra/gcp/README.md). It provisions Cloud Run API/frontend services, a Cloud Run worker pool, Cloud Tasks, the Sarvam webhook function, Cloud SQL, private Cloud Storage, Secret Manager access, migrations, and Google API Gateway. AWS EventBridge continues to call the protected scheduler route every minute for maintenance/recovery. Follow the GCP guide to set up the Sarvam app variables and secrets before enabling calls.
+Production Terraform lives under [`infra/gcp`](infra/gcp/README.md). It provisions Cloud Run API/frontend services, a Cloud Run worker pool, Cloud Tasks, the Sarvam webhook function, a private PostgreSQL VM, private Cloud Storage, Secret Manager access, migrations, and Google API Gateway. The app uses a standard PostgreSQL `DATABASE_URL` so another PostgreSQL provider can replace the VM later. AWS EventBridge continues to call the protected scheduler route every minute for maintenance/recovery. Follow the GCP guide to set up the Sarvam app variables and secrets before enabling calls.
 
 Do not commit `.env`, API keys, callback tokens, scheduler tokens, Cloud Tasks secrets, or Terraform state. The S3-compatible GCS HMAC keys and all API secrets belong in Secret Manager and should be rotated under your organization policy.
