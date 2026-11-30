@@ -45,7 +45,7 @@ sudo docker compose --env-file .env \
   stop backend-api backend-worker
 ```
 
-This prevents active jobs or syncs from recreating rows during the reset. Keep PostgreSQL and MinIO running.
+This prevents active jobs or syncs from recreating rows during the reset. Keep PostgreSQL running. Recordings are stored in the external GCS bucket.
 
 ## 4. Attendance-only reset
 
@@ -73,7 +73,7 @@ RESTART IDENTITY;
 COMMIT;
 ```
 
-Clear recording objects only if the user included recordings in the requested reset. Use the configured MinIO bucket and the service's recording prefix; verify the exact prefix first. An empty prefix may cause the MinIO client to return a harmless “object does not exist” error. Do not use bucket-wide deletion unless the user explicitly requests it.
+Clear recording objects only if the user included recordings in the requested reset. The app uses the GCS S3-compatible endpoint with HMAC credentials. Verify the exact bucket and owning organization/session prefix before using an S3-compatible client; never delete bucket-wide unless the user explicitly requests it.
 
 ## 5. Directory and care-manager reset
 

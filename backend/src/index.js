@@ -16,7 +16,7 @@ module.exports = {
   ...require("./infrastructure/database/postgres-repository"),
   ...require("./infrastructure/database/postgres-queue"),
   ...require("./infrastructure/queue/cloud-tasks-dispatcher"),
-  ...require("./infrastructure/storage/minio-recordings"),
+  ...require("./infrastructure/storage/s3-recordings"),
   ...require("./infrastructure/integrations/attendance-backend-client"),
   ...require("./infrastructure/integrations/athulya-platform"),
   ...require("./infrastructure/integrations/athulya-attendance-client"),

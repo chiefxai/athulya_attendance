@@ -16,7 +16,7 @@ Use this skill when the user asks to remove the attendance app's Docker containe
 
 ## Destructive operation
 
-This reset permanently removes the Postgres and MinIO contents, including admin and care-manager accounts, integration settings and credentials stored in the database, schedules, call/attendance history, and recordings. It also removes Caddy's persisted certificate/config data. The checkout and `.env` file remain. Explain this immediately before acting and require the user's explicit authorization for the full volume reset in the current task.
+This reset permanently removes the Postgres contents, including admin and care-manager accounts, integration settings and credentials stored in the database, schedules, and call/attendance history. It also removes Caddy's persisted certificate/config data. Recordings are in the external GCS bucket and are not removed by this Compose reset. The checkout and `.env` file remain. Explain this immediately before acting and require the user's explicit authorization for the full volume reset in the current task.
 
 When the user authorizes the reset and a suitable remote VM session is available, run `bash skills/attendance-stack-reset/scripts/reset-and-create-admin.sh --check` from the verified attendance app root first. If it passes, run the same script with `--execute`. The script requires an explicit typed confirmation, validates the app checkout and secrets file without printing it, recreates the stack, and prompts privately for new admin credentials. Never run it against production without the user's explicit request to erase all app volumes.
 

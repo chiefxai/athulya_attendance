@@ -3,11 +3,11 @@
 const { S3Client, PutObjectCommand, GetObjectCommand } = require("@aws-sdk/client-s3");
 
 function createS3CompatibleRecordingStore({
-  endpoint = process.env.OBJECT_STORAGE_ENDPOINT || process.env.MINIO_ENDPOINT,
-  region = process.env.OBJECT_STORAGE_REGION || process.env.MINIO_REGION || "auto",
-  bucket = process.env.OBJECT_STORAGE_BUCKET || process.env.MINIO_BUCKET,
-  accessKeyId = process.env.OBJECT_STORAGE_ACCESS_KEY || process.env.MINIO_ACCESS_KEY,
-  secretAccessKey = process.env.OBJECT_STORAGE_SECRET_KEY || process.env.MINIO_SECRET_KEY,
+  endpoint = process.env.OBJECT_STORAGE_ENDPOINT,
+  region = process.env.OBJECT_STORAGE_REGION || "us-east-1",
+  bucket = process.env.OBJECT_STORAGE_BUCKET,
+  accessKeyId = process.env.OBJECT_STORAGE_ACCESS_KEY,
+  secretAccessKey = process.env.OBJECT_STORAGE_SECRET_KEY,
   vobizAuthId = process.env.VOBIZ_AUTH_ID,
   vobizAuthToken = process.env.VOBIZ_AUTH_TOKEN,
   allowedRecordingHosts = [...new Set(["api.vobiz.ai", "media.vobiz.ai", ...(process.env.VOBIZ_RECORDING_ALLOWED_HOSTS || "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean)])],
@@ -74,7 +74,7 @@ function createS3CompatibleRecordingStore({
       Key: key,
       Body: bytes,
       ContentType: response.headers.get("content-type") || "application/octet-stream",
-      ServerSideEncryption: process.env.MINIO_SERVER_SIDE_ENCRYPTION || undefined,
+      ServerSideEncryption: process.env.OBJECT_STORAGE_SERVER_SIDE_ENCRYPTION || undefined,
       Metadata: { organizationid: String(organizationId), sessionid: String(sessionId), callattemptid: String(callAttemptId) },
     }));
     return { key, bucket, contentType: response.headers.get("content-type") || null, sizeBytes: bytes.length };
@@ -90,7 +90,7 @@ function createS3CompatibleRecordingStore({
       Key: key,
       Body: buffer,
       ContentType: "audio/wav",
-      ServerSideEncryption: process.env.MINIO_SERVER_SIDE_ENCRYPTION || undefined,
+      ServerSideEncryption: process.env.OBJECT_STORAGE_SERVER_SIDE_ENCRYPTION || undefined,
       Metadata: { organizationid: String(organizationId), sessionid: String(sessionId), callattemptid: String(callAttemptId) },
     }));
     return { key, bucket, contentType: "audio/wav", sizeBytes: buffer.length };
@@ -106,7 +106,7 @@ function createS3CompatibleRecordingStore({
       Key: key,
       Body: buffer,
       ContentType: contentType || "application/octet-stream",
-      ServerSideEncryption: process.env.MINIO_SERVER_SIDE_ENCRYPTION || undefined,
+      ServerSideEncryption: process.env.OBJECT_STORAGE_SERVER_SIDE_ENCRYPTION || undefined,
       Metadata: { organizationid: String(organizationId), sessionid: String(sessionId), callattemptid: String(callAttemptId) },
     }));
     return { key, bucket, contentType: contentType || null, sizeBytes: buffer.length };
@@ -127,5 +127,4 @@ function createS3CompatibleRecordingStore({
 
 module.exports = {
   createS3CompatibleRecordingStore,
-  createMinioRecordingStore: createS3CompatibleRecordingStore,
 };

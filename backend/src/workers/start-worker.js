@@ -4,7 +4,7 @@ require("dotenv/config");
 
 const {
   createAttendanceHandlers,
-  createMinioRecordingStore,
+  createS3CompatibleRecordingStore,
   createPostgresPool,
   createChiefVoiceClient,
   createSarvamClient,
@@ -38,7 +38,7 @@ async function main() {
         : process.env.CHIEFVOICE_API_KEY;
     },
   });
-  const recordings = createMinioRecordingStore();
+  const recordings = createS3CompatibleRecordingStore();
   const backend = createAttendanceBackendClient();
   const athulyaAttendanceClient = createAthulyaAttendanceClient({ repository });
   const handlers = createAttendanceHandlers({

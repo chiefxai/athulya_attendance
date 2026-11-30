@@ -57,7 +57,7 @@ for required_service in postgres backend-api backend-worker backend-migrate mock
   grep -Fxq "$required_service" <<<"$services" || fail "Expected service '$required_service' is missing; refusing to reset this project."
 done
 
-for required_mount in postgres_data minio_data caddy_data caddy_config; do
+for required_mount in postgres_data caddy_data caddy_config; do
   grep -Eq "^[[:space:]]*-[[:space:]]*${required_mount}:" docker-compose.yml || fail "Expected persistent volume '$required_mount' is missing; refusing to reset this project."
 done
 
@@ -76,7 +76,7 @@ trap 'unset ADMIN_PASSWORD' EXIT
 (( ${#ADMIN_PASSWORD} >= 12 && ${#ADMIN_PASSWORD} <= 1024 )) || fail "Password must be between 12 and 1024 characters."
 [[ "$ADMIN_PASSWORD" != *$'\n'* ]] || fail "Password cannot contain a newline."
 
-printf '\nThis permanently deletes the athulya-attendance database, recordings, and Caddy certificate/config volumes.\n'
+printf '\nThis permanently deletes the athulya-attendance database and Caddy certificate/config volumes. GCS recordings are not deleted.\n'
 printf 'Type exactly WIPE athulya-attendance to continue: '
 IFS= read -r confirmation
 [[ "$confirmation" == "WIPE athulya-attendance" ]] || fail "Confirmation did not match; nothing has been removed."

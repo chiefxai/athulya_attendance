@@ -8,7 +8,7 @@ const {
   createPostgresPool,
   PostgresRepository,
   PostgresJobQueue,
-  createMinioRecordingStore,
+  createS3CompatibleRecordingStore,
   loadConfig,
   createAttendanceHandlers,
   createSarvamClient,
@@ -29,7 +29,7 @@ async function main() {
     defaultMaxAttempts: config.worker.maxAttempts,
     retry: config.worker.retry,
   });
-  const recordings = createMinioRecordingStore();
+  const recordings = createS3CompatibleRecordingStore();
   const provider = process.env.CALL_PROVIDER || "sarvam";
   const callProvider = provider === "sarvam" ? createSarvamClient() : createChiefVoiceClient({
     apiKeyProvider: async () => {
