@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded";
@@ -142,29 +142,7 @@ function caregiverInitials(caregiver: AthulyaSchedule["caregivers"][number]) {
     : words[0].slice(0, 2).toUpperCase();
 }
 
-function CaregiverSummary({ caregivers }: { caregivers: AthulyaSchedule["caregivers"] }) {
-  if (!caregivers.length) return <Typography variant="body2" color="text.secondary">No caregivers assigned</Typography>;
-  return <Stack spacing={0.75} sx={{ minWidth: 175, maxWidth: 255 }}>
-    <Chip
-      size="small"
-      label={caregivers.length + (caregivers.length === 1 ? " caregiver" : " caregivers")}
-      sx={{ alignSelf: "flex-start", height: 22, bgcolor: "#eef3ff", color: "#3558a5", fontWeight: 700, "& .MuiChip-label": { px: 1 } }}
-    />
-    <Stack spacing={0.6}>
-      {caregivers.map((caregiver, index) => <Stack key={String(caregiver.id) + ":" + String(caregiver.phone) + ":" + index} direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0, p: 0.65, border: "1px solid #e1e8f0", borderRadius: 1.25, bgcolor: index % 2 ? "#f8fafc" : "#fff" }}>
-        <Box aria-hidden="true" sx={{ width: 24, height: 24, flexShrink: 0, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: index % 2 ? "#e4f2ed" : "#e9e7fb", color: index % 2 ? "#28705b" : "#5b4ca1", fontSize: 10, fontWeight: 750 }}>
-          {index + 1}
-        </Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="body2" noWrap sx={{ minWidth: 0, fontWeight: 650 }} title={caregiver.name || caregiver.id || "Caregiver"}>
-            {caregiver.name || caregiver.id || "Caregiver"}
-          </Typography>
-          {caregiver.id && caregiver.name && <Typography variant="caption" color="text.secondary" display="block" noWrap title={caregiver.id}>ID {caregiver.id}</Typography>}
-        </Box>
-      </Stack>)}
-    </Stack>
-  </Stack>;
-}
+
 function compactScheduleTime(value: string, scheduleDate: string | null | undefined) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
@@ -233,15 +211,21 @@ function dateTimeLabel(value: string | null | undefined) {
   }).format(date);
 }
 
-function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTime, emptyLabel, canAssessCall, retryLimit, onReviewClick }: { records: AttendanceRecord[]; caregivers: AthulyaSchedule["caregivers"]; stage: "checkIn" | "checkOut"; scheduleDate: string | null; scheduledTime: string | null | undefined; emptyLabel: string; canAssessCall: boolean; retryLimit?: number; onReviewClick?: (sessionId: string, stage: "check_in" | "check_out") => void }) {
+function caregiverMatchesAttendance(record: AttendanceRecord, caregiver: AthulyaSchedule["caregivers"][number]) {
+  const caregiverId = String(caregiver.id || "").trim().toLowerCase();
+  const employeeId = String(record.employee.id || "").trim().toLowerCase();
+  if (caregiverId && employeeId) return caregiverId === employeeId;
+  const caregiverName = String(caregiver.name || "").trim().toLowerCase();
+  const employeeName = String(record.employee.name || "").trim().toLowerCase();
+  return Boolean(caregiverName && employeeName && caregiverName === employeeName);
+}
+
+function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTime, emptyLabel, canAssessCall, retryLimit, compact = false, onReviewClick }: { records: AttendanceRecord[]; caregivers: AthulyaSchedule["caregivers"]; stage: "checkIn" | "checkOut"; scheduleDate: string | null; scheduledTime: string | null | undefined; emptyLabel: string; canAssessCall: boolean; retryLimit?: number; compact?: boolean; onReviewClick?: (sessionId: string, stage: "check_in" | "check_out") => void }) {
   const dueAt = scheduledInstant(scheduleDate, scheduledTime);
   const overdue = Boolean(dueAt && dueAt.getTime() <= Date.now());
   const stageName = stage === "checkIn" ? "Checked In" : "Completed";
-  const missingCaregivers = caregivers.filter((caregiver) => !records.some((record) =>
-    (caregiver.id && record.employee.id === caregiver.id)
-    || (caregiver.name && caregiver.name.trim().toLowerCase() === record.employee.name.trim().toLowerCase())));
+  const missingCaregivers = caregivers.filter((caregiver) => !records.some((record) => caregiverMatchesAttendance(record, caregiver)));
   const scheduledTimeLabel = scheduleClock(scheduledTime) === "—" ? emptyLabel : scheduleClock(scheduledTime);
-  const cardSx = { minWidth: 0, p: 0.75, border: "1px solid #dce5ef", borderLeft: "3px solid #91a9cf", borderRadius: 1.25, bgcolor: "#fff" };
   if (!records.length && !caregivers.length) return <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
     <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
       {scheduledTimeLabel}
@@ -249,7 +233,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTi
     {canAssessCall && <StatusChip compact status={overdue ? "call not placed" : "upcoming"} />}
   </Stack>;
 
-  return <Stack spacing={0.65}>
+  return <Stack spacing={compact ? 0.35 : 0.65}>
     {records.map((record) => {
       const stageStatus = record[stage];
       const attemptCount = stage === "checkIn" ? record.checkInAttemptCount : record.checkOutAttemptCount;
@@ -273,9 +257,9 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTi
           ? stageStatus.nextCallAt
           : scheduledTime;
       const hint = localStageHint([record], stage, scheduleDate, retryLimit);
-      return <Stack key={record.sessionId} spacing={0.45} sx={cardSx}>
-        <Typography variant="caption" color="primary.dark" fontWeight={750}>Caregiver · {record.employee.name || record.employee.id || "Unknown"}</Typography>
-        {record.employee.id && record.employee.name && <Typography variant="caption" color="text.secondary" sx={{ mt: "-3px !important" }}>ID {record.employee.id}</Typography>}
+      return <Stack key={record.sessionId} spacing={0.45} sx={compact ? { minWidth: 0 } : { p: 0.75, border: "1px solid #dce5ef", borderLeft: "3px solid #91a9cf", borderRadius: 1.25, bgcolor: "#fff" }}>
+        {!compact && <Typography variant="caption" color="primary.dark" fontWeight={750}>Caregiver · {record.employee.name || record.employee.id || "Unknown"}</Typography>}
+        {!compact && record.employee.id && record.employee.name && <Typography variant="caption" color="text.secondary" sx={{ mt: "-3px !important" }}>ID {record.employee.id}</Typography>}
         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
           <Typography variant="body2" color={stageStatus.status === "confirmed" ? "text.primary" : displayTime ? "text.secondary" : "text.disabled"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
             {displayTime ? scheduleClock(displayTime) : emptyLabel}
@@ -287,9 +271,9 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, scheduledTi
         {hint && <Typography variant="caption" color={hint.startsWith("Retry") ? "error.main" : hint.startsWith("Care manager") ? "warning.dark" : hint.includes("follow-up") ? "error.main" : "text.secondary"} sx={{ fontSize: 11, lineHeight: 1.2 }}>{hint}</Typography>}
       </Stack>;
     })}
-    {missingCaregivers.map((caregiver, index) => <Stack key={"missing:" + String(caregiver.id) + ":" + index} spacing={0.45} sx={cardSx}>
-      <Typography variant="caption" color="primary.dark" fontWeight={750}>Caregiver · {caregiver.name || caregiver.id || "Unknown"}</Typography>
-      {caregiver.id && caregiver.name && <Typography variant="caption" color="text.secondary" sx={{ mt: "-3px !important" }}>ID {caregiver.id}</Typography>}
+    {missingCaregivers.map((caregiver) => <Stack key={"missing:" + caregiver.id} spacing={0.45} sx={compact ? { minWidth: 0 } : { p: 0.75, border: "1px solid #dce5ef", borderLeft: "3px solid #91a9cf", borderRadius: 1.25, bgcolor: "#fff" }}>
+      {!compact && <Typography variant="caption" color="primary.dark" fontWeight={750}>Caregiver · {caregiver.name || caregiver.id || "Unknown"}</Typography>}
+      {!compact && caregiver.id && caregiver.name && <Typography variant="caption" color="text.secondary" sx={{ mt: "-3px !important" }}>ID {caregiver.id}</Typography>}
       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
         <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>{scheduledTimeLabel}</Typography>
         {canAssessCall && <StatusChip compact status={overdue ? "call not placed" : "upcoming"} />}
@@ -441,21 +425,57 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       <OperationsTable sx={{ flex: 1, minHeight: { xs: 250, md: 0 }, maxHeight: { xs: "55dvh", md: "none" }, overflow: "auto" }}>
         <Table size="small" stickyHeader sx={{ minWidth: 850 }} aria-label="Attendance and schedules">
           <TableHead><TableRow>
-            {([{ key: "patient", label: "Patient" }, { key: "caregivers", label: "Care team" }, { key: "service", label: "Service" }, { key: "check_in", label: "Check in" }, { key: "check_out", label: "Check out" }, { key: "status", label: "Status" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? activeSortDirection : false} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>
+            {([{ key: "patient", label: "Patient" }, { key: "caregivers", label: "Caregiver" }, { key: "service", label: "Service" }, { key: "check_in", label: "Check in" }, { key: "check_out", label: "Check out" }, { key: "status", label: "Status" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? activeSortDirection : false} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>
               <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? activeSortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
             </TableCell>)}
             <TableCell sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>Details</TableCell>
           </TableRow></TableHead>
           <TableBody>
-            {pageRows.map(({ schedule, localTasks, status }) => <TableRow key={schedule.id} hover>
-              <TableCell><Typography variant="body2" fontWeight={650}>{schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography></TableCell>
-              <TableCell><CaregiverSummary caregivers={schedule.caregivers} /></TableCell>
-              <TableCell>{schedule.service || "—"}</TableCell>
-              <TableCell><AttendanceStage records={localTasks} caregivers={schedule.caregivers} stage="checkIn" scheduleDate={schedule.date} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—"} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} /></TableCell>
-              <TableCell><AttendanceStage records={localTasks} caregivers={schedule.caregivers} stage="checkOut" scheduleDate={schedule.date} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—"} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} /></TableCell>
-              <TableCell><StatusChip compact status={status} /></TableCell>
-              <TableCell><Button size="small" onClick={() => setSelectedSchedule(schedule)}>Details</Button></TableCell>
-            </TableRow>)}
+            {pageRows.map(({ schedule, localTasks, status }) => {
+              const claimedSessionIds = new Set<string>();
+              const caregiverRows: Array<{ key: string; caregiver: AthulyaSchedule["caregivers"][number] | null; employee: AttendanceRecord["employee"] | null; records: AttendanceRecord[] }> = schedule.caregivers.map((caregiver, caregiverIndex) => {
+                const matched = localTasks.filter((record) =>
+                  !claimedSessionIds.has(record.sessionId) && caregiverMatchesAttendance(record, caregiver));
+                matched.forEach((record) => claimedSessionIds.add(record.sessionId));
+                const latest = matched.reduce<AttendanceRecord | null>((current, candidate) =>
+                  !current || new Date(candidate.updatedAt).getTime() > new Date(current.updatedAt).getTime() ? candidate : current, null);
+                return { key: "caregiver:" + caregiver.id + ":" + caregiverIndex, caregiver, employee: null as AttendanceRecord["employee"] | null, records: latest ? [latest] : [] };
+              });
+              localTasks.filter((record) => !claimedSessionIds.has(record.sessionId)).forEach((record) => {
+                caregiverRows.push({ key: "attendance:" + record.sessionId, caregiver: null, employee: record.employee, records: [record] });
+              });
+              if (!caregiverRows.length) caregiverRows.push({ key: "none", caregiver: null, employee: null, records: [] });
+              const emptyLabel = attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—";
+              return <Fragment key={schedule.id}>
+                {caregiverRows.map((caregiverRow, caregiverIndex) => <TableRow key={caregiverRow.key} hover sx={{
+                  "& > .MuiTableCell-root": { borderBottom: caregiverIndex === caregiverRows.length - 1 ? "2px solid #d9e2ec" : "1px solid #edf1f5" },
+                  bgcolor: caregiverIndex % 2 === 0 ? "#fff" : "#fcfdff",
+                }}>
+                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{ minWidth: 190, verticalAlign: "middle" }}>
+                    <Typography variant="body2" fontWeight={700}>{schedule.patient.name || "—"}</Typography>
+                    <Typography variant="caption" color="text.secondary" display="block">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography>
+                  </TableCell>}
+                  <TableCell sx={{ minWidth: 185, borderLeft: "2px solid #e5edf6" }}>
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                      <Box aria-hidden="true" sx={{ width: 25, height: 25, flexShrink: 0, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: "#edf2fa", color: "#425b82", fontSize: 10, fontWeight: 750 }}>{caregiverIndex + 1}</Box>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="body2" fontWeight={650} noWrap>{caregiverRow.caregiver?.name || caregiverRow.employee?.name || (caregiverRow.caregiver || caregiverRow.employee ? "Caregiver" : "No caregiver assigned")}</Typography>
+                        {(caregiverRow.caregiver?.id || caregiverRow.employee?.id) && <Typography variant="caption" color="text.secondary" display="block" noWrap>ID {caregiverRow.caregiver?.id || caregiverRow.employee?.id}</Typography>}
+                      </Box>
+                    </Stack>
+                  </TableCell>
+                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{ verticalAlign: "middle" }}>{schedule.service || "—"}</TableCell>}
+                  <TableCell sx={{ minWidth: 165 }}>
+                    <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                  </TableCell>
+                  <TableCell sx={{ minWidth: 165 }}>
+                    <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                  </TableCell>
+                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{ verticalAlign: "middle" }}><StatusChip compact status={status} /></TableCell>}
+                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{ verticalAlign: "middle" }}><Button size="small" onClick={() => setSelectedSchedule(schedule)}>Details</Button></TableCell>}
+                </TableRow>)}
+              </Fragment>;
+            })}
             {schedules.isSuccess && schedulesData.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}>No schedules found for {dateLabel}. Choose another date or contact your administrator.</TableCell></TableRow>}
           </TableBody>
         </Table>
