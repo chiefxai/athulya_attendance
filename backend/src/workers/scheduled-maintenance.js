@@ -1,43 +1,38 @@
 "use strict";
 
-const { latestDueAthulyaSyncSlot } = require("../infrastructure/integrations/athulya-platform");
-
-function createScheduledMaintenanceHandler({ repository, queue, callRetry }) {
+function createScheduledMaintenanceHandler({ repository, queue, callRetry, scheduleClient = null }) {
   return async function scheduledMaintenance() {
-    const organizations = process.env.NODE_ENV === "production" && !process.env.AWS_SCHEDULE_MANAGER_URL
-      ? []
-      : await repository.listAutoSyncAthulyaIntegrations();
-    for (const integration of organizations) {
-      const slot = latestDueAthulyaSyncSlot(new Date(), {
-        timeZone: process.env.APP_TIMEZONE || "Asia/Kolkata",
-        enabledAt: integration.autoSyncEnabledAt,
-      });
-      if (!slot) continue;
-      if (integration.lastAutoSyncSlot && integration.lastAutoSyncSlot >= slot.key
-          && !await repository.hasRecoverableAthulyaSyncRun(integration.organizationId, slot.key)) continue;
-      const scope = integration.autoSyncScope || "all";
-      const scopeId = String(integration.autoSyncScopeId || "").trim();
-      const scheduleDate = slot.key.slice(0, 10);
-      if (scope !== "all" && !scopeId) {
-        console.error(`[attendance-worker] skipping automatic Athulya sync: missing ${scope} ID organization=${integration.organizationId}`);
-        continue;
+    if (repository.purgeExpiredTranscripts) await repository.purgeExpiredTranscripts(500);
+    if (scheduleClient) {
+      const pendingSchedules = await queue.claimScheduleOutbox(50);
+      for (const pending of pendingSchedules) {
+        try {
+          if (pending.action === "delete") await scheduleClient.cancelCall({ jobId: pending.job_id });
+          else await scheduleClient.scheduleCall({ jobId: pending.job_id, runAt: pending.run_at });
+          await queue.markScheduleOutboxDelivered(pending.job_id, pending.action);
+        } catch (error) {
+          await queue.markScheduleOutboxFailed(pending.job_id, error, pending.attempts);
+          console.error("[attendance-worker] EventBridge schedule outbox delivery failed", {
+            jobId: String(pending.job_id), action: pending.action,
+            code: String(error.code || "schedule_delivery_failed").slice(0, 40),
+          });
+        }
       }
-      const filters = {
-        from_date: scheduleDate,
-        to_date: scheduleDate,
-        ...(scope === "branch" ? { branch_id: scopeId }
-          : scope === "care_manager" ? { care_manager_id: scopeId } : {}),
-      };
-      await queue.transaction(async (client) => {
-        const runId = await repository.enqueueScheduledAthulyaSync({
-          organizationId: integration.organizationId, slotKey: slot.key, slotAt: slot.at,
-          filters, scope, scopeId, client,
-        });
-        if (!runId) return;
-        await queue.enqueue("sync_athulya_schedules", {
-          runId, organizationId: integration.organizationId, filters,
-        }, { idempotencyKey: `athulya-auto-sync:${integration.organizationId}:${slot.key}`, client });
-      });
+
+      // Re-upsert the future schedule set periodically so manual deletion or
+      // a lost control-plane acknowledgement is repaired from PostgreSQL.
+      const futureSchedules = await queue.listFutureJobsNeedingSchedule(50);
+      for (const scheduled of futureSchedules) {
+        try {
+          await scheduleClient.scheduleCall({ jobId: scheduled.id, runAt: scheduled.run_at });
+          await queue.markScheduleOutboxDelivered(scheduled.id, "upsert");
+        } catch (error) {
+          await queue.markScheduleOutboxFailed(scheduled.id, error, 1);
+          console.error("[attendance-worker] EventBridge schedule reconciliation failed", {
+            jobId: String(scheduled.id), code: String(error.code || "schedule_delivery_failed").slice(0, 40),
+          });
+        }
+      }
     }
 
     const dueCalls = await repository.listDueFollowUpCalls(100);

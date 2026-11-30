@@ -2,7 +2,7 @@ name: Security scan
 on:
   pull_request:
   push:
-    branches: [dev]
+    branches: [dev, 'feature/cloud-migration-production']
   schedule:
     - cron: '23 4 * * 1'
 permissions:

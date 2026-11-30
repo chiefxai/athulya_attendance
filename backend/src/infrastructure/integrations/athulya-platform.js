@@ -240,12 +240,9 @@ async function resolveAthulyaConnection(repository, organizationId) {
   };
 }
 
-function createAthulyaScheduleSyncHandler({ repository, queue, scheduleCall = null }) {
+function createAthulyaScheduleSyncHandler({ repository, queue }) {
   return async ({ runId, organizationId, filters = {} }) => {
     try {
-      if (process.env.NODE_ENV === "production" && !scheduleCall) {
-        throw new Error("AWS EventBridge schedule manager is required for automatic schedule sync");
-      }
       const connection = await resolveAthulyaConnection(repository, organizationId);
       const records = await fetchAthulyaSchedules({
         apiBaseUrl: connection.apiBaseUrl,
@@ -342,9 +339,6 @@ function createAthulyaScheduleSyncHandler({ repository, queue, scheduleCall = nu
               idempotencyKey: `call:${result.session.id}:${stage}:1`, runAt: queueRunAt, skipIfPast: !withinLateGrace,
             });
             if (!job) continue;
-            if (job.status === "queued" && scheduleCall) {
-              await scheduleCall({ jobId: job.id, runAt: job.run_at || queueRunAt });
-            }
             if (job?.status === "queued" || job?.status === "running") {
               scheduledCalls += 1;
               if (withinLateGrace) {

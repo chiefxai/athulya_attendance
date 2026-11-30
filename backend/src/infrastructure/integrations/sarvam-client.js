@@ -64,7 +64,44 @@ function createSarvamClient({
     });
   }
 
-  return { createOutboundCall };
+  async function analyticsRequest(path, { responseType = "json" } = {}) {
+    return withCircuitBreaker(circuitKey, async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetchImpl(`${root}${path}`, {
+          method: "GET", signal: controller.signal,
+          headers: { "X-API-Key": apiKey, Accept: responseType === "audio" ? "audio/wav" : "application/json" },
+        });
+        if (!response.ok) {
+          const error = new Error(`Sarvam analytics API returned HTTP ${response.status}`);
+          error.status = response.status;
+          error.retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500;
+          const seconds = Number(response.headers?.get?.("retry-after"));
+          if (Number.isFinite(seconds) && seconds > 0) error.retryAfterMs = seconds * 1000;
+          throw error;
+        }
+        if (responseType === "audio") return { buffer: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get("content-type") || "audio/wav" };
+        return response.json();
+      } finally { clearTimeout(timeout); }
+    });
+  }
+
+  function analyticsPath(resource, interactionId) {
+    if (!interactionId || !/^\d{8}\/.+/.test(String(interactionId))) throw new Error("Sarvam interaction ID is invalid");
+    const encodedInteractionId = encodeURIComponent(String(interactionId)).replace(/%2F/gi, "%2F");
+    return `/api/analytics/v1/${encodeURIComponent(orgId)}/${encodeURIComponent(workspaceId)}/${encodeURIComponent(appId)}/${resource}/${encodedInteractionId}`;
+  }
+
+  async function getTranscript(interactionId) {
+    return analyticsRequest(analyticsPath("transcripts", interactionId));
+  }
+
+  async function getRecording(interactionId) {
+    return analyticsRequest(analyticsPath("recordings", interactionId), { responseType: "audio" });
+  }
+
+  return { createOutboundCall, getTranscript, getRecording };
 }
 
 module.exports = { createSarvamClient };

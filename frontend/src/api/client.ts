@@ -404,6 +404,19 @@ export interface CallingSettings {
     multiplier: number;
     maxMinutes: number;
   };
+  providerLimits: {
+    maxConcurrentCalls: number;
+    maxCallsPerSecond: number;
+    maxConcurrentDispatches: number;
+    providerMaxConcurrentCalls: number;
+    infrastructureMaxConcurrentCalls: number;
+    providerMaxCallsPerSecond: number;
+    infrastructureMaxCallsPerSecond: number;
+    infrastructureMaxConcurrentDispatches: number;
+    activeCalls: number;
+    activeDispatches: number;
+    source: "settings" | "environment";
+  };
   webhookSecretConfigured: boolean;
   webhookSecretEnvironmentConfigured: boolean;
   webhookSecretSource: "settings" | "environment" | "missing";

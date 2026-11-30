@@ -25,6 +25,16 @@ function createEventBridgeScheduleClient({
       });
       if (!response.ok) throw new Error(`EventBridge schedule manager returned HTTP ${response.status}`);
     },
+    async cancelCall({ jobId }) {
+      if (!jobId) throw new Error("A call job ID is required");
+      const response = await fetchImpl(url, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ jobId: String(jobId) }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok && response.status !== 404) throw new Error(`EventBridge schedule manager returned HTTP ${response.status}`);
+    },
   };
 }
 

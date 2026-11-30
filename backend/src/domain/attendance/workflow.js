@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const { backoffMilliseconds } = require("../../infrastructure/database/postgres-queue");
 const { normalizeChiefVoiceWebhook, extractChiefVoiceTranscript } = require("../../infrastructure/integrations/chiefvoice-webhook");
 const { normalizeIndianMobile } = require("./phone-number");
@@ -114,7 +115,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
   if (missing.length) throw new Error(`Attendance workflow dependencies required: ${missing.join(", ")}`);
   const taskFor = (session, stage) => stage === "check_in" ? session?.checkInTask : session?.checkOutTask;
 
-  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false }) {
+  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false, rateLimitRetryCount = 0, sarvamWebhookBaseUrl: taskWebhookBaseUrl }) {
     const session = await repository.getAttendanceSession(sessionId);
     // Check-in and check-out are independent tasks. Exhausting check-in retries
     // must not close the shared assignment; only an explicit cancellation or a
@@ -128,6 +129,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       organizationId: session.organizationId, sessionId, stage, attemptNumber,
       callTargetRole, scheduledAt: new Date(), consecutiveNoAnswer,
     });
+    const provider = String(process.env.CALL_PROVIDER || attempt.provider || "chiefvoice").toLowerCase();
     if (attempt.providerCallId && attempt.provider === "chiefvoice" && !attempt.outcome) {
       await queue.enqueue("poll_chiefvoice_call", { callAttemptId: attempt.id, pollCount: 0 }, {
         idempotencyKey: `chiefvoice-poll:${attempt.id}:0`,
@@ -141,16 +143,45 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       }
       return;
     }
+    const callSettings = await repository.getOrganizationCallSettings(session.organizationId);
+    const workspaceCallLimit = Number(callSettings.providerLimits?.maxConcurrentCalls);
+    const configuredCallLimit = Number.isInteger(workspaceCallLimit) && workspaceCallLimit > 0
+      ? workspaceCallLimit
+      : Number(capacity.maxConcurrentCalls) || (provider === "sarvam" ? 3 : 20);
+    const providerPlanLimit = provider === "sarvam"
+      ? Math.max(1, Number(process.env.SARVAM_PROVIDER_MAX_CONCURRENT_CALLS) || 4)
+      : configuredCallLimit;
+    const infrastructureCallLimit = provider === "sarvam"
+      ? Math.max(1, Number(process.env.MAX_CONCURRENT_CALLS) || 3)
+      : configuredCallLimit;
+    const maxConcurrentCalls = Math.min(configuredCallLimit, providerPlanLimit, infrastructureCallLimit);
+    const configuredDispatchLimit = Number(callSettings.providerLimits?.maxConcurrentDispatches)
+      || Number(process.env.CALL_TASK_MAX_CONCURRENT_DISPATCHES) || 4;
+    const infrastructureDispatchLimit = Math.min(5000, Math.max(1, Number(process.env.CALL_TASK_MAX_CONCURRENT_DISPATCHES) || configuredDispatchLimit));
+    const maxConcurrentDispatches = Math.min(configuredDispatchLimit, infrastructureDispatchLimit);
+    const workspaceRate = Number(callSettings.providerLimits?.maxCallsPerSecond);
+    const configuredRate = Number(capacity.maxCallsPerSecond) || Number(process.env.CALL_TASK_MAX_DISPATCHES_PER_SECOND) || 0.25;
+    const providerRateLimit = Number(process.env.SARVAM_PROVIDER_MAX_CALLS_PER_SECOND) || (20 / 60);
+    const infrastructureRate = Number(process.env.CALL_TASK_MAX_DISPATCHES_PER_SECOND) || configuredRate;
+    const maxCallsPerSecond = provider === "sarvam"
+      ? Math.min(Number.isFinite(workspaceRate) && workspaceRate > 0 ? workspaceRate : configuredRate, providerRateLimit, infrastructureRate)
+      : null;
     const reserved = await repository.reserveOutboundCallSlot({
       callAttemptId: attempt.id, organizationId: session.organizationId,
-      maxConcurrentCalls: capacity.maxConcurrentCalls || 20,
+      maxConcurrentCalls,
+      maxConcurrentDispatches,
+      maxCallsPerSecond,
+      providerKey: provider === "sarvam" ? `sarvam:${process.env.SARVAM_ORG_ID || "default"}` : provider,
       ttlMinutes: capacity.slotTtlMinutes || 180,
     });
-    if (!reserved) {
+    if (reserved === false || reserved?.reserved === false) {
       const nextWait = capacityWaitCount + 1;
-      await queue.enqueue("place_call", { sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait, consecutiveNoAnswer, technicalFailureRetry }, {
+      await queue.enqueue("place_call", {
+        sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait,
+        consecutiveNoAnswer, technicalFailureRetry, rateLimitRetryCount, sarvamWebhookBaseUrl: taskWebhookBaseUrl,
+      }, {
         idempotencyKey: `capacity:${sessionId}:${stage}:${callTargetRole}:${attemptNumber}:${nextWait}`,
-        runAt: new Date(Date.now() + (capacity.capacityPollMs || 2_000)),
+        runAt: new Date(Date.now() + Math.max(reserved?.retryAfterMs || 0, capacity.capacityPollMs || 2_000)),
       });
       return;
     }
@@ -179,6 +210,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     if (!normalizedTargetPhone) {
       await repository.markCallPlacementFailed(attempt.id, "Target phone number is unavailable or invalid");
       await repository.releaseOutboundCallSlot(attempt.id);
+      await repository.releaseProviderDispatchLease?.(attempt.id);
       await repository.setStageStatus(sessionId, stage, callTargetRole === "care_manager" ? "unresolved" : "review", {
         reason: callTargetRole === "care_manager" ? "care_manager_phone_unavailable" : "caregiver_phone_unavailable",
       });
@@ -250,31 +282,89 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       };
       const templateScenario = chiefVoiceTemplateScenario({ stage, attemptNumber, consecutiveNoAnswer, technicalFailureRetry });
       const selectedScenario = callTargetRole === "care_manager" ? "CARE_MANAGER_ESCALATION" : templateScenario;
-      // ChiefVoice counts workflow_context separately from post_call.context.
-      // Send only the assignment facts its attendance validator consumes
-      // instead of duplicating prompts and operational metadata a third time.
-      const postCallWorkflowContext = {
-        caregiver_identity: callTargetRole === "care_manager"
-          ? session.employee?.name || session.employee?.fullName || ""
-          : person.name || person.fullName || "",
-        patient_identity: session.patient?.name || "",
-        patient_address: session.patient?.address || "",
-      };
-      const call = await chiefvoice.createOutboundCall({
-        to: normalizedTargetPhone,
-        from: session.fromNumber || process.env.CHIEFVOICE_CALLER_ID,
-        sessionId,
-        stage,
-        callAttemptId: attempt.id,
-        context: callContext,
-        postCallContext,
-        postCallWorkflowContext,
-        templateScenario: selectedScenario,
-      });
-      const providerCallId = call.session_id || call.call_id || call.id;
-      if (!providerCallId) throw new Error("ChiefVoice response did not include session_id; reconcile before retrying");
-      await repository.attachProviderCallId(attempt.id, providerCallId, call, "chiefvoice");
+      let call;
+      let providerCallId;
+      if (provider === "sarvam") {
+        const callbackToken = crypto.randomBytes(32).toString("base64url");
+        const webhookBaseUrl = taskWebhookBaseUrl || process.env.SARVAM_WEBHOOK_BASE_URL;
+        const prompts = require("./call-prompts").normalizeCallPrompts(callSettings.callPrompts);
+        callContext.app_live_prompt_instructions = prompts[selectedScenario].live;
+        postCallContext.app_post_call_prompt_instructions = prompts[selectedScenario].post;
+        const variables = {
+          ...callContext,
+          expected_patient_name: session.patient?.name || "",
+          expected_patient_address: session.patient?.address || "",
+          app_live_prompt_instructions: callContext.app_live_prompt_instructions,
+          app_post_call_prompt_instructions: postCallContext.app_post_call_prompt_instructions,
+          current_local_time: new Date().toISOString(),
+          time_zone: process.env.APP_TIMEZONE || "Asia/Kolkata",
+        };
+        const scalarVariables = Object.fromEntries(Object.entries(variables)
+          .filter(([, value]) => value !== undefined && value !== null && typeof value !== "object")
+          .map(([key, value]) => [key, String(value).slice(0, 8_000)]));
+        await repository.setSarvamWebhookTokenHash(attempt.id, crypto.createHash("sha256").update(callbackToken).digest("hex"));
+        await repository.setSarvamAttemptTargetPhone(attempt.id, normalizedTargetPhone);
+        await repository.setSarvamAgentVariables(attempt.id, scalarVariables);
+        call = await chiefvoice.createOutboundCall({
+          to: normalizedTargetPhone,
+          from: session.fromNumber || process.env.SARVAM_AGENT_PHONE_NUMBER,
+          sessionId, stage, callAttemptId: attempt.id, callbackToken, webhookBaseUrl,
+          context: callContext,
+        });
+        providerCallId = call.attempt_id;
+      } else {
+        call = await chiefvoice.createOutboundCall({
+          to: normalizedTargetPhone,
+          from: session.fromNumber || process.env.CHIEFVOICE_CALLER_ID,
+          sessionId,
+          stage,
+          callAttemptId: attempt.id,
+          context: callContext,
+          postCallContext,
+          postCallWorkflowContext: {
+            caregiver_identity: callTargetRole === "care_manager"
+              ? session.employee?.name || session.employee?.fullName || ""
+              : person.name || person.fullName || "",
+            patient_identity: session.patient?.name || "",
+            patient_address: session.patient?.address || "",
+          },
+          templateScenario: selectedScenario,
+        });
+        providerCallId = call.session_id || call.call_id || call.id;
+      }
+      if (!providerCallId) throw new Error(`${provider} response did not include its call identifier; reconcile before retrying`);
+      await repository.attachProviderCallId(attempt.id, providerCallId, call, provider);
+      await repository.releaseProviderDispatchLease?.(attempt.id);
     } catch (error) {
+      await repository.releaseProviderDispatchLease?.(attempt.id);
+      if (provider === "sarvam" && Number(error.status) === 429) {
+        await repository.resetCallAttemptForRetry(attempt.id);
+        await repository.releaseOutboundCallSlot(attempt.id);
+        const retryCount = Number(rateLimitRetryCount) + 1;
+        const maxRateLimitRetries = Math.max(1, Number(process.env.SARVAM_429_MAX_RETRIES) || 8);
+        if (retryCount > maxRateLimitRetries) {
+          await repository.markCallPlacementFailed(attempt.id, "Sarvam rate limit retry limit reached");
+          await repository.setStageStatus(sessionId, stage, "review", {
+            reason: "sarvam_rate_limit_retry_limit_reached", callAttemptId: attempt.id,
+          });
+          return;
+        }
+        const backoffMs = backoffMilliseconds(retryCount, {
+          initialMs: Number(process.env.SARVAM_RATE_LIMIT_RETRY_INITIAL_MS) || 15_000,
+          multiplier: Number(process.env.SARVAM_RATE_LIMIT_RETRY_MULTIPLIER) || 2,
+          maxMs: Number(process.env.SARVAM_RATE_LIMIT_RETRY_MAX_MS) || 15 * 60_000,
+        });
+        const runAt = new Date(Date.now() + Math.max(Number(error.retryAfterMs) || 0, backoffMs));
+        await repository.setStageStatus(sessionId, stage, "retry", {
+          reason: "sarvam_rate_limited", nextCallAt: runAt.toISOString(), callAttemptId: attempt.id,
+        });
+        await queue.enqueue("place_call", {
+          sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount,
+          consecutiveNoAnswer, technicalFailureRetry, rateLimitRetryCount: retryCount,
+          sarvamWebhookBaseUrl: taskWebhookBaseUrl,
+        }, { idempotencyKey: `sarvam-rate-limit:${attempt.id}:${retryCount}`, runAt });
+        return;
+      }
       // A timeout may mean ChiefVoice accepted the request but its response was
       // lost. Do not blindly redial; mark the placement for reconciliation.
       await repository.markCallPlacementFailed(attempt.id, error.message);
@@ -283,12 +373,15 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         providerHttpStatus: Number.isInteger(error.status) ? error.status : null,
         callAttemptId: attempt.id,
       });
+      error.safeToRetry = false;
       throw error;
     }
-    await queue.enqueue("poll_chiefvoice_call", { callAttemptId: attempt.id, pollCount: 0 }, {
-      idempotencyKey: `chiefvoice-poll:${attempt.id}:0`,
-      runAt: new Date(Date.now() + (Number(process.env.CHIEFVOICE_POLL_INITIAL_MS) || 15_000)),
-    });
+    if (provider === "chiefvoice") {
+      await queue.enqueue("poll_chiefvoice_call", { callAttemptId: attempt.id, pollCount: 0 }, {
+        idempotencyKey: `chiefvoice-poll:${attempt.id}:0`,
+        runAt: new Date(Date.now() + (Number(process.env.CHIEFVOICE_POLL_INITIAL_MS) || 15_000)),
+      });
+    }
   }
 
   async function pollChiefVoiceCall({ callAttemptId, pollCount = 0 }) {
@@ -450,6 +543,86 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     if ((!transcriptSaved || (recordingExpected && !recordingSaved)) && (recordingPending || postCallResult.status === "rejected" || !transcriptSaved)) {
       await retryLater();
     }
+  }
+
+  async function syncSarvamArtifacts({ callAttemptId, pollCount = 0 }) {
+    const attempt = await repository.getCallAttempt(callAttemptId);
+    if (!attempt || attempt.provider !== "sarvam" || !attempt.sessionId || !attempt.sarvamInteractionId) return;
+    const recordingExpected = process.env.SARVAM_RECORDING_ALLOWED === "true";
+    let transcriptSaved = Boolean(await repository.getTranscriptForCall(callAttemptId));
+    let recordingSaved = Boolean(attempt.recordingObjectKey);
+    const retryLater = async (error) => {
+      const maxAttempts = Math.max(0, Number(process.env.SARVAM_ARTIFACT_MAX_ATTEMPTS) || 12);
+      if (pollCount >= maxAttempts) {
+        console.warn("[attendance-worker] Sarvam artifacts still unavailable", {
+          callAttemptId, transcriptSaved, recordingExpected, recordingSaved,
+        });
+        return;
+      }
+      const retryAfter = Number(error?.retryAfterMs) || 0;
+      const baseDelay = Math.max(1_000, Number(process.env.SARVAM_ARTIFACT_RETRY_MS) || 30_000);
+      const delay = Math.max(retryAfter, Math.min(15 * 60_000, baseDelay * (2 ** Math.min(pollCount, 5))));
+      const nextPoll = pollCount + 1;
+      await queue.enqueue("sync_sarvam_artifacts", { callAttemptId, pollCount: nextPoll }, {
+        idempotencyKey: `sarvam-artifacts:${callAttemptId}:${nextPoll}`,
+        runAt: new Date(Date.now() + delay),
+      });
+    };
+
+    let lastError = null;
+    try {
+      // Prefer Sarvam's native-language transcript over the translated text
+      // copied into the completion webhook when the analytics resource is ready.
+      const transcriptResult = await chiefvoice.getTranscript(attempt.sarvamInteractionId);
+      const messages = Array.isArray(transcriptResult?.messages) ? transcriptResult.messages : [];
+      const nativeTranscript = messages.map((message) => {
+        const text = String(message?.content || "").trim();
+        return text ? `${String(message.role || "speaker").slice(0, 20)}: ${text}` : "";
+      }).filter(Boolean).join("\n");
+      if (nativeTranscript) {
+        await repository.saveTranscript({
+          organizationId: attempt.organizationId,
+          sessionId: attempt.sessionId,
+          callAttemptId,
+          language: messages.find((message) => message?.language_name)?.language_name || "",
+          text: nativeTranscript.slice(0, 1_000_000),
+        });
+        transcriptSaved = true;
+      }
+      if (!transcriptSaved) lastError = new Error("Sarvam transcript is not available yet");
+    } catch (error) {
+      lastError = error;
+    }
+
+    if (recordingExpected && !recordingSaved) {
+      if (!recordings?.storeProviderRecordingBuffer) throw new Error("Sarvam recording storage is unavailable");
+      const key = `attendance/${encodeURIComponent(attempt.organizationId)}/${attempt.sessionId}/${callAttemptId}/recording.audio`;
+      try {
+        if (await recordings.objectExists?.(key)) {
+          await repository.setRecordingObjectKey(callAttemptId, key, "audio/wav");
+          recordingSaved = true;
+        } else {
+          const recording = await chiefvoice.getRecording(attempt.sarvamInteractionId);
+          const stored = await recordings.storeProviderRecordingBuffer(recording.buffer, {
+            organizationId: attempt.organizationId, sessionId: attempt.sessionId, callAttemptId,
+            contentType: recording.contentType || "audio/wav",
+          });
+          await repository.setRecordingObjectKey(callAttemptId, stored.key, stored.contentType);
+          await repository.markSarvamRecordingAttempt(callAttemptId);
+          recordingSaved = true;
+        }
+      } catch (error) {
+        if (error.status === 404 || error.status === 429 || error.status >= 500 || !error.status) {
+          lastError = error;
+          await repository.markSarvamRecordingAttempt(callAttemptId, error);
+        } else {
+          throw error;
+        }
+      }
+    }
+
+    if (recordingExpected && !recordingSaved && !lastError) lastError = new Error("Sarvam recording is not available yet");
+    if ((!transcriptSaved || (recordingExpected && !recordingSaved)) && lastError) await retryLater(lastError);
   }
 
   async function processCallResult({ callAttemptId }) {
@@ -967,6 +1140,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     place_call: placeCall,
     poll_chiefvoice_call: pollChiefVoiceCall,
     sync_chiefvoice_artifacts: syncChiefVoiceArtifacts,
+    sync_sarvam_artifacts: syncSarvamArtifacts,
     process_call_result: processCallResult,
     extract_intent: extractIntent,
     evaluate_attendance: evaluateAttendance,

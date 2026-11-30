@@ -3,7 +3,6 @@
 const { createPostgresPool } = require("../infrastructure/database/postgres-pool");
 const { PostgresRepository } = require("../infrastructure/database/postgres-repository");
 const { PostgresJobQueue } = require("../infrastructure/database/postgres-queue");
-const { createEventBridgeScheduleClient } = require("../infrastructure/queue/eventbridge-schedule-client");
 const {
   createAthulyaScheduleSyncHandler,
   latestDueAthulyaSyncSlot,
@@ -15,8 +14,7 @@ async function athulyaScheduleSync(req, res) {
   const repository = new PostgresRepository(pool);
   const queue = new PostgresJobQueue(pool);
   try {
-    const eventBridge = createEventBridgeScheduleClient();
-    const runSync = createAthulyaScheduleSyncHandler({ repository, queue, scheduleCall: eventBridge.scheduleCall });
+    const runSync = createAthulyaScheduleSyncHandler({ repository, queue });
     const now = new Date();
     const integrations = await repository.listAutoSyncAthulyaIntegrations();
     const results = [];

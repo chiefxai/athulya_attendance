@@ -1,0 +1,63 @@
+name: Production migration validation
+
+on:
+  pull_request:
+  push:
+    branches: [dev, 'feature/cloud-migration-production']
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Backend tests
+        working-directory: backend
+        run: npm ci && npm test
+      - name: Frontend build
+        working-directory: frontend
+        run: npm ci && npm run build
+
+  terraform:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [infra/gcp, infra/aws]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - name: Check formatting
+        working-directory: ${{ matrix.directory }}
+        run: terraform fmt -check -recursive
+      - name: Initialize without a state backend
+        working-directory: ${{ matrix.directory }}
+        run: terraform init -backend=false -input=false
+      - name: Validate configuration
+        working-directory: ${{ matrix.directory }}
+        run: terraform validate -no-color
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Audit backend dependencies
+        working-directory: backend
+        run: npm ci && npm audit --audit-level=high
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        run: npm ci && npm audit --audit-level=high

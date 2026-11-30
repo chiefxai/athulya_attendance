@@ -64,6 +64,12 @@ resource "aws_sqs_queue" "scheduler_dlq" {
   sqs_managed_sse_enabled   = true
 }
 
+resource "aws_sqs_queue" "schedule_delivery_dlq" {
+  name                      = "attendance-schedule-delivery-dlq"
+  message_retention_seconds = 1209600
+  sqs_managed_sse_enabled   = true
+}
+
 resource "aws_sqs_queue" "worker_dlq" {
   name                      = "attendance-worker-dlq"
   message_retention_seconds = 1209600
@@ -188,6 +194,24 @@ resource "aws_scheduler_schedule_group" "call_jobs" {
   name = "attendance-call-jobs"
 }
 
+resource "aws_sqs_queue_policy" "schedule_delivery_dlq" {
+  queue_url = aws_sqs_queue.schedule_delivery_dlq.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "AllowSchedulerDeliveryFailures"
+      Effect    = "Allow"
+      Principal = { Service = "scheduler.amazonaws.com" }
+      Action    = "sqs:SendMessage"
+      Resource  = aws_sqs_queue.schedule_delivery_dlq.arn
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+        ArnLike      = { "aws:SourceArn" = "arn:aws:scheduler:${var.aws_region}:${data.aws_caller_identity.current.account_id}:schedule/${aws_scheduler_schedule_group.call_jobs.name}/*" }
+      }
+    }]
+  })
+}
+
 data "aws_caller_identity" "current" {}
 
 resource "aws_iam_role" "scheduler_target" {
@@ -213,7 +237,7 @@ resource "aws_iam_role_policy" "scheduler_target" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["sqs:SendMessage"]
-      Resource = aws_sqs_queue.worker_wake.arn
+      Resource = [aws_sqs_queue.worker_wake.arn, aws_sqs_queue.schedule_delivery_dlq.arn]
     }]
   })
 }
@@ -233,7 +257,7 @@ resource "aws_iam_role_policy" "schedule_manager" {
     Statement = [
       {
         Effect   = "Allow"
-        Action   = ["scheduler:CreateSchedule", "scheduler:UpdateSchedule"]
+        Action   = ["scheduler:CreateSchedule", "scheduler:UpdateSchedule", "scheduler:DeleteSchedule"]
         Resource = "arn:aws:scheduler:${var.aws_region}:${data.aws_caller_identity.current.account_id}:schedule/${aws_scheduler_schedule_group.call_jobs.name}/*"
       },
       {
@@ -271,10 +295,24 @@ resource "aws_lambda_function" "schedule_manager" {
       SCHEDULE_MANAGER_TOKEN   = var.schedule_manager_token
       SCHEDULE_GROUP           = aws_scheduler_schedule_group.call_jobs.name
       WAKE_QUEUE_ARN           = aws_sqs_queue.worker_wake.arn
+      SCHEDULE_DELIVERY_DLQ_ARN = aws_sqs_queue.schedule_delivery_dlq.arn
       SCHEDULER_TARGET_ROLE_ARN = aws_iam_role.scheduler_target.arn
     }
   }
   depends_on = [aws_cloudwatch_log_group.schedule_manager]
+}
+
+resource "aws_cloudwatch_metric_alarm" "schedule_delivery_dlq_messages" {
+  alarm_name          = "attendance-schedule-delivery-dlq-nonempty"
+  alarm_description   = "An EventBridge one-time call schedule could not deliver to SQS after retries."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  dimensions          = { QueueName = aws_sqs_queue.schedule_delivery_dlq.name }
 }
 
 resource "aws_lambda_function_url" "schedule_manager" {
@@ -295,8 +333,35 @@ resource "aws_cloudwatch_metric_alarm" "worker_dlq_messages" {
   dimensions          = { QueueName = aws_sqs_queue.worker_dlq.name }
 }
 
+resource "aws_cloudwatch_metric_alarm" "worker_queue_age" {
+  alarm_name          = "attendance-worker-queue-age-high"
+  alarm_description   = "Worker wake messages are waiting in SQS for more than five minutes."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateAgeOfOldestMessage"
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 2
+  threshold           = 300
+  comparison_operator = "GreaterThanThreshold"
+  dimensions          = { QueueName = aws_sqs_queue.worker_wake.name }
+}
+
+resource "aws_cloudwatch_metric_alarm" "worker_bridge_errors" {
+  alarm_name          = "attendance-worker-bridge-errors"
+  alarm_description   = "The AWS bridge Lambda is failing while waking the GCP worker."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 60
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  dimensions          = { FunctionName = aws_lambda_function.worker_bridge.function_name }
+}
+
 output "event_rule_arn" { value = aws_cloudwatch_event_rule.attendance_tick.arn }
 output "worker_queue_url" { value = aws_sqs_queue.worker_wake.url }
 output "worker_dlq_url" { value = aws_sqs_queue.worker_dlq.url }
 output "scheduler_delivery_dlq_url" { value = aws_sqs_queue.scheduler_dlq.url }
+output "schedule_delivery_dlq_url" { value = aws_sqs_queue.schedule_delivery_dlq.url }
 output "schedule_manager_url" { value = aws_lambda_function_url.schedule_manager.function_url }
