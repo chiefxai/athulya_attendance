@@ -45,6 +45,19 @@ export function OperationsTable({ children, sx, ...props }: TableContainerProps)
   >{children}</TableContainer>;
 }
 
+export function DirectoryMobileCard({ children }: { children: ReactNode }) {
+  return <Card variant="outlined" sx={{ borderColor: "#e2e8f0", borderRadius: 3, bgcolor: "#fff", boxShadow: "0 2px 8px rgba(15, 23, 42, 0.045)", overflow: "hidden" }}>
+    <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>{children}</CardContent>
+  </Card>;
+}
+
+export function DirectoryMobileField({ label, children }: { label: string; children: ReactNode }) {
+  return <Box sx={{ minWidth: 0, height: "100%", p: 1.15, border: "1px solid #edf1f5", borderRadius: 2, bgcolor: "#f8fafc" }}>
+    <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ display: "block", mb: 0.35, letterSpacing: ".025em" }}>{label}</Typography>
+    <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{children || "—"}</Typography>
+  </Box>;
+}
+
 export function MetricCard({ label, value, detail, icon, tint = "#e9efff", accent = "#1557c0", tag, onClick, compact = false }: { label: string; value: string; detail?: string; icon: ReactNode; tint?: string; accent?: string; tag?: string; onClick?: () => void; compact?: boolean }) {
   return <Card onClick={onClick} role={onClick ? "button" : undefined} tabIndex={onClick ? 0 : undefined} onKeyDown={onClick ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onClick(); } } : undefined} sx={{ height: "100%", minWidth: 0, cursor: onClick ? "pointer" : undefined, transition: "box-shadow .18s ease, transform .18s ease", "&:hover": onClick ? { transform: "translateY(-2px)", boxShadow: 4 } : undefined, "&:focus-visible": onClick ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 } : undefined }}>
     <CardContent sx={{ p: compact ? { xs: 1.25, sm: 1.5 } : { xs: 1.75, sm: 2.25 }, minWidth: 0, "&:last-child": { pb: compact ? { xs: 1.25, sm: 1.5 } : undefined } }}>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
+import { Alert, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import ElderlyRoundedIcon from "@mui/icons-material/ElderlyRounded";
 import MedicalServicesRoundedIcon from "@mui/icons-material/MedicalServicesRounded";
@@ -9,7 +9,7 @@ import ShareLocationRoundedIcon from "@mui/icons-material/ShareLocationRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import { AxiosError } from "axios";
 import { fetchAttendance, fetchPatients, updatePatient, type AttendanceRecord, type CreatePatientPayload, type PatientRecord } from "../api/client";
-import { MetricCard, PageHeader, SearchFilterBar, OperationsTable } from "../components/OperationsUI";
+import { DirectoryMobileCard, DirectoryMobileField, MetricCard, PageHeader, SearchFilterBar, OperationsTable } from "../components/OperationsUI";
 import { AddressFields } from "../components/AddressFields";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
 
@@ -115,21 +115,25 @@ export function PatientRecordsPage() {
       />
       {query.isLoading && <LinearProgress />}
       {isMobile ? <Stack spacing={1} sx={{ p: 1.25, flex: 1, overflowY: "auto" }}>
-        {pageRows.map((row) => <Card key={`${row.id}:${row.assignedStaff}`} variant="outlined" sx={{ borderColor: "#e3e9ef", borderRadius: 2.5 }}>
-          <Stack spacing={1.25} sx={{ p: 1.5 }}>
-            <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
-              <Box sx={{ minWidth: 0 }}><Typography variant="subtitle1" fontWeight={750} sx={{ overflowWrap: "anywhere" }}>{row.name}</Typography><Typography variant="caption" color="text.secondary">ID {row.id}</Typography></Box>
-              <Stack direction="row" spacing={0.5}><Button size="small" onClick={() => setViewPatient(row)} sx={{ minHeight: 40 }}>View</Button><Button size="small" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)} sx={{ minHeight: 40 }}>Edit</Button></Stack>
+        {pageRows.map((row) => <DirectoryMobileCard key={`${row.id}:${row.assignedStaff}`}>
+          <Stack spacing={1.5}>
+            <Stack spacing={0.4}>
+              <Typography variant="subtitle1" fontWeight={750} sx={{ lineHeight: 1.25, overflowWrap: "anywhere" }}>{row.name}</Typography>
+              <Typography variant="caption" color="text.secondary">Patient ID · {row.id}</Typography>
             </Stack>
             <Grid container spacing={1}>
-              <Grid size={{ xs: 6 }}><Typography variant="caption" color="text.secondary" display="block">UHID</Typography><Typography variant="body2" fontWeight={600}>{row.patientUhid || "—"}</Typography></Grid>
-              <Grid size={{ xs: 6 }}><Typography variant="caption" color="text.secondary" display="block">Branch</Typography><Typography variant="body2" fontWeight={600}>{row.branch || "—"}</Typography></Grid>
-              <Grid size={{ xs: 6 }}><Typography variant="caption" color="text.secondary" display="block">Language</Typography><Typography variant="body2" fontWeight={600}>{row.language.toUpperCase()}</Typography></Grid>
-              <Grid size={{ xs: 6 }}><Typography variant="caption" color="text.secondary" display="block">Care category</Typography><Typography variant="body2" fontWeight={600}>{row.careCategory || "—"}</Typography></Grid>
-              <Grid size={12}><Typography variant="caption" color="text.secondary" display="block">Address</Typography><Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>{row.address || "Not provided"}</Typography></Grid>
+              <Grid size={{ xs: 6 }}><DirectoryMobileField label="UHID">{row.patientUhid}</DirectoryMobileField></Grid>
+              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Branch">{row.branch}</DirectoryMobileField></Grid>
+              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Language">{row.language.toUpperCase()}</DirectoryMobileField></Grid>
+              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Care category">{row.careCategory}</DirectoryMobileField></Grid>
+              <Grid size={12}><DirectoryMobileField label="Address">{row.address || "Not provided"}</DirectoryMobileField></Grid>
             </Grid>
+            <Stack direction="row" spacing={1} sx={{ pt: 0.25 }}>
+              <Button fullWidth variant="outlined" onClick={() => setViewPatient(row)} sx={{ minHeight: 42 }}>View profile</Button>
+              <Button fullWidth variant="contained" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)} sx={{ minHeight: 42 }}>Edit</Button>
+            </Stack>
           </Stack>
-        </Card>)}
+        </DirectoryMobileCard>)}
         {query.isSuccess && filtered.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>No patient records match these filters.</Typography>}
       </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}><Table size="small" aria-label="Patient records" sx={{ minWidth: 820 }}>
         <TableHead><TableRow>{([{ key: "name", label: "Patient name" }, { key: "id", label: "Patient ID" }, { key: "uhid", label: "UHID" }, { key: "branch", label: "Branch" }, { key: "address", label: "Address" }, { key: "language", label: "Language" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
