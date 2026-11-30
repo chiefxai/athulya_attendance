@@ -135,36 +135,29 @@ function unifiedAttendanceStatus(schedule: AthulyaSchedule, records: AttendanceR
   return "pending check-in";
 }
 
-function caregiverInitials(caregiver: AthulyaSchedule["caregivers"][number]) {
-  const words = String(caregiver.name || caregiver.id || "Caregiver").trim().split(/\s+/).filter(Boolean);
-  return words.length > 1
-    ? `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase()
-    : words[0].slice(0, 2).toUpperCase();
-}
-
 function CaregiverSummary({ caregivers }: { caregivers: AthulyaSchedule["caregivers"] }) {
   if (!caregivers.length) return <Typography variant="body2" color="text.secondary">No caregivers assigned</Typography>;
-  const visibleCaregivers = caregivers.slice(0, 2);
-  return <Stack spacing={0.75} sx={{ minWidth: 175, maxWidth: 245 }}>
+  return <Stack spacing={0.75} sx={{ minWidth: 175, maxWidth: 255 }}>
     <Chip
       size="small"
-      label={`${caregivers.length} ${caregivers.length === 1 ? "caregiver" : "caregivers"}`}
+      label={caregivers.length + (caregivers.length === 1 ? " caregiver" : " caregivers")}
       sx={{ alignSelf: "flex-start", height: 22, bgcolor: "#eef3ff", color: "#3558a5", fontWeight: 700, "& .MuiChip-label": { px: 1 } }}
     />
     <Stack spacing={0.6}>
-      {visibleCaregivers.map((caregiver, index) => <Stack key={`${caregiver.id}:${caregiver.phone}:${index}`} direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
-        <Box aria-hidden="true" sx={{ width: 25, height: 25, flexShrink: 0, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: index ? "#edf6f2" : "#f1efff", color: index ? "#28705b" : "#5b4ca1", fontSize: 10, fontWeight: 750 }}>
-          {caregiverInitials(caregiver)}
+      {caregivers.map((caregiver, index) => <Stack key={String(caregiver.id) + ":" + String(caregiver.phone) + ":" + index} direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0, p: 0.65, border: "1px solid #e1e8f0", borderRadius: 1.25, bgcolor: index % 2 ? "#f8fafc" : "#fff" }}>
+        <Box aria-hidden="true" sx={{ width: 24, height: 24, flexShrink: 0, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: index % 2 ? "#e4f2ed" : "#e9e7fb", color: index % 2 ? "#28705b" : "#5b4ca1", fontSize: 10, fontWeight: 750 }}>
+          {index + 1}
         </Box>
-        <Typography variant="body2" noWrap sx={{ minWidth: 0, fontWeight: 600 }} title={caregiver.name || caregiver.id || "Caregiver"}>
-          {caregiver.name || caregiver.id || "Caregiver"}
-        </Typography>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="body2" noWrap sx={{ minWidth: 0, fontWeight: 650 }} title={caregiver.name || caregiver.id || "Caregiver"}>
+            {caregiver.name || caregiver.id || "Caregiver"}
+          </Typography>
+          {caregiver.id && caregiver.name && <Typography variant="caption" color="text.secondary" display="block" noWrap title={caregiver.id}>ID {caregiver.id}</Typography>}
+        </Box>
       </Stack>)}
     </Stack>
-    {caregivers.length > visibleCaregivers.length && <Typography variant="caption" color="primary.main" fontWeight={650}>+{caregivers.length - visibleCaregivers.length} more · open details</Typography>}
   </Stack>;
 }
-
 function compactScheduleTime(value: string, scheduleDate: string | null | undefined) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
