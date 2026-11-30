@@ -378,7 +378,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const syncRuns = useQuery({
     queryKey: ["athulya-sync-runs"],
     queryFn: fetchAthulyaSyncRuns,
-    enabled: isAdmin && Boolean(activeScheduleSync),
+    enabled: Boolean(activeScheduleSync),
     refetchInterval: activeScheduleSync ? 2_000 : false,
     retry: false,
   });
@@ -507,9 +507,9 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ xs: "stretch", sm: "center" }} sx={{ p: { xs: 1.25, sm: 2 }, borderBottom: "1px solid #e8edf3", flexShrink: 0 }}>
         <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-start" flexWrap="wrap" useFlexGap sx={{ width: "100%" }}>
           <Chip label={schedulesData.length.toLocaleString() + " patient schedules"} variant="outlined" />
-          {isAdmin && <Button size="small" variant="outlined" startIcon={<SyncRoundedIcon />} aria-label="Resync schedules for selected date" disabled={scheduleSync.isPending || Boolean(activeScheduleSync)} onClick={() => scheduleSync.mutate()}>
+          <Button size="small" variant="outlined" startIcon={<SyncRoundedIcon />} aria-label="Resync schedules for selected date" disabled={scheduleSync.isPending || Boolean(activeScheduleSync)} onClick={() => scheduleSync.mutate()}>
             {scheduleSync.isPending ? "Starting…" : activeScheduleSync ? "Syncing…" : "Refresh"}
-          </Button>}
+          </Button>
         </Stack>
       </Stack>
       {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 1.5, sm: 2 }, mt: 1, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
@@ -526,7 +526,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           localTasks.filter((record) => !claimed.has(record.sessionId)).forEach((record) => rows.push({ key: "attendance:" + record.sessionId, caregiver: null, employee: record.employee, records: [record] }));
           if (!rows.length) rows.push({ key: "none", caregiver: null, employee: null, records: [] });
           const emptyLabel = attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—";
-          return <Card key={schedule.id} variant="outlined" sx={{ borderColor: "#e3e9ef", borderRadius: 2.5, overflow: "hidden" }}>
+          return <Card key={schedule.id} variant="outlined" sx={{ borderColor: "#e3e9ef", borderRadius: 1.5, overflow: "hidden" }}>
             <Stack spacing={1.25} sx={{ p: 1.5 }}>
               <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
                 <Box sx={{ minWidth: 0 }}>

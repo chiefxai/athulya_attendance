@@ -448,12 +448,15 @@ class PostgresRepository {
       date: row.schedule_date, startTime: row.start_time, endTime: row.end_time, status: row.schedule_status, service: row.service_name, carePlan: row.care_plan,
       branch: row.branch, vendorCompany: row.vendor_company, caregivers: json(row.caregivers) || [], lastSyncedAt: row.last_synced_at }));
   }
-  async listAthulyaSyncRuns(organizationId, limit = 100) {
+  async listAthulyaSyncRuns(organizationId, limit = 100, careManagerExternalId = null) {
     const { rows } = await this.pool.query(
       `SELECT id,status,from_date AS "fromDate",to_date AS "toDate",filters,filters->>'sync_source' AS "syncSource",
         filters->>'sync_scope' AS "syncScope",filters->>'sync_scope_id' AS "syncScopeId",
         records_received AS "recordsReceived",records_upserted AS "recordsUpserted",error_message AS "errorMessage",started_at AS "startedAt",completed_at AS "completedAt"
-       FROM athulya_sync_runs WHERE organization_id=$1 ORDER BY started_at DESC LIMIT $2`, [organizationId, Math.min(Number(limit) || 100,500)],
+       FROM athulya_sync_runs
+       WHERE organization_id=$1
+         AND ($3::text IS NULL OR (filters->>'sync_scope'='care_manager' AND filters->>'sync_scope_id'=$3))
+       ORDER BY started_at DESC LIMIT $2`, [organizationId, Math.min(Number(limit) || 100,500), careManagerExternalId],
     );
     return rows;
   }

@@ -74,6 +74,11 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
     res.status(403).json({ error: "Admin access is required for this action." });
     return false;
   };
+  const requireScheduleSyncAccess = (req, res) => {
+    if (req.webUser?.role === "admin" || req.webUser?.role === "care_manager") return true;
+    res.status(403).json({ error: "Admin or Care Manager access is required to sync schedules." });
+    return false;
+  };
   const careManagerScope = (req) => req.webUser?.role === "care_manager"
     ? (req.webUser.careManagerExternalId || "__unlinked_care_manager__")
     : null;
@@ -392,12 +397,17 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
   });
 
   router.post("/integrations/athulya/sync", async (req, res) => {
-    if (!requireAdmin(req, res)) return;
+    if (!requireScheduleSyncAccess(req, res)) return;
     try {
+      const managerId = careManagerScope(req);
+      if (managerId === "__unlinked_care_manager__") return res.status(403).json({ error: "Link this Care Manager login to an Athulya Care Manager before syncing schedules." });
       const mockSetting = await repository.getMockPlatformServerSettings(org(req));
       const settings = await repository.getAthulyaIntegration(org(req));
       if (!settings.enabled && !mockSetting.enabled) return res.status(409).json({ error: "Enable either the live Athulya integration or the mock test server before synchronising." });
       const body = req.body || {};
+      if (managerId && body.careManagerId && String(body.careManagerId) !== managerId) {
+        return res.status(403).json({ error: "Care Managers can only sync their own schedules." });
+      }
       const fromDate = body.fromDate ? String(body.fromDate) : "";
       const toDate = body.toDate ? String(body.toDate) : "";
       const scheduleDate = String(body.scheduleDate || body.date || fromDate || toDate
@@ -412,7 +422,9 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
         return res.status(400).json({ error: "Sync exactly one schedule date using YYYY-MM-DD. Date ranges are not supported." });
       }
       const filters = { from_date: scheduleDate, to_date: scheduleDate,
-        care_manager_id: body.careManagerId || undefined, branch_id: body.branchId || undefined, client_id: body.clientId || undefined };
+        care_manager_id: managerId || body.careManagerId || undefined,
+        branch_id: managerId ? undefined : body.branchId || undefined,
+        client_id: body.clientId || undefined };
       if (filters.care_manager_id && filters.branch_id) return res.status(400).json({ error: "Choose either one branch or one Care Manager for sync, not both." });
       const selectedScope = filters.branch_id ? "branch" : filters.care_manager_id ? "care_manager" : "all";
       const selectedScopeId = filters.branch_id || filters.care_manager_id || "";
@@ -426,8 +438,12 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
   });
 
   router.get("/integrations/athulya/sync-status", async (req, res) => {
-    if (!requireAdmin(req, res)) return;
-    try { res.json(await repository.listAthulyaSyncRuns(org(req))); } catch (error) { fail(res, error); }
+    if (!requireScheduleSyncAccess(req, res)) return;
+    try {
+      const managerId = careManagerScope(req);
+      if (managerId === "__unlinked_care_manager__") return res.status(403).json({ error: "Link this Care Manager login to an Athulya Care Manager before viewing sync status." });
+      res.json(await repository.listAthulyaSyncRuns(org(req), 100, managerId));
+    } catch (error) { fail(res, error); }
   });
 
   router.get("/integrations/athulya/attendance-submissions", async (req, res) => {
