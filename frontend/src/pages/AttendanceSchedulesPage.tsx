@@ -135,6 +135,13 @@ function unifiedAttendanceStatus(schedule: AthulyaSchedule, records: AttendanceR
   return "pending check-in";
 }
 
+function caregiverInitials(caregiver: AthulyaSchedule["caregivers"][number]) {
+  const words = String(caregiver.name || caregiver.id || "Caregiver").trim().split(/\s+/).filter(Boolean);
+  return words.length > 1
+    ? `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase()
+    : words[0].slice(0, 2).toUpperCase();
+}
+
 function CaregiverSummary({ caregivers }: { caregivers: AthulyaSchedule["caregivers"] }) {
   if (!caregivers.length) return <Typography variant="body2" color="text.secondary">No caregivers assigned</Typography>;
   return <Stack spacing={0.75} sx={{ minWidth: 175, maxWidth: 255 }}>
