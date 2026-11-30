@@ -190,15 +190,22 @@ function localStageHint(records: AttendanceRecord[], stage: "checkIn" | "checkOu
 
 function scheduleClock(value: string | null | undefined) {
   if (!value) return "—";
+  const time = String(value).trim().match(/^(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(AM|PM)?$/i);
+  if (time) {
+    let hour = Number(time[1]);
+    const minute = Number(time[2]);
+    const meridiem = String(time[3] || "").toUpperCase();
+    if (minute > 59) return value;
+    if (meridiem) {
+      if (hour < 1 || hour > 12) return value;
+      hour = hour % 12 + (meridiem === "PM" ? 12 : 0);
+    } else if (hour > 23) return value;
+    const clock = new Date(Date.UTC(2000, 0, 1, hour, minute));
+    return new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(clock);
+  }
   const date = new Date(value);
   if (!Number.isNaN(date.getTime()) && /[T ]/.test(value)) {
     return new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(date);
-  }
-  const match = value.match(/^(\d{1,2}):(\d{2})/);
-  if (match) {
-    const hour = Number(match[1]);
-    const minute = Number(match[2]);
-    if (hour < 24 && minute < 60) return new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit" }).format(new Date(2000, 0, 1, hour, minute));
   }
   return value;
 }

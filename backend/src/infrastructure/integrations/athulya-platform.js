@@ -102,24 +102,39 @@ function scheduleClock(value) {
     ? rawHour % 12 + (meridiem === "PM" ? 12 : 0)
     : rawHour;
   const hour12 = hour24 % 12 || 12;
-  return { hour12, minute, second };
+  return { hour12, minute, second, hour24, meridiem: hour24 >= 12 ? "PM" : "AM" };
 }
 
 function normalizeMatchingScheduleTimes(startValue, endValue) {
   const start = scheduleClock(startValue);
   const end = scheduleClock(endValue);
-  if (!start || !end
-    || start.hour12 !== end.hour12
-    || start.minute !== end.minute
-    || start.second !== end.second) {
-    return { startTime: startValue, endTime: endValue, normalized: false };
+  if (!start || !end) return { startTime: startValue, endTime: endValue, normalized: false };
+
+  const format = (clock, meridiem = clock.meridiem) =>
+    `${String(clock.hour12).padStart(2, "0")}:${String(clock.minute).padStart(2, "0")}:${String(clock.second).padStart(2, "0")} ${meridiem}`;
+  const sameClock = start.hour12 === end.hour12 && start.minute === end.minute && start.second === end.second;
+
+  // A matching clock time is ambiguous: treat the first as morning and the
+  // second as evening so a same-time shift remains a positive duration.
+  if (sameClock) {
+    return { startTime: format(start, "AM"), endTime: format(end, "PM"), normalized: true };
   }
-  const format = (clock, meridiem) => `${String(clock.hour12).padStart(2, "0")}:${String(clock.minute).padStart(2, "0")}:${String(clock.second).padStart(2, "0")} ${meridiem}`;
-  return {
-    startTime: format(start, "AM"),
-    endTime: format(end, "PM"),
-    normalized: true,
-  };
+
+  // Some imports reverse AM/PM on the two ends of a same-day shift.
+  if (start.meridiem === "PM" && end.meridiem === "AM") {
+    return { startTime: format(start, "AM"), endTime: format(end, "PM"), normalized: true };
+  }
+
+  // Enforce check-in < check-out for same-day schedules, correcting reversed
+  // time fields while preserving the actual clock times and meridiems.
+  const isStartAfterEnd = start.hour24 > end.hour24
+    || (start.hour24 === end.hour24 && start.minute > end.minute)
+    || (start.hour24 === end.hour24 && start.minute === end.minute && start.second > end.second);
+  if (isStartAfterEnd) {
+    return { startTime: format(end), endTime: format(start), normalized: true };
+  }
+
+  return { startTime: startValue, endTime: endValue, normalized: false };
 }
 
 function sourceRecords(payload) {
@@ -311,7 +326,7 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
           continue;
         }
         if (item.scheduleTimesNormalized) {
-          console.info(`[athulya-sync] normalized matching check-in/check-out times schedule=${scheduleId} checkIn=${item.scheduleStartTime} checkOut=${item.scheduleEndTime}`);
+          console.info(`[athulya-sync] normalized check-in/check-out times schedule=${scheduleId} checkIn=${item.scheduleStartTime} checkOut=${item.scheduleEndTime}`);
         }
         const scheduledStartAt = localScheduleDateTimeToUtc(item.scheduleDate, item.scheduleStartTime);
         const scheduledEndAt = localScheduleDateTimeToUtc(item.scheduleDate, item.scheduleEndTime);
