@@ -63,12 +63,13 @@ test("an unclear delay is not silently treated as confirmed attendance", () => {
 });
 
 test("outbound attendance request stays within ChiefVoice's combined context limit", async (t) => {
-  const envNames = ["CHIEFVOICE_TEMPLATE_CHECK_IN_LIVE_ID", "CHIEFVOICE_TEMPLATE_CHECK_IN_POST_CALL_ID", "APP_TIMEZONE"];
+  const envNames = ["CHIEFVOICE_TEMPLATE_CHECK_IN_LIVE_ID", "CHIEFVOICE_TEMPLATE_CHECK_IN_POST_CALL_ID", "APP_TIMEZONE", "CALL_PROVIDER"];
   const previous = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
   t.after(() => envNames.forEach((name) => previous[name] === undefined ? delete process.env[name] : process.env[name] = previous[name]));
   process.env.CHIEFVOICE_TEMPLATE_CHECK_IN_LIVE_ID = "check-in-live";
   process.env.CHIEFVOICE_TEMPLATE_CHECK_IN_POST_CALL_ID = "check-in-post";
   process.env.APP_TIMEZONE = "Asia/Kolkata";
+  process.env.CALL_PROVIDER = "chiefvoice";
 
   const session = {
     id: "session-1", organizationId: "athulya", sessionStatus: "scheduled",

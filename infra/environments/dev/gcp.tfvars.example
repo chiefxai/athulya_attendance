@@ -1,0 +1,47 @@
+# Copy to a protected CI secret named GCP_DEV_TFVARS_JSON or an ignored local file. Never commit real values.
+environment = "dev"
+project_id = "REPLACE_WITH_DEV_GCP_PROJECT_ID"
+region = "asia-south1"
+database_name = "attendance_calls_dev"
+database_user = "attendance_dev"
+database_password_secret_id = "attendance-dev-postgres-password"
+api_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
+worker_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
+artifact_registry_repository_id = "attendance-dev-images"
+frontend_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-frontend:COMMIT_SHA"
+aws_schedule_manager_url = ""
+default_organization_id = "REPLACE_WITH_TEST_ORGANIZATION_ID"
+api_secret_env = {
+  DATABASE_URL = "attendance-dev-database-url"
+  API_KEY_ADMIN_TOKEN = "attendance-dev-api-admin-token"
+  ATHULYA_CREDENTIALS_ENCRYPTION_KEY = "attendance-dev-athulya-encryption-key"
+  SARVAM_API_KEY = "attendance-dev-sarvam-api-key"
+  SARVAM_CONTEXT_TOKEN = "attendance-dev-sarvam-context-token"
+  CALL_TASK_SHARED_SECRET = "attendance-dev-call-task-secret"
+  EVENTBRIDGE_SCHEDULER_TOKEN = "attendance-dev-eventbridge-scheduler-token"
+  OBJECT_STORAGE_ACCESS_KEY = "attendance-dev-object-storage-access-key"
+  OBJECT_STORAGE_SECRET_KEY = "attendance-dev-object-storage-secret-key"
+}
+worker_secret_env = {
+  DATABASE_URL = "attendance-dev-database-url"
+  EVENTBRIDGE_SCHEDULER_TOKEN = "attendance-dev-eventbridge-scheduler-token"
+  EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN = "attendance-dev-schedule-manager-token"
+  ATHULYA_CREDENTIALS_ENCRYPTION_KEY = "attendance-dev-athulya-encryption-key"
+  SARVAM_API_KEY = "attendance-dev-sarvam-api-key"
+  SARVAM_CONTEXT_TOKEN = "attendance-dev-sarvam-context-token"
+  CALL_TASK_SHARED_SECRET = "attendance-dev-call-task-secret"
+  OBJECT_STORAGE_ACCESS_KEY = "attendance-dev-object-storage-access-key"
+  OBJECT_STORAGE_SECRET_KEY = "attendance-dev-object-storage-secret-key"
+}
+sarvam_org_id = "REPLACE_WITH_DEV_SARVAM_ORG_ID"
+sarvam_workspace_id = "REPLACE_WITH_DEV_SARVAM_WORKSPACE_ID"
+sarvam_app_id = "REPLACE_WITH_DEV_SARVAM_APP_ID"
+sarvam_connection_id = "REPLACE_WITH_DEV_SARVAM_CONNECTION_ID"
+sarvam_agent_phone_number = "REPLACE_WITH_DEV_SARVAM_AGENT_NUMBER"
+bucket_name = "REPLACE_WITH_GLOBALLY_UNIQUE_attendance-dev-recordings_bucket"
+api_gateway_api_id = "attendance-dev-call-api"
+sarvam_max_active_calls = 2
+sarvam_provider_max_concurrent_calls = 4
+sarvam_provider_max_calls_per_second = 0.333333
+recording_retention_days = 14
+data_retention_days = 14

@@ -1,0 +1,2 @@
+bucket = "REPLACE_WITH_DEV_GCP_TERRAFORM_STATE_BUCKET"
+prefix = "attendance/dev/gcp"

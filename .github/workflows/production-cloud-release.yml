@@ -1,0 +1,180 @@
+name: Protected Production cloud release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Apply the reviewed Production plan after environment approval
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: attendance-prod-cloud
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - name: Backend tests
+        working-directory: backend
+        run: npm ci && npm test
+      - name: Frontend build
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Dependency security audits
+        run: |
+          (cd backend && npm audit --audit-level=high)
+          (cd frontend && npm audit --audit-level=high)
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - name: Terraform format and validate
+        run: |
+          terraform fmt -check -diff -recursive infra
+          for dir in infra/gcp infra/aws; do
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate -no-color
+          done
+
+  deploy-prod:
+    if: github.ref == 'refs/heads/main' && inputs.release == true
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_PROD_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_PROD_DEPLOYER_SERVICE_ACCOUNT }}
+          create_credentials_file: true
+          export_environment_variables: true
+      - uses: google-github-actions/setup-gcloud@v2
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PROD_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - name: Prepare Prod Terraform inputs and separate states
+        env:
+          GCP_TFVARS_JSON: ${{ secrets.GCP_PROD_TFVARS_JSON }}
+          AWS_TFVARS_JSON: ${{ secrets.AWS_PROD_TFVARS_JSON }}
+          GCP_STATE_BUCKET: ${{ vars.GCP_PROD_TF_STATE_BUCKET }}
+          AWS_STATE_BUCKET: ${{ vars.AWS_PROD_TF_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          test -n "$GCP_TFVARS_JSON" && test -n "$AWS_TFVARS_JSON"
+          echo "$GCP_TFVARS_JSON" > "$RUNNER_TEMP/gcp.auto.tfvars.json"
+          echo "$AWS_TFVARS_JSON" > "$RUNNER_TEMP/aws.auto.tfvars.json"
+          jq --arg environment "prod" '.environment=$environment' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+          printf 'bucket = "%s"\nprefix = "attendance/prod/gcp"\n' "$GCP_STATE_BUCKET" > "$RUNNER_TEMP/gcp.backend.hcl"
+          printf 'bucket = "%s"\nkey = "attendance/prod/aws-eventbridge.tfstate"\nregion = "ap-south-1"\nencrypt = true\nuse_lockfile = true\n' "$AWS_STATE_BUCKET" > "$RUNNER_TEMP/aws.backend.hcl"
+          terraform -chdir=infra/aws init -input=false -backend-config="$RUNNER_TEMP/aws.backend.hcl"
+          EXISTING_AWS_URL="$(terraform -chdir=infra/aws output -raw schedule_manager_url 2>/dev/null || true)"
+          jq --arg url "$EXISTING_AWS_URL" '.aws_schedule_manager_url=$url' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+      - name: Bootstrap Prod Artifact Registry only
+        run: |
+          set -euo pipefail
+          terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/gcp.backend.hcl"
+          terraform -chdir=infra/gcp plan -input=false -target=google_artifact_registry_repository.images \
+            -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp-gar.tfplan"
+          terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/gcp-gar.tfplan"
+      - name: Build and publish immutable images
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROD_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_PROD_REGION }}
+          GAR_REPOSITORY: ${{ vars.GCP_PROD_ARTIFACT_REGISTRY_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+          API_IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${GAR_REPOSITORY}/attendance-api:${IMAGE_TAG}"
+          FRONTEND_IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${GAR_REPOSITORY}/attendance-frontend:${IMAGE_TAG}"
+          docker build -t "$API_IMAGE" backend
+          docker build -t "$FRONTEND_IMAGE" frontend
+          docker push "$API_IMAGE"
+          docker push "$FRONTEND_IMAGE"
+          echo "API_IMAGE=$API_IMAGE" >> "$GITHUB_ENV"
+          echo "FRONTEND_IMAGE=$FRONTEND_IMAGE" >> "$GITHUB_ENV"
+          jq --arg api "$API_IMAGE" --arg front "$FRONTEND_IMAGE" '.api_image=$api | .worker_image=$api | .frontend_image=$front' \
+            "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+      - name: Review and apply Production GCP plan
+        run: |
+          set -euo pipefail
+          terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
+          terraform -chdir=infra/gcp show -no-color "$RUNNER_TEMP/gcp.tfplan" > "$RUNNER_TEMP/gcp-plan.txt"
+          cat "$RUNNER_TEMP/gcp-plan.txt"
+          if grep -E 'attendance-dev-|attendance/dev/' "$RUNNER_TEMP/gcp-plan.txt"; then
+            echo 'Production-looking identifiers found in the Dev plan; aborting.' >&2
+            exit 1
+          fi
+          terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/gcp.tfplan"
+      - name: Run database migrations once
+        env:
+          GCP_PROD_REGION: ${{ vars.GCP_PROD_REGION }}
+        run: |
+          set -euo pipefail
+          JOB="$(terraform -chdir=infra/gcp output -raw migration_job_name)"
+          gcloud run jobs execute "$JOB" --region "$GCP_PROD_REGION" --wait
+      - name: Apply isolated AWS schedules, queues and bridges
+        run: |
+          set -euo pipefail
+          GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+          jq --arg url "$GATEWAY" '.environment="prod" | .api_gateway_url=$url' \
+            "$RUNNER_TEMP/aws.auto.tfvars.json" > "$RUNNER_TEMP/aws.tfvars.json"
+          mv "$RUNNER_TEMP/aws.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
+          terraform -chdir=infra/aws init -input=false -backend-config="$RUNNER_TEMP/aws.backend.hcl"
+          terraform -chdir=infra/aws plan -input=false -var-file="$RUNNER_TEMP/aws.auto.tfvars.json" -out="$RUNNER_TEMP/aws.tfplan"
+          terraform -chdir=infra/aws show -no-color "$RUNNER_TEMP/aws.tfplan" > "$RUNNER_TEMP/aws-plan.txt"
+          cat "$RUNNER_TEMP/aws-plan.txt"
+          if grep -E 'attendance-dev-|attendance/dev/' "$RUNNER_TEMP/aws-plan.txt"; then
+            echo 'Production-looking identifiers found in the Dev plan; aborting.' >&2
+            exit 1
+          fi
+          terraform -chdir=infra/aws apply -input=false -auto-approve "$RUNNER_TEMP/aws.tfplan"
+      - name: Enable the Production schedule-sync pipeline
+        run: |
+          set -euo pipefail
+          SCHEDULE_MANAGER_URL="$(terraform -chdir=infra/aws output -raw schedule_manager_url)"
+          jq --arg url "$SCHEDULE_MANAGER_URL" '.aws_schedule_manager_url=$url' \
+            "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+          terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp-final.tfplan"
+          terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/gcp-final.tfplan"
+      - name: Verify Production frontend and API Gateway health
+        run: |
+          set -euo pipefail
+          FRONTEND="$(terraform -chdir=infra/gcp output -raw frontend_url)"
+          API_GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+          curl --fail --silent --show-error --retry 8 --retry-delay 10 "$FRONTEND/" >/dev/null
+          curl --fail --silent --show-error --retry 8 --retry-delay 10 "$API_GATEWAY/healthz" >/dev/null
+          {
+            echo '### Production cloud deployment'
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- API image: \`${API_IMAGE}\`"
+            echo "- Frontend image: \`${FRONTEND_IMAGE}\`"
+            echo "- Frontend URL: ${FRONTEND}"
+            echo "- API Gateway URL: ${API_GATEWAY}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove generated Terraform inputs
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/*.tfvars.json "$RUNNER_TEMP"/*.backend.hcl "$RUNNER_TEMP"/*.tfplan "$RUNNER_TEMP"/*-plan.txt

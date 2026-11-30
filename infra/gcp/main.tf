@@ -27,6 +27,14 @@ provider "google-beta" {
 }
 
 variable "project_id" { type = string }
+variable "environment" {
+  type        = string
+  description = "Isolated deployment name; use dev or prod."
+  validation {
+    condition     = contains(["dev", "prod"], var.environment)
+    error_message = "environment must be dev or prod."
+  }
+}
 variable "region" {
   type    = string
   default = "asia-south1"
@@ -46,6 +54,10 @@ variable "database_password_secret_id" {
 variable "api_image" { type = string }
 variable "worker_image" { type = string }
 variable "frontend_image" { type = string }
+variable "artifact_registry_repository_id" {
+  type        = string
+  description = "Environment-specific Docker repository ID in Artifact Registry."
+}
 variable "aws_schedule_manager_url" {
   type        = string
   default     = ""
@@ -99,7 +111,7 @@ variable "sarvam_recording_allowed" {
 }
 variable "api_gateway_api_id" {
   type    = string
-  default = "attendance-call-api"
+  description = "Unique environment-specific API Gateway ID (for example attendance-dev-call-api)."
 }
 variable "sarvam_max_active_calls" {
   type        = number
@@ -175,6 +187,16 @@ resource "google_project_service" "required" {
   disable_on_destroy = false
 }
 
+resource "google_artifact_registry_repository" "images" {
+  location      = var.region
+  repository_id = var.artifact_registry_repository_id
+  description   = "Immutable container images for the ${var.environment} Attendance Call Service environment."
+  format        = "DOCKER"
+  docker_config { immutable_tags = true }
+  vulnerability_scanning_config { enablement_config = "INHERITED" }
+  depends_on = [google_project_service.required]
+}
+
 resource "google_project_service_identity" "cloud_tasks" {
   provider   = google-beta
   project    = var.project_id
@@ -198,13 +220,13 @@ removed {
 }
 
 resource "google_compute_network" "postgres" {
-  name                    = "attendance-postgres-network"
+  name                    = "attendance-${var.environment}-postgres-network"
   auto_create_subnetworks = false
   depends_on              = [google_project_service.required]
 }
 
 resource "google_compute_subnetwork" "postgres" {
-  name                     = "attendance-postgres-subnet"
+  name                     = "attendance-${var.environment}-postgres-subnet"
   region                   = var.region
   network                  = google_compute_network.postgres.id
   ip_cidr_range            = "10.42.0.0/24"
@@ -212,13 +234,13 @@ resource "google_compute_subnetwork" "postgres" {
 }
 
 resource "google_compute_router" "postgres" {
-  name    = "attendance-postgres-router"
+  name    = "attendance-${var.environment}-postgres-router"
   region  = var.region
   network = google_compute_network.postgres.id
 }
 
 resource "google_compute_router_nat" "postgres" {
-  name                               = "attendance-postgres-nat"
+  name                               = "attendance-${var.environment}-postgres-nat"
   router                             = google_compute_router.postgres.name
   region                             = var.region
   nat_ip_allocate_option             = "AUTO_ONLY"
@@ -230,7 +252,7 @@ resource "google_compute_router_nat" "postgres" {
 }
 
 resource "google_compute_address" "postgres" {
-  name         = "attendance-postgres-internal-ip"
+  name         = "attendance-${var.environment}-postgres-internal-ip"
   region       = var.region
   address_type = "INTERNAL"
   address      = "10.42.0.10"
@@ -238,7 +260,7 @@ resource "google_compute_address" "postgres" {
 }
 
 resource "google_compute_firewall" "postgres" {
-  name      = "attendance-postgres-private-access"
+  name      = "attendance-${var.environment}-postgres-private-access"
   network   = google_compute_network.postgres.name
   direction = "INGRESS"
   allow {
@@ -246,11 +268,11 @@ resource "google_compute_firewall" "postgres" {
     ports    = ["5432"]
   }
   source_ranges = [google_compute_subnetwork.postgres.ip_cidr_range]
-  target_tags   = ["attendance-postgres"]
+  target_tags   = ["attendance-${var.environment}-postgres"]
 }
 
 resource "google_compute_firewall" "postgres_iap_ssh" {
-  name      = "attendance-postgres-iap-ssh"
+  name      = "attendance-${var.environment}-postgres-iap-ssh"
   network   = google_compute_network.postgres.name
   direction = "INGRESS"
   allow {
@@ -258,16 +280,16 @@ resource "google_compute_firewall" "postgres_iap_ssh" {
     ports    = ["22"]
   }
   source_ranges = ["35.235.240.0/20"]
-  target_tags   = ["attendance-postgres"]
+  target_tags   = ["attendance-${var.environment}-postgres"]
 }
 
 resource "google_service_account" "postgres_vm" {
-  account_id   = "attendance-postgres-vm"
+  account_id   = "attendance-${var.environment}-postgres-vm"
   display_name = "Attendance PostgreSQL VM"
 }
 
 resource "google_compute_disk" "postgres_boot" {
-  name  = "attendance-postgres-boot"
+  name  = "attendance-${var.environment}-postgres-boot"
   zone  = "${var.region}-a"
   image = "debian-cloud/debian-12"
   size  = 30
@@ -277,7 +299,7 @@ resource "google_compute_disk" "postgres_boot" {
 }
 
 resource "google_compute_resource_policy" "postgres_snapshots" {
-  name       = "attendance-postgres-daily-snapshots"
+  name       = "attendance-${var.environment}-postgres-daily-snapshots"
   region     = var.region
   depends_on = [google_project_service.required]
   snapshot_schedule_policy {
@@ -294,7 +316,7 @@ resource "google_compute_resource_policy" "postgres_snapshots" {
     snapshot_properties {
       guest_flush       = true
       storage_locations = [var.region]
-      labels            = { purpose = "attendance-postgres-backup" }
+      labels            = { purpose = "attendance-${var.environment}-postgres-backup" }
     }
   }
 }
@@ -313,11 +335,11 @@ resource "google_secret_manager_secret_iam_member" "postgres_password" {
 }
 
 resource "google_compute_instance" "postgres" {
-  name                      = "attendance-postgres"
+  name                      = "attendance-${var.environment}-postgres"
   machine_type              = "e2-medium"
   zone                      = "${var.region}-a"
   allow_stopping_for_update = true
-  tags                      = ["attendance-postgres"]
+  tags                      = ["attendance-${var.environment}-postgres"]
   boot_disk {
     source      = google_compute_disk.postgres_boot.self_link
     auto_delete = false
@@ -361,42 +383,42 @@ resource "google_storage_bucket" "recordings" {
 }
 
 resource "google_service_account" "api_gateway" {
-  account_id   = "attendance-api-gateway"
+  account_id   = "attendance-${var.environment}-api-gateway"
   display_name = "Attendance API Gateway backend invoker"
 }
 
 resource "google_service_account" "api" {
-  account_id   = "attendance-api"
+  account_id   = "attendance-${var.environment}-api"
   display_name = "Attendance API runtime"
 }
 
 resource "google_service_account" "worker" {
-  account_id   = "attendance-worker"
+  account_id   = "attendance-${var.environment}-worker"
   display_name = "Attendance queue worker runtime"
 }
 
 resource "google_service_account" "recordings_s3" {
-  account_id   = "attendance-recordings-s3"
+  account_id   = "attendance-${var.environment}-recordings-s3"
   display_name = "Attendance recordings S3-compatible storage"
 }
 
 resource "google_service_account" "sarvam_webhook" {
-  account_id   = "attendance-sarvam-webhook"
+  account_id   = "attendance-${var.environment}-sarvam-webhook"
   display_name = "Attendance Sarvam webhook function"
 }
 
 resource "google_service_account" "athulya_sync" {
-  account_id   = "attendance-athulya-sync"
+  account_id   = "attendance-${var.environment}-athulya-sync"
   display_name = "Attendance scheduled Athulya sync function"
 }
 
 resource "google_service_account" "cloud_scheduler" {
-  account_id   = "attendance-cloud-scheduler"
+  account_id   = "attendance-${var.environment}-cloud-scheduler"
   display_name = "Attendance Cloud Scheduler invoker"
 }
 
 resource "google_storage_bucket" "function_source" {
-  name                        = "${var.project_id}-attendance-function-source"
+  name                        = "${var.project_id}-attendance-${var.environment}-function-source"
   location                    = var.region
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
@@ -455,7 +477,7 @@ resource "google_secret_manager_secret_iam_member" "sarvam_webhook_secrets" {
 }
 
 resource "google_cloud_tasks_queue" "sarvam_call_dispatch" {
-  name     = "sarvam-call-dispatch"
+  name     = "attendance-${var.environment}-sarvam-call-dispatch"
   location = var.region
   rate_limits {
     max_dispatches_per_second = var.call_tasks_max_dispatches_per_second
@@ -480,7 +502,7 @@ resource "google_cloud_tasks_queue_iam_member" "worker_enqueues_sarvam_calls" {
 }
 
 resource "google_cloudfunctions2_function" "sarvam_webhook" {
-  name        = "attendance-sarvam-webhook"
+  name        = "attendance-${var.environment}-sarvam-webhook"
   location    = var.region
   description = "Validates Sarvam callbacks and persists call outcomes to PostgreSQL."
   build_config {
@@ -497,7 +519,7 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
     service_account_email            = google_service_account.sarvam_webhook.email
     available_memory                 = "512M"
     timeout_seconds                  = 30
-    max_instance_count               = 10
+    max_instance_count               = var.environment == "dev" ? 3 : 10
     min_instance_count               = var.sarvam_webhook_min_instances
     max_instance_request_concurrency = 1
     ingress_settings                 = "ALLOW_ALL"
@@ -505,12 +527,14 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
     direct_vpc_network_interface {
       network    = google_compute_network.postgres.name
       subnetwork = google_compute_subnetwork.postgres.name
-      tags       = ["attendance-postgres-client"]
+      tags       = ["attendance-${var.environment}-postgres-client"]
     }
     direct_vpc_egress = "VPC_EGRESS_PRIVATE_RANGES_ONLY"
     environment_variables = {
       FUNCTION_DB_POOL_MAX = "1"
       NODE_ENV             = "production"
+      ENVIRONMENT          = var.environment
+      APP_ENV              = var.environment == "dev" ? "development" : "production"
       DATA_RETENTION_DAYS  = tostring(var.data_retention_days)
     }
     secret_environment_variables {
@@ -543,7 +567,7 @@ resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_sarvam_webhoo
 }
 
 resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
-  name        = "attendance-athulya-schedule-sync"
+  name        = "attendance-${var.environment}-athulya-schedule-sync"
   location    = var.region
   description = "Fetches Athulya schedules twice daily, upserts them, and atomically writes call jobs to the Postgres scheduling outbox."
   build_config {
@@ -560,12 +584,14 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     service_account_email            = google_service_account.athulya_sync.email
     available_memory                 = "1Gi"
     timeout_seconds                  = 540
-    max_instance_count               = 2
+    max_instance_count               = var.environment == "dev" ? 1 : 2
     min_instance_count               = 0
     max_instance_request_concurrency = 1
     ingress_settings                 = "ALLOW_ALL"
     environment_variables = {
       NODE_ENV     = "production"
+      ENVIRONMENT  = var.environment
+      APP_ENV      = var.environment == "dev" ? "development" : "production"
       APP_TIMEZONE = "Asia/Kolkata"
     }
     dynamic "secret_environment_variables" {
@@ -583,7 +609,7 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     direct_vpc_network_interface {
       network    = google_compute_network.postgres.name
       subnetwork = google_compute_subnetwork.postgres.name
-      tags       = ["attendance-postgres-client"]
+      tags       = ["attendance-${var.environment}-postgres-client"]
     }
     direct_vpc_egress = "VPC_EGRESS_PRIVATE_RANGES_ONLY"
   }
@@ -612,7 +638,7 @@ resource "google_cloud_run_v2_service_iam_member" "scheduler_invokes_athulya_syn
 }
 
 resource "google_cloud_scheduler_job" "athulya_schedule_sync" {
-  name             = "attendance-athulya-twice-daily-sync"
+  name             = "attendance-${var.environment}-athulya-twice-daily-sync"
   description      = "Fetch, deduplicate, and persist Athulya schedules for durable outbox dispatch."
   region           = var.region
   schedule         = "0 */12 * * *"
@@ -646,7 +672,7 @@ resource "google_cloud_run_v2_service_iam_member" "cloud_tasks_invokes_api" {
 }
 
 resource "google_cloud_run_v2_job" "migrate" {
-  name     = "attendance-migrate"
+  name     = "attendance-${var.environment}-migrate"
   location = var.region
   template {
     template {
@@ -673,7 +699,7 @@ resource "google_cloud_run_v2_job" "migrate" {
         network_interfaces {
           network    = google_compute_network.postgres.name
           subnetwork = google_compute_subnetwork.postgres.name
-          tags       = ["attendance-postgres-client"]
+          tags       = ["attendance-${var.environment}-postgres-client"]
         }
       }
     }
@@ -682,12 +708,12 @@ resource "google_cloud_run_v2_job" "migrate" {
 }
 
 resource "google_cloud_run_v2_service" "api" {
-  name     = "attendance-api"
+  name     = "attendance-${var.environment}-api"
   location = var.region
   ingress  = "INGRESS_TRAFFIC_ALL"
   template {
     service_account = google_service_account.api.email
-    scaling { max_instance_count = 10 }
+    scaling { max_instance_count = var.environment == "dev" ? 3 : 10 }
     containers {
       image = var.api_image
       ports { container_port = 3000 }
@@ -698,6 +724,14 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "NODE_ENV"
         value = "production"
+      }
+      env {
+        name  = "ENVIRONMENT"
+        value = var.environment
+      }
+      env {
+        name  = "APP_ENV"
+        value = var.environment == "dev" ? "development" : "production"
       }
       env {
         name  = "API_BIND_HOST"
@@ -810,7 +844,7 @@ resource "google_cloud_run_v2_service" "api" {
       network_interfaces {
         network    = google_compute_network.postgres.name
         subnetwork = google_compute_subnetwork.postgres.name
-        tags       = ["attendance-postgres-client"]
+        tags       = ["attendance-${var.environment}-postgres-client"]
       }
     }
   }
@@ -818,7 +852,7 @@ resource "google_cloud_run_v2_service" "api" {
 }
 
 resource "google_cloud_run_v2_service" "worker" {
-  name     = "attendance-worker"
+  name     = "attendance-${var.environment}-worker"
   location = var.region
   project  = var.project_id
   ingress  = "INGRESS_TRAFFIC_ALL"
@@ -827,7 +861,7 @@ resource "google_cloud_run_v2_service" "worker" {
     max_instance_request_concurrency = 1
     scaling {
       min_instance_count = 0
-      max_instance_count = 5
+      max_instance_count = var.environment == "dev" ? 2 : 5
     }
     service_account = google_service_account.worker.email
     containers {
@@ -841,6 +875,14 @@ resource "google_cloud_run_v2_service" "worker" {
       env {
         name  = "NODE_ENV"
         value = "production"
+      }
+      env {
+        name  = "ENVIRONMENT"
+        value = var.environment
+      }
+      env {
+        name  = "APP_ENV"
+        value = var.environment == "dev" ? "development" : "production"
       }
       env {
         name  = "PG_POOL_MAX"
@@ -965,7 +1007,7 @@ resource "google_cloud_run_v2_service" "worker" {
       network_interfaces {
         network    = google_compute_network.postgres.name
         subnetwork = google_compute_subnetwork.postgres.name
-        tags       = ["attendance-postgres-client"]
+        tags       = ["attendance-${var.environment}-postgres-client"]
       }
     }
   }
@@ -980,7 +1022,7 @@ resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker" {
 }
 
 resource "google_monitoring_alert_policy" "service_5xx" {
-  for_each     = toset(["attendance-api", "attendance-worker", "attendance-sarvam-webhook"])
+  for_each     = toset(["attendance-${var.environment}-api", "attendance-${var.environment}-worker", "attendance-${var.environment}-sarvam-webhook"])
   display_name = "${each.value} sustained HTTP 5xx responses"
   combiner     = "OR"
   enabled      = true
@@ -1008,11 +1050,11 @@ resource "google_monitoring_alert_policy" "service_5xx" {
 }
 
 resource "google_cloud_run_v2_service" "frontend" {
-  name     = "attendance-frontend"
+  name     = "attendance-${var.environment}-frontend"
   location = var.region
   ingress  = "INGRESS_TRAFFIC_ALL"
   template {
-    scaling { max_instance_count = 10 }
+    scaling { max_instance_count = var.environment == "dev" ? 3 : 10 }
     containers {
       image = var.frontend_image
       ports { container_port = 4173 }
@@ -1050,7 +1092,7 @@ resource "google_api_gateway_api" "attendance" {
 resource "google_api_gateway_api_config" "attendance" {
   provider      = google-beta
   api           = google_api_gateway_api.attendance.api_id
-  api_config_id = "attendance-${substr(sha256(local.api_gateway_spec), 0, 8)}"
+  api_config_id = "attendance-${var.environment}-${substr(sha256(local.api_gateway_spec), 0, 8)}"
   project       = var.project_id
   gateway_config {
     backend_config { google_service_account = google_service_account.api_gateway.email }
@@ -1072,7 +1114,7 @@ resource "google_api_gateway_api_config" "attendance" {
 resource "google_api_gateway_gateway" "attendance" {
   provider   = google-beta
   api_config = google_api_gateway_api_config.attendance.id
-  gateway_id = "attendance-gateway"
+  gateway_id = "attendance-${var.environment}-gateway"
   region     = var.region
   project    = var.project_id
 }
@@ -1082,5 +1124,6 @@ output "frontend_url" { value = google_cloud_run_v2_service.frontend.uri }
 output "api_gateway_url" { value = google_api_gateway_gateway.attendance.default_hostname }
 output "postgres_private_ip" { value = local.postgres_private_ip }
 output "migration_job_name" { value = google_cloud_run_v2_job.migrate.name }
+output "artifact_registry_repository" { value = google_artifact_registry_repository.images.repository_id }
 output "recordings_bucket" { value = google_storage_bucket.recordings.name }
 output "recordings_s3_service_account_email" { value = google_service_account.recordings_s3.email }

@@ -4,8 +4,26 @@ import json
 import os
 import re
 import boto3
+import time
 
 scheduler = boto3.client("scheduler")
+secrets = boto3.client("secretsmanager")
+_cached_token = None
+_cached_token_expires_at = 0
+
+
+def get_schedule_manager_token():
+    global _cached_token, _cached_token_expires_at
+    if _cached_token is None or _cached_token_expires_at <= time.monotonic():
+        secret_arn = os.environ.get("SCHEDULE_MANAGER_TOKEN_SECRET_ARN", "")
+        if not secret_arn:
+            raise RuntimeError("schedule_manager_secret_not_configured")
+        value = secrets.get_secret_value(SecretId=secret_arn).get("SecretString", "")
+        if len(value) < 32:
+            raise RuntimeError("schedule_manager_secret_invalid")
+        _cached_token = value
+        _cached_token_expires_at = time.monotonic() + 300
+    return _cached_token
 
 
 def response(status, body):
@@ -17,7 +35,7 @@ def response(status, body):
 
 
 def handler(event, _context):
-    expected = os.environ.get("SCHEDULE_MANAGER_TOKEN", "")
+    expected = get_schedule_manager_token()
     headers = {str(k).lower(): str(v) for k, v in (event.get("headers") or {}).items()}
     authorization = headers.get("authorization", "")
     supplied = authorization[7:].strip() if authorization[:7].lower() == "bearer " else ""

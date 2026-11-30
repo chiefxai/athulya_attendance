@@ -13,25 +13,29 @@ terraform {
 }
 
 variable "aws_region" { type = string }
+variable "environment" {
+  type        = string
+  description = "Isolated deployment name; use dev or prod."
+  validation {
+    condition     = contains(["dev", "prod"], var.environment)
+    error_message = "environment must be dev or prod."
+  }
+}
 variable "api_gateway_url" {
   type        = string
   description = "HTTPS base URL of the Google API Gateway, without a trailing slash."
 }
-variable "api_gateway_key" {
-  type      = string
-  sensitive = true
+variable "schedule_manager_token_secret_arn" {
+  type        = string
+  description = "Pre-created AWS Secrets Manager secret ARN for the schedule manager callback token."
 }
-variable "scheduler_token" {
-  type      = string
-  sensitive = true
+variable "api_gateway_key_secret_arn" {
+  type        = string
+  description = "Pre-created AWS Secrets Manager secret ARN containing the API Gateway key."
 }
-variable "schedule_manager_token" {
-  type      = string
-  sensitive = true
-  validation {
-    condition     = length(var.schedule_manager_token) >= 32
-    error_message = "schedule_manager_token must contain at least 32 characters."
-  }
+variable "scheduler_token_secret_arn" {
+  type        = string
+  description = "Pre-created AWS Secrets Manager secret ARN containing the GCP worker wake token."
 }
 
 provider "aws" { region = var.aws_region }
@@ -53,31 +57,31 @@ data "archive_file" "schedule_manager" {
 }
 
 resource "aws_cloudwatch_event_rule" "attendance_tick" {
-  name                = "attendance-scheduled-maintenance"
+  name                = "attendance-${var.environment}-scheduled-maintenance"
   description         = "Wake the durable attendance job queue once per minute"
   schedule_expression = "rate(1 minute)"
 }
 
 resource "aws_sqs_queue" "scheduler_dlq" {
-  name                      = "attendance-scheduler-dlq"
+  name                      = "attendance-${var.environment}-scheduler-dlq"
   message_retention_seconds = 1209600
   sqs_managed_sse_enabled   = true
 }
 
 resource "aws_sqs_queue" "schedule_delivery_dlq" {
-  name                      = "attendance-schedule-delivery-dlq"
+  name                      = "attendance-${var.environment}-schedule-delivery-dlq"
   message_retention_seconds = 1209600
   sqs_managed_sse_enabled   = true
 }
 
 resource "aws_sqs_queue" "worker_dlq" {
-  name                      = "attendance-worker-dlq"
+  name                      = "attendance-${var.environment}-worker-dlq"
   message_retention_seconds = 1209600
   sqs_managed_sse_enabled   = true
 }
 
 resource "aws_sqs_queue" "worker_wake" {
-  name                       = "attendance-worker-wake"
+  name                       = "attendance-${var.environment}-worker-wake"
   visibility_timeout_seconds = 900
   message_retention_seconds  = 345600
   sqs_managed_sse_enabled    = true
@@ -119,7 +123,7 @@ resource "aws_sqs_queue_policy" "scheduler_dlq" {
 
 resource "aws_cloudwatch_event_target" "attendance_tick" {
   rule      = aws_cloudwatch_event_rule.attendance_tick.name
-  target_id = "attendance-worker-wake-queue"
+  target_id = "attendance-${var.environment}-worker-wake-queue"
   arn       = aws_sqs_queue.worker_wake.arn
   retry_policy {
     maximum_event_age_in_seconds = 3600
@@ -130,7 +134,7 @@ resource "aws_cloudwatch_event_target" "attendance_tick" {
 }
 
 resource "aws_iam_role" "worker_bridge" {
-  name = "attendance-sqs-worker-bridge"
+  name = "attendance-${var.environment}-sqs-worker-bridge"
   assume_role_policy = jsonencode({
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }]
@@ -150,19 +154,24 @@ resource "aws_iam_role_policy" "worker_bridge" {
       {
         Effect   = "Allow"
         Action   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "arn:aws:logs:${var.aws_region}:*:log-group:/aws/lambda/attendance-sqs-worker-bridge:*"
+        Resource = "arn:aws:logs:${var.aws_region}:*:log-group:/aws/lambda/attendance-${var.environment}-sqs-worker-bridge:*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = [var.api_gateway_key_secret_arn, var.scheduler_token_secret_arn]
       }
     ]
   })
 }
 
 resource "aws_cloudwatch_log_group" "worker_bridge" {
-  name              = "/aws/lambda/attendance-sqs-worker-bridge"
+  name              = "/aws/lambda/attendance-${var.environment}-sqs-worker-bridge"
   retention_in_days = 30
 }
 
 resource "aws_lambda_function" "worker_bridge" {
-  function_name                  = "attendance-sqs-worker-bridge"
+  function_name                  = "attendance-${var.environment}-sqs-worker-bridge"
   role                           = aws_iam_role.worker_bridge.arn
   runtime                        = "nodejs22.x"
   handler                        = "sqs-worker.handler"
@@ -174,8 +183,8 @@ resource "aws_lambda_function" "worker_bridge" {
   environment {
     variables = {
       WORKER_API_URL              = local.worker_api_url
-      API_GATEWAY_KEY             = var.api_gateway_key
-      EVENTBRIDGE_SCHEDULER_TOKEN = var.scheduler_token
+      API_GATEWAY_KEY_SECRET_ARN             = var.api_gateway_key_secret_arn
+      EVENTBRIDGE_SCHEDULER_TOKEN_SECRET_ARN = var.scheduler_token_secret_arn
     }
   }
   depends_on = [aws_cloudwatch_log_group.worker_bridge]
@@ -191,7 +200,7 @@ resource "aws_lambda_event_source_mapping" "worker_wake" {
 }
 
 resource "aws_scheduler_schedule_group" "call_jobs" {
-  name = "attendance-call-jobs"
+  name = "attendance-${var.environment}-call-jobs"
 }
 
 resource "aws_sqs_queue_policy" "schedule_delivery_dlq" {
@@ -215,7 +224,7 @@ resource "aws_sqs_queue_policy" "schedule_delivery_dlq" {
 data "aws_caller_identity" "current" {}
 
 resource "aws_iam_role" "scheduler_target" {
-  name = "attendance-eventbridge-call-target"
+  name = "attendance-${var.environment}-eventbridge-call-target"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -243,7 +252,7 @@ resource "aws_iam_role_policy" "scheduler_target" {
 }
 
 resource "aws_iam_role" "schedule_manager" {
-  name = "attendance-eventbridge-schedule-manager"
+  name = "attendance-${var.environment}-eventbridge-schedule-manager"
   assume_role_policy = jsonencode({
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }]
@@ -269,19 +278,24 @@ resource "aws_iam_role_policy" "schedule_manager" {
       {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "arn:aws:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/attendance-eventbridge-schedule-manager:*"
+        Resource = "arn:aws:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/attendance-${var.environment}-eventbridge-schedule-manager:*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = var.schedule_manager_token_secret_arn
       }
     ]
   })
 }
 
 resource "aws_cloudwatch_log_group" "schedule_manager" {
-  name              = "/aws/lambda/attendance-eventbridge-schedule-manager"
+  name              = "/aws/lambda/attendance-${var.environment}-eventbridge-schedule-manager"
   retention_in_days = 30
 }
 
 resource "aws_lambda_function" "schedule_manager" {
-  function_name                  = "attendance-eventbridge-schedule-manager"
+  function_name                  = "attendance-${var.environment}-eventbridge-schedule-manager"
   role                           = aws_iam_role.schedule_manager.arn
   runtime                        = "python3.13"
   handler                        = "schedule_manager.handler"
@@ -292,7 +306,7 @@ resource "aws_lambda_function" "schedule_manager" {
   reserved_concurrent_executions = 5
   environment {
     variables = {
-      SCHEDULE_MANAGER_TOKEN    = var.schedule_manager_token
+      SCHEDULE_MANAGER_TOKEN_SECRET_ARN = var.schedule_manager_token_secret_arn
       SCHEDULE_GROUP            = aws_scheduler_schedule_group.call_jobs.name
       WAKE_QUEUE_ARN            = aws_sqs_queue.worker_wake.arn
       SCHEDULE_DELIVERY_DLQ_ARN = aws_sqs_queue.schedule_delivery_dlq.arn
@@ -303,7 +317,7 @@ resource "aws_lambda_function" "schedule_manager" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "schedule_delivery_dlq_messages" {
-  alarm_name          = "attendance-schedule-delivery-dlq-nonempty"
+  alarm_name          = "attendance-${var.environment}-schedule-delivery-dlq-nonempty"
   alarm_description   = "An EventBridge one-time call schedule could not deliver to SQS after retries."
   namespace           = "AWS/SQS"
   metric_name         = "ApproximateNumberOfMessagesVisible"
@@ -321,7 +335,7 @@ resource "aws_lambda_function_url" "schedule_manager" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "worker_dlq_messages" {
-  alarm_name          = "attendance-worker-dlq-nonempty"
+  alarm_name          = "attendance-${var.environment}-worker-dlq-nonempty"
   alarm_description   = "One or more worker wake messages exhausted retries and need inspection."
   namespace           = "AWS/SQS"
   metric_name         = "ApproximateNumberOfMessagesVisible"
@@ -334,7 +348,7 @@ resource "aws_cloudwatch_metric_alarm" "worker_dlq_messages" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "worker_queue_age" {
-  alarm_name          = "attendance-worker-queue-age-high"
+  alarm_name          = "attendance-${var.environment}-worker-queue-age-high"
   alarm_description   = "Worker wake messages are waiting in SQS for more than five minutes."
   namespace           = "AWS/SQS"
   metric_name         = "ApproximateAgeOfOldestMessage"
@@ -347,7 +361,7 @@ resource "aws_cloudwatch_metric_alarm" "worker_queue_age" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "worker_bridge_errors" {
-  alarm_name          = "attendance-worker-bridge-errors"
+  alarm_name          = "attendance-${var.environment}-worker-bridge-errors"
   alarm_description   = "The AWS bridge Lambda is failing while waking the GCP worker."
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"

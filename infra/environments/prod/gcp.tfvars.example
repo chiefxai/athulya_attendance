@@ -1,0 +1,47 @@
+# Copy to a protected CI secret named GCP_PROD_TFVARS_JSON or an ignored local file. Never commit real values.
+environment = "prod"
+project_id = "REPLACE_WITH_PROD_GCP_PROJECT_ID"
+region = "asia-south1"
+database_name = "attendance_calls_prod"
+database_user = "attendance_prod"
+database_password_secret_id = "attendance-prod-postgres-password"
+api_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
+worker_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
+artifact_registry_repository_id = "attendance-prod-images"
+frontend_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-frontend:COMMIT_SHA"
+aws_schedule_manager_url = ""
+default_organization_id = "REPLACE_WITH_TEST_ORGANIZATION_ID"
+api_secret_env = {
+  DATABASE_URL = "attendance-prod-database-url"
+  API_KEY_ADMIN_TOKEN = "attendance-prod-api-admin-token"
+  ATHULYA_CREDENTIALS_ENCRYPTION_KEY = "attendance-prod-athulya-encryption-key"
+  SARVAM_API_KEY = "attendance-prod-sarvam-api-key"
+  SARVAM_CONTEXT_TOKEN = "attendance-prod-sarvam-context-token"
+  CALL_TASK_SHARED_SECRET = "attendance-prod-call-task-secret"
+  EVENTBRIDGE_SCHEDULER_TOKEN = "attendance-prod-eventbridge-scheduler-token"
+  OBJECT_STORAGE_ACCESS_KEY = "attendance-prod-object-storage-access-key"
+  OBJECT_STORAGE_SECRET_KEY = "attendance-prod-object-storage-secret-key"
+}
+worker_secret_env = {
+  DATABASE_URL = "attendance-prod-database-url"
+  EVENTBRIDGE_SCHEDULER_TOKEN = "attendance-prod-eventbridge-scheduler-token"
+  EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN = "attendance-prod-schedule-manager-token"
+  ATHULYA_CREDENTIALS_ENCRYPTION_KEY = "attendance-prod-athulya-encryption-key"
+  SARVAM_API_KEY = "attendance-prod-sarvam-api-key"
+  SARVAM_CONTEXT_TOKEN = "attendance-prod-sarvam-context-token"
+  CALL_TASK_SHARED_SECRET = "attendance-prod-call-task-secret"
+  OBJECT_STORAGE_ACCESS_KEY = "attendance-prod-object-storage-access-key"
+  OBJECT_STORAGE_SECRET_KEY = "attendance-prod-object-storage-secret-key"
+}
+sarvam_org_id = "REPLACE_WITH_PROD_SARVAM_ORG_ID"
+sarvam_workspace_id = "REPLACE_WITH_PROD_SARVAM_WORKSPACE_ID"
+sarvam_app_id = "REPLACE_WITH_PROD_SARVAM_APP_ID"
+sarvam_connection_id = "REPLACE_WITH_PROD_SARVAM_CONNECTION_ID"
+sarvam_agent_phone_number = "REPLACE_WITH_PROD_SARVAM_AGENT_NUMBER"
+bucket_name = "REPLACE_WITH_GLOBALLY_UNIQUE_attendance-prod-recordings_bucket"
+api_gateway_api_id = "attendance-prod-call-api"
+sarvam_max_active_calls = 3
+sarvam_provider_max_concurrent_calls = 4
+sarvam_provider_max_calls_per_second = 0.333333
+recording_retention_days = 90
+data_retention_days = 90
