@@ -20,11 +20,6 @@ function todayInIndia() {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
-function shiftCalendarDate(value: string, offset: number) {
-  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, day + offset)).toISOString().slice(0, 10);
-}
-
 function scheduleDateLabel(value: string | null | undefined, referenceDate: string) {
   const date = String(value || "").slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date || "—";
@@ -372,7 +367,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const isAdmin = userRole === "admin";
   const schedules = useQuery({
     queryKey: ["athulya-schedules", selectedDate],
-    queryFn: () => fetchAthulyaSchedules({ fromDate: shiftCalendarDate(selectedDate, -1), toDate: shiftCalendarDate(selectedDate, 1) }),
+    queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate }),
     refetchInterval: 30_000,
   });
   const syncRuns = useQuery({
@@ -412,7 +407,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   });
   const attendance = useQuery({
     queryKey: ["attendance", "schedule-status", selectedDate],
-    queryFn: () => fetchAttendance({ limit: 500, fromDate: shiftCalendarDate(selectedDate, -1), toDate: shiftCalendarDate(selectedDate, 1) }),
+    queryFn: () => fetchAttendance({ limit: 500, fromDate: selectedDate, toDate: selectedDate }),
     refetchInterval: 15_000,
   });
   const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, staleTime: 60_000 });
@@ -421,7 +416,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     enabled: Boolean(selectedSchedule),
     queryFn: async () => {
       const ids = [selectedSchedule?.athulyaScheduleId, selectedSchedule?.athulyaSchedulePk].filter((value): value is string => Boolean(value));
-      const matches = (await Promise.all(ids.map((search) => fetchAttendance({ search, limit: 500, fromDate: shiftCalendarDate(selectedDate, -1), toDate: shiftCalendarDate(selectedDate, 1) })))).flat()
+      const matches = (await Promise.all(ids.map((search) => fetchAttendance({ search, limit: 500, fromDate: selectedDate, toDate: selectedDate })))).flat()
         .filter((record) => ids.includes(record.assignmentId));
       return [...new Map(matches.map((record) => [record.sessionId, record])).values()];
     },
