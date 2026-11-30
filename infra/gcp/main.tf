@@ -110,7 +110,7 @@ variable "sarvam_recording_allowed" {
   description = "Fetch and retain Sarvam recordings in GCS. Set false when recording consent/policy does not permit it."
 }
 variable "api_gateway_api_id" {
-  type    = string
+  type        = string
   description = "Unique environment-specific API Gateway ID (for example attendance-dev-call-api)."
 }
 variable "sarvam_max_active_calls" {
