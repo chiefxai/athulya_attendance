@@ -56,7 +56,15 @@ async function sarvamWebhook(req, res) {
     const tokenHash = crypto.createHash("sha256").update(callbackToken).digest("hex");
     if (!await repository.verifySarvamWebhookToken(callAttemptId, tokenHash)) return res.status(401).json({ error: "Invalid callback credential" });
     const event = normalizeSarvamWebhook(req.body, { eventId: String(req.body?.attempt_id || "") });
-    if (event.callAttemptId && event.callAttemptId !== callAttemptId) return res.status(400).json({ error: "Callback correlation mismatch" });
+    // Sarvam generates its own attempt_id only after accepting the outbound
+    // request, so it cannot equal our preallocated UUID in the callback URL.
+    // Bind all three identifiers through persisted state: URL UUID == echoed
+    // webhook metadata UUID, and provider attempt_id == the stored provider ID.
+    if (event.callAttemptId !== callAttemptId) return res.status(400).json({ error: "Callback correlation mismatch" });
+    const attempt = await repository.getCallAttempt(callAttemptId);
+    if (!attempt || attempt.provider !== "sarvam" || attempt.providerCallId !== event.providerCallId) {
+      return res.status(400).json({ error: "Provider attempt correlation mismatch" });
+    }
     const result = event.failure
       ? await processChiefVoiceFailure({ event, repository, queue })
       : await processChiefVoiceResult({ event, repository, queue });

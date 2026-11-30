@@ -74,6 +74,29 @@ variable "sarvam_app_version" {
 variable "sarvam_connection_id" { type = string }
 variable "sarvam_agent_phone_number" { type = string }
 variable "bucket_name" { type = string }
+variable "recording_retention_days" {
+  type        = number
+  default     = 90
+  description = "Maximum retention for call recordings and artifacts in the private GCS bucket."
+  validation {
+    condition     = var.recording_retention_days >= 1 && var.recording_retention_days <= 3650
+    error_message = "recording_retention_days must be between 1 and 3650."
+  }
+}
+variable "data_retention_days" {
+  type        = number
+  default     = 90
+  description = "Retention period for stored transcripts and other application data governed by DATA_RETENTION_DAYS."
+  validation {
+    condition     = var.data_retention_days >= 1 && var.data_retention_days <= 3650
+    error_message = "data_retention_days must be between 1 and 3650."
+  }
+}
+variable "sarvam_recording_allowed" {
+  type        = bool
+  default     = true
+  description = "Fetch and retain Sarvam recordings in GCS. Set false when recording consent/policy does not permit it."
+}
 variable "api_gateway_api_id" {
   type    = string
   default = "attendance-call-api"
@@ -85,6 +108,42 @@ variable "sarvam_max_active_calls" {
   validation {
     condition     = var.sarvam_max_active_calls >= 1 && var.sarvam_max_active_calls <= 4
     error_message = "sarvam_max_active_calls must be between 1 and the PAYG plan's documented cap of 4."
+  }
+}
+variable "sarvam_provider_max_concurrent_calls" {
+  type        = number
+  default     = 4
+  description = "Shared Sarvam plan-level concurrent call ceiling across the organization."
+  validation {
+    condition     = var.sarvam_provider_max_concurrent_calls >= 1 && var.sarvam_provider_max_concurrent_calls <= 4
+    error_message = "Pay-as-you-go Sarvam concurrency is capped at 4; update this validation when the plan changes."
+  }
+}
+variable "sarvam_provider_max_calls_per_second" {
+  type        = number
+  default     = 0.333333
+  description = "Sarvam pay-as-you-go limit of 20 call starts per minute, shared across the organization."
+  validation {
+    condition     = var.sarvam_provider_max_calls_per_second > 0 && var.sarvam_provider_max_calls_per_second <= 0.333333
+    error_message = "Pay-as-you-go Sarvam supports at most 20 call starts per minute."
+  }
+}
+variable "call_tasks_max_dispatches_per_second" {
+  type        = number
+  default     = 0.25
+  description = "Cloud Tasks outbound call-start ceiling; must not exceed the Sarvam plan limit."
+  validation {
+    condition     = var.call_tasks_max_dispatches_per_second > 0 && var.call_tasks_max_dispatches_per_second <= 0.333333
+    error_message = "Cloud Tasks call starts must be positive and no more than Sarvam's 20/minute PAYG limit."
+  }
+}
+variable "call_tasks_max_concurrent_dispatches" {
+  type        = number
+  default     = 4
+  description = "Concurrent short Cloud Tasks HTTP dispatches. This is separate from live call concurrency."
+  validation {
+    condition     = var.call_tasks_max_concurrent_dispatches >= 1 && var.call_tasks_max_concurrent_dispatches <= 5000
+    error_message = "Cloud Tasks dispatch concurrency must be from 1 to 5000."
   }
 }
 variable "sarvam_webhook_min_instances" {
@@ -110,7 +169,7 @@ resource "google_project_service" "required" {
     "apigateway.googleapis.com", "artifactregistry.googleapis.com", "cloudresourcemanager.googleapis.com",
     "cloudbuild.googleapis.com", "cloudfunctions.googleapis.com", "cloudtasks.googleapis.com", "eventarc.googleapis.com",
     "iam.googleapis.com", "iamcredentials.googleapis.com", "run.googleapis.com", "cloudscheduler.googleapis.com", "servicemanagement.googleapis.com", "servicecontrol.googleapis.com",
-    "compute.googleapis.com", "storage.googleapis.com", "secretmanager.googleapis.com"
+    "compute.googleapis.com", "storage.googleapis.com", "secretmanager.googleapis.com", "monitoring.googleapis.com"
   ])
   service            = each.value
   disable_on_destroy = false
@@ -294,6 +353,10 @@ resource "google_storage_bucket" "recordings" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
   force_destroy               = false
+  lifecycle_rule {
+    action { type = "Delete" }
+    condition { age = var.recording_retention_days }
+  }
   depends_on                  = [google_project_service.required]
 }
 
@@ -395,8 +458,8 @@ resource "google_cloud_tasks_queue" "sarvam_call_dispatch" {
   name     = "sarvam-call-dispatch"
   location = var.region
   rate_limits {
-    max_dispatches_per_second = 0.25
-    max_concurrent_dispatches = 4
+    max_dispatches_per_second = var.call_tasks_max_dispatches_per_second
+    max_concurrent_dispatches = var.call_tasks_max_concurrent_dispatches
   }
   retry_config {
     max_attempts       = 10
@@ -448,6 +511,7 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
     environment_variables = {
       FUNCTION_DB_POOL_MAX = "1"
       NODE_ENV             = "production"
+      DATA_RETENTION_DAYS  = tostring(var.data_retention_days)
     }
     secret_environment_variables {
       key        = "DATABASE_URL"
@@ -481,7 +545,7 @@ resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_sarvam_webhoo
 resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
   name        = "attendance-athulya-schedule-sync"
   location    = var.region
-  description = "Fetches Athulya schedules twice daily, upserts them, and creates one-time EventBridge call schedules."
+  description = "Fetches Athulya schedules twice daily, upserts them, and atomically writes call jobs to the Postgres scheduling outbox."
   build_config {
     runtime     = "nodejs22"
     entry_point = "athulyaScheduleSync"
@@ -501,15 +565,13 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     max_instance_request_concurrency  = 1
     ingress_settings                  = "ALLOW_ALL"
     environment_variables = {
-      NODE_ENV                  = "production"
-      APP_TIMEZONE              = "Asia/Kolkata"
-      AWS_SCHEDULE_MANAGER_URL  = var.aws_schedule_manager_url
+      NODE_ENV     = "production"
+      APP_TIMEZONE = "Asia/Kolkata"
     }
     dynamic "secret_environment_variables" {
       for_each = {
         DATABASE_URL                       = var.worker_secret_env["DATABASE_URL"]
         ATHULYA_CREDENTIALS_ENCRYPTION_KEY = var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"]
-        EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN = var.worker_secret_env["EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN"]
       }
       content {
         key        = secret_environment_variables.key
@@ -518,14 +580,12 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
         version    = "latest"
       }
     }
-    vpc_access {
-      egress = "PRIVATE_RANGES_ONLY"
-      network_interfaces {
-        network    = google_compute_network.postgres.name
-        subnetwork = google_compute_subnetwork.postgres.name
-        tags       = ["attendance-postgres-client"]
-      }
+    direct_vpc_network_interface {
+      network    = google_compute_network.postgres.name
+      subnetwork = google_compute_subnetwork.postgres.name
+      tags       = ["attendance-postgres-client"]
     }
+    direct_vpc_egress = "VPC_EGRESS_PRIVATE_RANGES_ONLY"
   }
   depends_on = [
     google_project_service.required,
@@ -536,7 +596,7 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
 }
 
 resource "google_secret_manager_secret_iam_member" "athulya_sync_secrets" {
-  for_each  = toset([var.worker_secret_env["DATABASE_URL"], var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"], var.worker_secret_env["EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN"]])
+  for_each  = toset([var.worker_secret_env["DATABASE_URL"], var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"]])
   project   = var.project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -553,7 +613,7 @@ resource "google_cloud_run_v2_service_iam_member" "scheduler_invokes_athulya_syn
 
 resource "google_cloud_scheduler_job" "athulya_schedule_sync" {
   name             = "attendance-athulya-twice-daily-sync"
-  description      = "Fetch, deduplicate, and persist Athulya schedules; create one-time EventBridge triggers."
+  description      = "Fetch, deduplicate, and persist Athulya schedules for durable outbox dispatch."
   region           = var.region
   schedule         = "0 */12 * * *"
   time_zone        = "Asia/Kolkata"
@@ -668,8 +728,32 @@ resource "google_cloud_run_v2_service" "api" {
         value = "sarvam"
       }
       env {
+        name  = "DATA_RETENTION_DAYS"
+        value = tostring(var.data_retention_days)
+      }
+      env {
+        name  = "SARVAM_RECORDING_ALLOWED"
+        value = tostring(var.sarvam_recording_allowed)
+      }
+      env {
         name  = "MAX_CONCURRENT_CALLS"
         value = tostring(var.sarvam_max_active_calls)
+      }
+      env {
+        name  = "SARVAM_PROVIDER_MAX_CONCURRENT_CALLS"
+        value = tostring(var.sarvam_provider_max_concurrent_calls)
+      }
+      env {
+        name  = "SARVAM_PROVIDER_MAX_CALLS_PER_SECOND"
+        value = tostring(var.sarvam_provider_max_calls_per_second)
+      }
+      env {
+        name  = "CALL_TASK_MAX_DISPATCHES_PER_SECOND"
+        value = tostring(var.call_tasks_max_dispatches_per_second)
+      }
+      env {
+        name  = "CALL_TASK_MAX_CONCURRENT_DISPATCHES"
+        value = tostring(var.call_tasks_max_concurrent_dispatches)
       }
       env {
         name  = "SARVAM_ORG_ID"
@@ -795,8 +879,32 @@ resource "google_cloud_run_v2_service" "worker" {
         value = "sarvam"
       }
       env {
+        name  = "DATA_RETENTION_DAYS"
+        value = tostring(var.data_retention_days)
+      }
+      env {
+        name  = "SARVAM_RECORDING_ALLOWED"
+        value = tostring(var.sarvam_recording_allowed)
+      }
+      env {
         name  = "MAX_CONCURRENT_CALLS"
         value = tostring(var.sarvam_max_active_calls)
+      }
+      env {
+        name  = "SARVAM_PROVIDER_MAX_CONCURRENT_CALLS"
+        value = tostring(var.sarvam_provider_max_concurrent_calls)
+      }
+      env {
+        name  = "SARVAM_PROVIDER_MAX_CALLS_PER_SECOND"
+        value = tostring(var.sarvam_provider_max_calls_per_second)
+      }
+      env {
+        name  = "CALL_TASK_MAX_DISPATCHES_PER_SECOND"
+        value = tostring(var.call_tasks_max_dispatches_per_second)
+      }
+      env {
+        name  = "CALL_TASK_MAX_CONCURRENT_DISPATCHES"
+        value = tostring(var.call_tasks_max_concurrent_dispatches)
       }
       env {
         name  = "SARVAM_ORG_ID"
@@ -873,6 +981,34 @@ resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker" {
   location = google_cloud_run_v2_service.worker.location
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.api_gateway.email}"
+}
+
+resource "google_monitoring_alert_policy" "service_5xx" {
+  for_each     = toset(["attendance-api", "attendance-worker", "attendance-sarvam-webhook"])
+  display_name = "${each.value} sustained HTTP 5xx responses"
+  combiner     = "OR"
+  enabled      = true
+  conditions {
+    display_name = "HTTP 5xx rate above zero"
+    condition_threshold {
+      filter = "metric.type=\"run.googleapis.com/request_count\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${each.value}\" AND metric.labels.response_code_class=\"5xx\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "60s"
+      aggregations {
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_RATE"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+      trigger { count = 1 }
+    }
+  }
+  documentation {
+    content   = "Review Cloud Run and function logs, PostgreSQL connectivity, Task retry counts, and provider/API error rates. Configure project notification channels so this policy reaches on-call responders."
+    mime_type = "text/markdown"
+  }
+  user_labels = { service = replace(each.value, "-", "_") }
+  depends_on  = [google_project_service.required]
 }
 
 resource "google_cloud_run_v2_service" "frontend" {

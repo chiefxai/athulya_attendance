@@ -21,6 +21,7 @@ function normalizeSarvamWebhook(payload, { eventId } = {}) {
   const allowedResultFields = new Set([
     "schema_version", "stage", "outcome", "reported_at", "callback_at", "exception_code", "summary", "transcript_summary", "identity",
     "escalation_message_delivered",
+    "attendance_confirmed", "care_manager_outcome", "callback_at", "reported_at",
     "caregiver_name_matches", "patient_name_matches", "patient_address_matches", "employeeIntent", "employee_intent",
     "employeeNameConfirmed", "employee_name_confirmed", "patientNameConfirmed", "patient_name_confirmed",
     "addressConfirmed", "address_confirmed", "employeeVerified", "employee_verified", "clientVerified", "client_verified",
@@ -43,8 +44,10 @@ function normalizeSarvamWebhook(payload, { eventId } = {}) {
       ? ["arrived", "not_arrived", "no_human_answer", "unclear", "wrong_assignment"]
       : ["checked_out", "still_on_duty", "no_human_answer", "unclear", "wrong_assignment"];
     const careManagerOutput = ["check_in", "check_out"].includes(result.stage)
-      && ["notified", "unable_to_contact", "unclear"].includes(result.outcome)
-      && typeof result.escalation_message_delivered === "boolean";
+      && ["attendance_confirmed", "callback_requested", "not_confirmed", "notified", "unable_to_contact", "unclear"].includes(result.outcome)
+      && (result.attendance_confirmed == null || typeof result.attendance_confirmed === "boolean")
+      && validTimestamp(result.reported_at) && validTimestamp(result.callback_at)
+      && typeof result.summary === "string" && typeof result.transcript_summary === "string";
     const attendanceOutput = ["check_in", "check_out"].includes(result.stage)
       && attendanceOutcomes.includes(result.outcome)
       && validIdentity
@@ -52,7 +55,9 @@ function normalizeSarvamWebhook(payload, { eventId } = {}) {
       && validTimestamp(result.callback_at)
       && (result.exception_code === null || typeof result.exception_code === "string")
       && validSummary;
-    resultInvalid = !attendanceOutput && !(careManagerOutput && validSummary);
+    resultInvalid = !attendanceOutput && !careManagerOutput;
+  } else {
+    resultInvalid = true;
   }
   if (typeof result.arrival_status === "string" && !["arrived", "not_arrived", "unclear"].includes(result.arrival_status)) {
     throw new Error("Sarvam webhook arrival_status is unsupported");
@@ -60,6 +65,9 @@ function normalizeSarvamWebhook(payload, { eventId } = {}) {
   for (const field of ["identity_verified", "follow_up_required", "employeeNameConfirmed", "employee_name_confirmed", "patientNameConfirmed", "patient_name_confirmed", "addressConfirmed", "address_confirmed", "employeeVerified", "employee_verified", "clientVerified", "client_verified", "reachedPatient", "reached_patient", "dutyComplete", "duty_complete"]) {
     if (result[field] != null && typeof result[field] !== "boolean") throw new Error(`Sarvam webhook ${field} must be a boolean`);
   }
+  const metadata = payload.webhook_config?.metadata;
+  const callAttemptId = String(metadata?.call_attempt_id || "").trim();
+  if (!callAttemptId || callAttemptId.length > 200) throw new Error("Sarvam webhook is missing call_attempt_id correlation metadata");
   if (status !== "connected") {
     const failureCode = status === "no_answer" ? "no_answer" : status === "busy" ? "busy" : "sarvam_provider_failure";
     return {
@@ -68,18 +76,19 @@ function normalizeSarvamWebhook(payload, { eventId } = {}) {
       durationSeconds: payload.duration == null ? null : Math.round(payload.duration),
       endedAt: new Date().toISOString(), failure: { stage: "call", code: failureCode, retryable: status === "failed", attempts: null },
       rawEvent: { EndTime: new Date().toISOString() },
+      callAttemptId,
     };
   }
   const channel = payload.channel_info && typeof payload.channel_info === "object" ? payload.channel_info : {};
-  const metadata = payload.webhook_config?.metadata;
   return {
     provider: "sarvam", eventId: attemptId, eventType: "call.completed", providerCallId: attemptId,
     status: "completed", durationSeconds: payload.duration == null ? null : Math.round(payload.duration),
     endedAt: new Date().toISOString(), postCallResult: result, transcript,
     resultInvalid,
     transcriptLanguage: null,
+    interactionId: payload.interaction_id == null ? null : String(payload.interaction_id).slice(0, 200),
     rawEvent: { StartTime: null, EndTime: new Date().toISOString(), channelProvider: String(channel.channel_provider || "").slice(0, 40) },
-    callAttemptId: String(metadata?.call_attempt_id || ""),
+    callAttemptId,
   };
 }
 

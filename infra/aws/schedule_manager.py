@@ -23,7 +23,8 @@ def handler(event, _context):
     supplied = authorization[7:].strip() if authorization[:7].lower() == "bearer " else ""
     if len(expected) < 32 or not hmac.compare_digest(expected, supplied):
         return response(401, {"error": "unauthorized"})
-    if ((event.get("requestContext") or {}).get("http") or {}).get("method") != "POST":
+    method = ((event.get("requestContext") or {}).get("http") or {}).get("method", "").upper()
+    if method not in ("POST", "DELETE"):
         return response(405, {"error": "method_not_allowed"})
 
     try:
@@ -37,6 +38,14 @@ def handler(event, _context):
         job_id = str(payload.get("jobId", ""))
         if not re.fullmatch(r"[A-Fa-f0-9-]{36}", job_id):
             return response(400, {"error": "invalid_job_id"})
+        name = "call-" + job_id.lower()
+        group = os.environ["SCHEDULE_GROUP"]
+        if method == "DELETE":
+            try:
+                scheduler.delete_schedule(Name=name, GroupName=group)
+            except scheduler.exceptions.ResourceNotFoundException:
+                pass
+            return response(200, {"deleted": True, "scheduleName": name})
         run_at = datetime.datetime.fromisoformat(str(payload.get("runAt", "")).replace("Z", "+00:00"))
         if run_at.tzinfo is None:
             return response(400, {"error": "run_at_must_include_timezone"})
@@ -45,8 +54,6 @@ def handler(event, _context):
         if run_at < minimum:
             run_at = minimum.replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
 
-        name = "call-" + job_id.lower()
-        group = os.environ["SCHEDULE_GROUP"]
         request = {
             "Name": name,
             "GroupName": group,
@@ -58,6 +65,8 @@ def handler(event, _context):
                 "Arn": os.environ["WAKE_QUEUE_ARN"],
                 "RoleArn": os.environ["SCHEDULER_TARGET_ROLE_ARN"],
                 "Input": json.dumps({"jobId": job_id}, separators=(",", ":")),
+                "DeadLetterConfig": {"Arn": os.environ["SCHEDULE_DELIVERY_DLQ_ARN"]},
+                "RetryPolicy": {"MaximumEventAgeInSeconds": 86400, "MaximumRetryAttempts": 10},
             },
         }
         try:

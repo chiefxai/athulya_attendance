@@ -167,8 +167,16 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
   const getEffectiveCallingSettings = async (organizationId) => {
     const stored = await repository.getOrganizationCallSettings(organizationId);
     const storedRetry = stored.callRetry || {};
+    const storedProviderLimits = stored.providerLimits || {};
     const configuredGrace = envNumber("ATHULYA_LATE_SCHEDULE_GRACE_MINUTES", 2);
     const environmentGrace = Number.isInteger(configuredGrace) && configuredGrace >= 0 && configuredGrace <= 30 ? configuredGrace : 2;
+    const providerMaxConcurrentCalls = Math.max(1, envNumber("SARVAM_PROVIDER_MAX_CONCURRENT_CALLS", 4));
+    const infrastructureMaxConcurrentCalls = Math.min(providerMaxConcurrentCalls, Math.max(1, envNumber("MAX_CONCURRENT_CALLS", 3)));
+    const providerMaxCallsPerSecond = Math.max(0.001, envNumber("SARVAM_PROVIDER_MAX_CALLS_PER_SECOND", 20 / 60));
+    const infrastructureMaxCallsPerSecond = Math.min(providerMaxCallsPerSecond, Math.max(0.001, envNumber("CALL_TASK_MAX_DISPATCHES_PER_SECOND", 0.25)));
+    const infrastructureMaxConcurrentDispatches = Math.max(1, Math.min(5000, envNumber("CALL_TASK_MAX_CONCURRENT_DISPATCHES", 4)));
+    const activeCapacity = await repository.getProviderCallCapacity?.(`sarvam:${process.env.SARVAM_ORG_ID || "default"}`)
+      || { activeCalls: 0, activeDispatches: 0 };
     return {
       defaultFromNumber: stored.defaultFromNumber ?? process.env.SARVAM_AGENT_PHONE_NUMBER ?? process.env.CHIEFVOICE_CALLER_ID ?? "",
       unansweredCallEscalation: stored.unansweredCallEscalation ?? "call_care_manager",
@@ -178,6 +186,19 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
         initialMinutes: storedRetry.initialMinutes ?? envNumber("CALL_RETRY_INITIAL_MINUTES", 3),
         multiplier: storedRetry.multiplier ?? envNumber("CALL_RETRY_MULTIPLIER", 1.2),
         maxMinutes: storedRetry.maxMinutes ?? envNumber("CALL_RETRY_MAX_MINUTES", 30),
+      },
+      providerLimits: {
+        maxConcurrentCalls: Math.min(storedProviderLimits.maxConcurrentCalls ?? infrastructureMaxConcurrentCalls, infrastructureMaxConcurrentCalls),
+        maxCallsPerSecond: Math.min(storedProviderLimits.maxCallsPerSecond ?? infrastructureMaxCallsPerSecond, infrastructureMaxCallsPerSecond),
+        maxConcurrentDispatches: Math.min(storedProviderLimits.maxConcurrentDispatches ?? infrastructureMaxConcurrentDispatches, infrastructureMaxConcurrentDispatches),
+        providerMaxConcurrentCalls,
+        infrastructureMaxConcurrentCalls,
+        providerMaxCallsPerSecond,
+        infrastructureMaxCallsPerSecond,
+        infrastructureMaxConcurrentDispatches,
+        activeCalls: activeCapacity.activeCalls,
+        activeDispatches: activeCapacity.activeDispatches,
+        source: Object.keys(storedProviderLimits).length ? "settings" : "environment",
       },
       webhookSecretConfigured: Boolean(stored.encryptedChiefVoiceWebhookSecret || process.env.CHIEFVOICE_WEBHOOK_SECRET),
       webhookSecretEnvironmentConfigured: Boolean(process.env.CHIEFVOICE_WEBHOOK_SECRET),
@@ -738,6 +759,27 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
         return res.status(400).json({ error: "Retry limit must be 1–20, initial/max intervals 1–1440 minutes with max ≥ initial, and multiplier 1–5" });
       }
       const existingSettings = await repository.getOrganizationCallSettings(organizationId);
+      let providerLimits = existingSettings.providerLimits || {};
+      if (body.providerLimits !== undefined) {
+        const input = body.providerLimits;
+        if (!input || typeof input !== "object" || Array.isArray(input)) return res.status(400).json({ error: "providerLimits must be an object" });
+        const maxConcurrentCalls = Number(input.maxConcurrentCalls);
+        const maxCallsPerSecond = Number(input.maxCallsPerSecond);
+        const maxConcurrentDispatches = Number(input.maxConcurrentDispatches);
+        const providerMaxConcurrentCalls = Math.max(1, envNumber("SARVAM_PROVIDER_MAX_CONCURRENT_CALLS", 4));
+        const infrastructureMaxConcurrentCalls = Math.min(providerMaxConcurrentCalls, Math.max(1, envNumber("MAX_CONCURRENT_CALLS", 3)));
+        const effectiveMaxCallsPerSecond = Math.min(
+          Math.max(0.001, envNumber("SARVAM_PROVIDER_MAX_CALLS_PER_SECOND", 20 / 60)),
+          Math.max(0.001, envNumber("CALL_TASK_MAX_DISPATCHES_PER_SECOND", 0.25)),
+        );
+        const infrastructureMaxConcurrentDispatches = Math.max(1, Math.min(5000, envNumber("CALL_TASK_MAX_CONCURRENT_DISPATCHES", 4)));
+        if (!Number.isInteger(maxConcurrentCalls) || maxConcurrentCalls < 1 || maxConcurrentCalls > infrastructureMaxConcurrentCalls
+          || !Number.isFinite(maxCallsPerSecond) || maxCallsPerSecond < 0.001 || maxCallsPerSecond > effectiveMaxCallsPerSecond
+          || !Number.isInteger(maxConcurrentDispatches) || maxConcurrentDispatches < 1 || maxConcurrentDispatches > infrastructureMaxConcurrentDispatches) {
+          return res.status(400).json({ error: `Provider limits must be concurrency 1–${infrastructureMaxConcurrentCalls}, call starts 0.001–${effectiveMaxCallsPerSecond} per second, and concurrent call starts 1–${infrastructureMaxConcurrentDispatches}.` });
+        }
+        providerLimits = { maxConcurrentCalls, maxCallsPerSecond, maxConcurrentDispatches };
+      }
       const webhookSecretInput = typeof body.chiefvoiceWebhookSecret === "string" ? body.chiefvoiceWebhookSecret.trim() : "";
       const clearWebhookSecret = body.clearChiefVoiceWebhookSecret === true;
       const apiKeyInput = typeof body.chiefvoiceApiKey === "string" ? body.chiefvoiceApiKey.trim() : "";
@@ -773,6 +815,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
         defaultFromNumber,
         lateScheduleGraceMinutes,
         callRetry: { maxConsecutiveNoAnswer, initialMinutes, multiplier, maxMinutes },
+        providerLimits,
         unansweredCallEscalation: body.unansweredCallEscalation ?? existingSettings.unansweredCallEscalation ?? "call_care_manager",
         encryptedChiefVoiceWebhookSecret,
         encryptedChiefVoiceApiKey,
@@ -786,7 +829,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     try {
       const organizationId = org(req);
       const existingSettings = await repository.getOrganizationCallSettings(organizationId);
-      await repository.saveOrganizationCallSettings(organizationId, { ...existingSettings, defaultFromNumber: null, lateScheduleGraceMinutes: null, callRetry: null, unansweredCallEscalation: "call_care_manager", encryptedChiefVoiceWebhookSecret: null, encryptedChiefVoiceApiKey: null });
+      await repository.saveOrganizationCallSettings(organizationId, { ...existingSettings, defaultFromNumber: null, lateScheduleGraceMinutes: null, callRetry: null, providerLimits: null, unansweredCallEscalation: "call_care_manager", encryptedChiefVoiceWebhookSecret: null, encryptedChiefVoiceApiKey: null });
       res.json(await getEffectiveCallingSettings(organizationId));
     } catch (error) { fail(res, error); }
   });

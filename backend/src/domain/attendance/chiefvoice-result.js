@@ -20,6 +20,8 @@ async function processChiefVoiceResult({ event, repository, queue }) {
       rawEvent: { event: event.eventType, status: event.status, EndTime: event.endedAt },
     });
     if (!attempt) throw Object.assign(new Error("Call attempt not found"), { status: 404, safeCode: "call_not_found" });
+    if (event.callAttemptId && event.callAttemptId !== attempt.id) throw Object.assign(new Error("Webhook call attempt correlation mismatch"), { status: 400, safeCode: "call_attempt_mismatch" });
+    if (provider === "sarvam") await repository.clearSarvamAgentContext(attempt.id);
 
     if (attempt.sessionId) {
       if (attempt.callTargetRole === "care_manager") {
@@ -33,6 +35,12 @@ async function processChiefVoiceResult({ event, repository, queue }) {
             text: event.transcript,
           });
         }
+        if (event.resultInvalid) {
+          await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
+            reason: "sarvam_post_call_result_invalid", callAttemptId: attempt.id,
+          });
+          return { duplicate: false, reviewRequired: true };
+        }
         const result = event.postCallResult || {};
         if (result.stage && result.stage !== attempt.stage) {
           throw new Error("ChiefVoice care-manager result stage does not match the call stage");
@@ -40,17 +48,25 @@ async function processChiefVoiceResult({ event, repository, queue }) {
         await repository.saveCallOutcome(attempt.id, {
           ...result,
           careManagerAttendanceConfirmed: result.attendance_confirmed === true
-            && result.outcome === "attendance_confirmed",
+            || result.outcome === "attendance_confirmed",
           careManagerReportedAt: result.reported_at || null,
           careManagerCallbackAt: result.callback_at ?? result.requestedCallbackAt ?? result.requested_callback_at ?? null,
         });
         await queue.enqueue("process_call_result", { callAttemptId: attempt.id }, {
           idempotencyKey: `call-result:${attempt.id}`, client,
         });
-        await queue.enqueue("sync_chiefvoice_artifacts", { callAttemptId: attempt.id, pollCount: 0 }, {
-          idempotencyKey: `chiefvoice-artifacts:${attempt.id}:0`, client,
-          runAt: new Date(Date.now() + 10_000),
-        });
+        if (provider === "chiefvoice") {
+          await queue.enqueue("sync_chiefvoice_artifacts", { callAttemptId: attempt.id, pollCount: 0 }, {
+            idempotencyKey: `chiefvoice-artifacts:${attempt.id}:0`, client,
+            runAt: new Date(Date.now() + 10_000),
+          });
+        }
+        if (provider === "sarvam" && event.interactionId) {
+          await queue.enqueue("sync_sarvam_artifacts", { callAttemptId: attempt.id, pollCount: 0 }, {
+            idempotencyKey: `sarvam-artifacts:${attempt.id}:0`, client,
+            runAt: new Date(Date.now() + 10_000),
+          });
+        }
         return { duplicate: false, careManagerAttempt: true };
       }
       const session = await repository.getAttendanceSession(attempt.sessionId);
@@ -104,6 +120,12 @@ async function processChiefVoiceResult({ event, repository, queue }) {
           runAt: new Date(Date.now() + 10_000),
         });
       }
+      if (provider === "sarvam" && event.interactionId) {
+        await queue.enqueue("sync_sarvam_artifacts", { callAttemptId: attempt.id, pollCount: 0 }, {
+          idempotencyKey: `sarvam-artifacts:${attempt.id}:0`, client,
+          runAt: new Date(Date.now() + 10_000),
+        });
+      }
     }
     return { duplicate: false };
   });
@@ -130,6 +152,8 @@ async function processChiefVoiceFailure({ event, repository, queue }) {
       rawEvent: { event: event.eventType, status: event.status, EndTime: event.endedAt },
     });
     if (!attempt) throw Object.assign(new Error("Call attempt not found"), { status: 404, safeCode: "call_not_found" });
+    if (event.callAttemptId && event.callAttemptId !== attempt.id) throw Object.assign(new Error("Webhook call attempt correlation mismatch"), { status: 400, safeCode: "call_attempt_mismatch" });
+    if (provider === "sarvam") await repository.clearSarvamAgentContext(attempt.id);
 
     const noAnswer = isNoAnswerFailureCode(event.failure.code)
       || (event.eventType === "call.post_call.failed" && !attempt.answeredAt);

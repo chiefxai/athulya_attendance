@@ -49,8 +49,8 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
     retry: config.callRetry,
     capacity: config.callCapacity,
     additionalHandlers: {
-      sync_athulya_schedules: createAthulyaScheduleSyncHandler({ repository, queue, scheduleCall: eventBridge?.scheduleCall }),
-      scheduled_maintenance: createScheduledMaintenanceHandler({ repository, queue, callRetry: config.callRetry }),
+      sync_athulya_schedules: createAthulyaScheduleSyncHandler({ repository, queue }),
+      scheduled_maintenance: createScheduledMaintenanceHandler({ repository, queue, callRetry: config.callRetry, scheduleClient: eventBridge }),
     },
   });
   const callDispatcher = process.env.CALL_TASK_TARGET_URL ? createCloudTasksDispatcher() : null;

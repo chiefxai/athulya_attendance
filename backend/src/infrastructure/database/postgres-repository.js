@@ -1522,6 +1522,33 @@ class PostgresRepository {
   async setSarvamAgentVariables(callAttemptId, variables) {
     await this.pool.query("UPDATE attendance_call_attempts SET sarvam_agent_variables=$2::jsonb,updated_at=NOW() WHERE id=$1", [callAttemptId, JSON.stringify(variables)]);
   }
+  async clearSarvamAgentContext(callAttemptId) {
+    await this.pool.query(
+      "UPDATE attendance_call_attempts SET sarvam_agent_variables=NULL,target_phone_e164=NULL,updated_at=NOW() WHERE id=$1 AND provider='sarvam'",
+      [callAttemptId],
+    );
+  }
+  async setSarvamInteractionId(callAttemptId, interactionId) {
+    await this.pool.query("UPDATE attendance_call_attempts SET sarvam_interaction_id=$2,updated_at=NOW() WHERE id=$1", [callAttemptId, interactionId]);
+  }
+  async markSarvamRecordingAttempt(callAttemptId, error = null) {
+    await this.pool.query(
+      `UPDATE attendance_call_attempts SET sarvam_recording_attempts=sarvam_recording_attempts+1,
+       sarvam_recording_last_error=$2,updated_at=NOW() WHERE id=$1`,
+      [callAttemptId, error ? String(error.message || error).slice(0, 500) : null],
+    );
+  }
+  async purgeExpiredTranscripts(limit = 500) {
+    const result = await this.pool.query(
+      `WITH expired AS (
+         SELECT id FROM attendance_transcripts
+         WHERE retention_expires_at IS NOT NULL AND retention_expires_at<=NOW()
+         ORDER BY retention_expires_at FOR UPDATE SKIP LOCKED LIMIT $1
+       )
+       DELETE FROM attendance_transcripts t USING expired e WHERE t.id=e.id RETURNING t.id`, [limit],
+    );
+    return result.rowCount;
+  }
   async getSarvamCallContextForPhone(phoneNumber) {
     const result = await this.pool.query(
       `SELECT a.id AS attempt_id,a.sarvam_agent_variables
@@ -1546,6 +1573,8 @@ class PostgresRepository {
       provider: row.provider, status: row.status, scheduledAt: row.scheduled_at, answeredAt: row.answered_at, endedAt: row.ended_at,
       consecutiveNoAnswerBefore: row.consecutive_no_answer_before || 0, recordingUrl: row.recording_url,
       recordingObjectKey: row.recording_object_key, recordingContentType: row.recording_content_type,
+      sarvamInteractionId: row.sarvam_interaction_id || null,
+      sarvamRecordingAttempts: row.sarvam_recording_attempts || 0,
       failure: json(row.raw_provider_event)?.failure || null,
       outcome: json(row.outcome), durationSeconds: row.duration_seconds };
   }
@@ -1572,29 +1601,85 @@ class PostgresRepository {
     const r = await this.pool.query("UPDATE attendance_call_attempts SET status='placing',updated_at=NOW() WHERE id=$1 AND status='scheduled' RETURNING id", [id]);
     return r.rowCount === 1;
   }
-  async reserveOutboundCallSlot({ callAttemptId, organizationId, maxConcurrentCalls, ttlMinutes = 180 }) {
+  async reserveOutboundCallSlot({ callAttemptId, organizationId, maxConcurrentCalls, maxConcurrentDispatches = 4, maxCallsPerSecond = 0.25, providerKey = "sarvam", ttlMinutes = 180 }) {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      // One transaction-scoped lock serializes capacity checks across replicas.
-      await client.query("SELECT pg_advisory_xact_lock($1)", [741928461]);
+      // A provider-scoped transaction lock serializes capacity checks across
+      // replicas without coupling separate provider accounts to one quota.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [providerKey]);
       await client.query("DELETE FROM outbound_call_slots WHERE expires_at <= NOW()");
-      const existing = await client.query("SELECT 1 FROM outbound_call_slots WHERE call_attempt_id=$1", [callAttemptId]);
-      if (existing.rowCount) { await client.query("COMMIT"); return true; }
-      const count = await client.query("SELECT COUNT(*)::int AS active FROM outbound_call_slots");
+      await client.query("DELETE FROM provider_dispatch_leases WHERE expires_at <= NOW()");
+      const existing = await client.query("SELECT 1 FROM outbound_call_slots WHERE call_attempt_id=$1 AND provider_key=$2", [callAttemptId, providerKey]);
+      if (existing.rowCount) {
+        await client.query(
+          `INSERT INTO provider_dispatch_leases(call_attempt_id,provider_key,expires_at)
+           VALUES($1,$2,NOW()+INTERVAL '60 seconds') ON CONFLICT(call_attempt_id) DO UPDATE
+           SET provider_key=EXCLUDED.provider_key,expires_at=EXCLUDED.expires_at`, [callAttemptId, providerKey],
+        );
+        await client.query("COMMIT");
+        return true;
+      }
+      const count = await client.query("SELECT COUNT(*)::int AS active FROM outbound_call_slots WHERE provider_key=$1", [providerKey]);
       if (count.rows[0].active >= maxConcurrentCalls) { await client.query("COMMIT"); return false; }
+      const dispatches = await client.query("SELECT COUNT(*)::int AS active FROM provider_dispatch_leases WHERE provider_key=$1 AND expires_at>NOW()", [providerKey]);
+      if (dispatches.rows[0].active >= maxConcurrentDispatches) {
+        await client.query("COMMIT");
+        return { reserved: false, reason: "dispatch_capacity", retryAfterMs: 2_000 };
+      }
+      const rate = Number(maxCallsPerSecond);
+      if (Number.isFinite(rate) && rate > 0) {
+        await client.query(
+          `INSERT INTO provider_dispatch_buckets(provider_key,available_tokens,updated_at)
+           VALUES($1,1,NOW()) ON CONFLICT(provider_key) DO NOTHING`, [providerKey],
+        );
+        const bucket = await client.query(
+          `SELECT available_tokens,EXTRACT(EPOCH FROM (NOW()-updated_at))::float8 AS elapsed_seconds
+           FROM provider_dispatch_buckets WHERE provider_key=$1 FOR UPDATE`, [providerKey],
+        );
+        const tokens = Math.min(1, Number(bucket.rows[0].available_tokens) + Math.max(0, Number(bucket.rows[0].elapsed_seconds)) * rate);
+        if (tokens < 1) {
+          const retryAfterMs = Math.ceil(((1 - tokens) / rate) * 1000);
+          await client.query(
+            "UPDATE provider_dispatch_buckets SET available_tokens=$2,updated_at=NOW() WHERE provider_key=$1",
+            [providerKey, tokens],
+          );
+          await client.query("COMMIT");
+          return { reserved: false, retryAfterMs };
+        }
+        await client.query(
+          "UPDATE provider_dispatch_buckets SET available_tokens=$2,updated_at=NOW() WHERE provider_key=$1",
+          [providerKey, Math.max(0, tokens - 1)],
+        );
+      }
       await client.query(
-        `INSERT INTO outbound_call_slots(call_attempt_id,organization_id,expires_at)
-         VALUES($1,$2,NOW()+($3 * INTERVAL '1 minute'))`,
-        [callAttemptId, organizationId, ttlMinutes],
+        `INSERT INTO outbound_call_slots(call_attempt_id,organization_id,expires_at,provider_key)
+         VALUES($1,$2,NOW()+($3 * INTERVAL '1 minute'),$4)`,
+        [callAttemptId, organizationId, ttlMinutes, providerKey],
+      );
+      await client.query(
+        `INSERT INTO provider_dispatch_leases(call_attempt_id,provider_key,expires_at)
+         VALUES($1,$2,NOW()+INTERVAL '60 seconds') ON CONFLICT(call_attempt_id) DO UPDATE
+         SET provider_key=EXCLUDED.provider_key,expires_at=EXCLUDED.expires_at`, [callAttemptId, providerKey],
       );
       await client.query("COMMIT");
-      return true;
+      return { reserved: true };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   }
-  async releaseOutboundCallSlot(callAttemptId) {
-    await this.pool.query("DELETE FROM outbound_call_slots WHERE call_attempt_id=$1", [callAttemptId]);
+  async releaseOutboundCallSlot(callAttemptId, client = this.pool) {
+    await client.query("DELETE FROM outbound_call_slots WHERE call_attempt_id=$1", [callAttemptId]);
+  }
+  async releaseProviderDispatchLease(callAttemptId, client = this.pool) {
+    await client.query("DELETE FROM provider_dispatch_leases WHERE call_attempt_id=$1", [callAttemptId]);
+  }
+  async getProviderCallCapacity(providerKey = "sarvam:default") {
+    const result = await this.pool.query(
+      `SELECT
+         (SELECT COUNT(*)::int FROM outbound_call_slots WHERE provider_key=$1 AND expires_at>NOW()) AS active_calls,
+         (SELECT COUNT(*)::int FROM provider_dispatch_leases WHERE provider_key=$1 AND expires_at>NOW()) AS active_dispatches`, [providerKey],
+    );
+    return { activeCalls: result.rows[0]?.active_calls || 0, activeDispatches: result.rows[0]?.active_dispatches || 0 };
   }
   async markCallPlacementFailed(id, reason) {
     await this.pool.query("UPDATE attendance_call_attempts SET status='placement_failed',raw_provider_event=$2::jsonb,updated_at=NOW() WHERE id=$1",
@@ -1648,9 +1733,10 @@ class PostgresRepository {
         };
         await client.query(
           `UPDATE attendance_call_attempts SET status=$2, ended_at=$3, duration_seconds=$4,
-           answered_at=COALESCE(answered_at,$5), recording_url=COALESCE($6,recording_url), raw_provider_event=$7::jsonb, updated_at=NOW()
+           answered_at=COALESCE(answered_at,$5), recording_url=COALESCE($6,recording_url),
+           sarvam_interaction_id=COALESCE($8,sarvam_interaction_id),raw_provider_event=$7::jsonb,updated_at=NOW()
            WHERE id=$1`,
-          [row.id, status, event.endedAt, event.durationSeconds, raw.AnswerTime || null, raw.RecordingUrl || raw.recording_url || null, JSON.stringify(safeProviderEvent)],
+          [row.id, status, event.endedAt, event.durationSeconds, raw.AnswerTime || null, raw.RecordingUrl || raw.recording_url || null, JSON.stringify(safeProviderEvent), event.interactionId || null],
         );
         const terminal = ["completed", "no-answer", "noanswer", "failed", "busy", "canceled", "cancelled"].includes(status.replace(/[ _-]/g, ""));
         if (terminal || raw.EndTime) await client.query("DELETE FROM outbound_call_slots WHERE call_attempt_id=$1", [row.id]);
@@ -1687,9 +1773,11 @@ class PostgresRepository {
 
   async saveTranscript({ organizationId, sessionId, callAttemptId, language, text }) {
     const r = await this.pool.query(
-      `INSERT INTO attendance_transcripts (organization_id,session_id,call_attempt_id,language,transcript)
-       VALUES ($1,$2,$3,$4,$5) ON CONFLICT (call_attempt_id) DO UPDATE SET transcript=EXCLUDED.transcript,language=EXCLUDED.language
-       RETURNING *`, [organizationId, sessionId, callAttemptId, language, text],
+      `INSERT INTO attendance_transcripts (organization_id,session_id,call_attempt_id,language,transcript,retention_expires_at)
+       VALUES ($1,$2,$3,$4,$5,NOW()+($6 * INTERVAL '1 day'))
+       ON CONFLICT (call_attempt_id) DO UPDATE SET transcript=EXCLUDED.transcript,language=EXCLUDED.language,
+         retention_expires_at=EXCLUDED.retention_expires_at
+       RETURNING *`, [organizationId, sessionId, callAttemptId, language, text, Math.min(Math.max(Number(process.env.DATA_RETENTION_DAYS) || 90, 1), 3650)],
     );
     await this.pool.query("UPDATE attendance_call_attempts SET transcript_id=$2,updated_at=NOW() WHERE id=$1", [callAttemptId, r.rows[0].id]);
     return r.rows[0];

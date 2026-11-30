@@ -1,6 +1,6 @@
 "use strict";
 
-const { S3Client, PutObjectCommand, GetObjectCommand } = require("@aws-sdk/client-s3");
+const { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } = require("@aws-sdk/client-s3");
 
 function createS3CompatibleRecordingStore({
   endpoint = process.env.OBJECT_STORAGE_ENDPOINT,
@@ -117,12 +117,22 @@ function createS3CompatibleRecordingStore({
     return Buffer.from(await result.Body.transformToByteArray());
   }
 
+  async function objectExists(key) {
+    try {
+      await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+      return true;
+    } catch (error) {
+      if (error?.$metadata?.httpStatusCode === 404 || error?.name === "NotFound" || error?.name === "NoSuchKey") return false;
+      throw error;
+    }
+  }
+
   async function deleteObject(key) {
     const { DeleteObjectCommand } = require("@aws-sdk/client-s3");
     await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
   }
 
-  return { importProviderRecording, storeCallRecordingBuffer, storeProviderRecordingBuffer, getObjectBuffer, deleteObject, bucket };
+  return { importProviderRecording, storeCallRecordingBuffer, storeProviderRecordingBuffer, getObjectBuffer, objectExists, deleteObject, bucket };
 }
 
 module.exports = {
