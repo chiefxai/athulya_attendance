@@ -494,7 +494,7 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
     }
   }
   service_config {
-    service_account_email           = google_service_account.sarvam_webhook.email
+    service_account_email            = google_service_account.sarvam_webhook.email
     available_memory                 = "512M"
     timeout_seconds                  = 30
     max_instance_count               = 10
@@ -557,7 +557,7 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     }
   }
   service_config {
-    service_account_email           = google_service_account.athulya_sync.email
+    service_account_email            = google_service_account.athulya_sync.email
     available_memory                 = "1Gi"
     timeout_seconds                  = 540
     max_instance_count               = 2

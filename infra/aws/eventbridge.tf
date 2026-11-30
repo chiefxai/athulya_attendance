@@ -217,7 +217,7 @@ data "aws_caller_identity" "current" {}
 resource "aws_iam_role" "scheduler_target" {
   name = "attendance-eventbridge-call-target"
   assume_role_policy = jsonencode({
-    Version   = "2012-10-17"
+    Version = "2012-10-17"
     Statement = [{
       Effect    = "Allow"
       Principal = { Service = "scheduler.amazonaws.com" }
@@ -245,7 +245,7 @@ resource "aws_iam_role_policy" "scheduler_target" {
 resource "aws_iam_role" "schedule_manager" {
   name = "attendance-eventbridge-schedule-manager"
   assume_role_policy = jsonencode({
-    Version = "2012-10-17"
+    Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }]
   })
 }
