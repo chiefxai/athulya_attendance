@@ -132,7 +132,7 @@ resource "aws_cloudwatch_event_target" "attendance_tick" {
 resource "aws_iam_role" "worker_bridge" {
   name = "attendance-sqs-worker-bridge"
   assume_role_policy = jsonencode({
-    Version = "2012-10-17"
+    Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }]
   })
 }
@@ -143,8 +143,8 @@ resource "aws_iam_role_policy" "worker_bridge" {
     Version = "2012-10-17"
     Statement = [
       {
-        Effect = "Allow"
-        Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"]
+        Effect   = "Allow"
+        Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"]
         Resource = aws_sqs_queue.worker_wake.arn
       },
       {
@@ -182,11 +182,11 @@ resource "aws_lambda_function" "worker_bridge" {
 }
 
 resource "aws_lambda_event_source_mapping" "worker_wake" {
-  event_source_arn                   = aws_sqs_queue.worker_wake.arn
-  function_name                      = aws_lambda_function.worker_bridge.arn
-  enabled                            = true
-  batch_size                         = 1
-  function_response_types            = ["ReportBatchItemFailures"]
+  event_source_arn        = aws_sqs_queue.worker_wake.arn
+  function_name           = aws_lambda_function.worker_bridge.arn
+  enabled                 = true
+  batch_size              = 1
+  function_response_types = ["ReportBatchItemFailures"]
   scaling_config { maximum_concurrency = 5 }
 }
 
@@ -217,7 +217,7 @@ data "aws_caller_identity" "current" {}
 resource "aws_iam_role" "scheduler_target" {
   name = "attendance-eventbridge-call-target"
   assume_role_policy = jsonencode({
-    Version = "2012-10-17"
+    Version   = "2012-10-17"
     Statement = [{
       Effect    = "Allow"
       Principal = { Service = "scheduler.amazonaws.com" }
@@ -261,9 +261,9 @@ resource "aws_iam_role_policy" "schedule_manager" {
         Resource = "arn:aws:scheduler:${var.aws_region}:${data.aws_caller_identity.current.account_id}:schedule/${aws_scheduler_schedule_group.call_jobs.name}/*"
       },
       {
-        Effect   = "Allow"
-        Action   = ["iam:PassRole"]
-        Resource = aws_iam_role.scheduler_target.arn
+        Effect    = "Allow"
+        Action    = ["iam:PassRole"]
+        Resource  = aws_iam_role.scheduler_target.arn
         Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } }
       },
       {
@@ -292,9 +292,9 @@ resource "aws_lambda_function" "schedule_manager" {
   reserved_concurrent_executions = 5
   environment {
     variables = {
-      SCHEDULE_MANAGER_TOKEN   = var.schedule_manager_token
-      SCHEDULE_GROUP           = aws_scheduler_schedule_group.call_jobs.name
-      WAKE_QUEUE_ARN           = aws_sqs_queue.worker_wake.arn
+      SCHEDULE_MANAGER_TOKEN    = var.schedule_manager_token
+      SCHEDULE_GROUP            = aws_scheduler_schedule_group.call_jobs.name
+      WAKE_QUEUE_ARN            = aws_sqs_queue.worker_wake.arn
       SCHEDULE_DELIVERY_DLQ_ARN = aws_sqs_queue.schedule_delivery_dlq.arn
       SCHEDULER_TARGET_ROLE_ARN = aws_iam_role.scheduler_target.arn
     }
