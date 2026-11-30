@@ -490,7 +490,9 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   });
 
   return <Stack spacing={{ xs: 1.5, md: 1.75 }} sx={{ height: { xs: "auto", md: "calc(100dvh - 152px)" }, minHeight: { xs: 0, md: 440 }, pb: { xs: 1, md: 0 } }}>
-    <PageHeader title="Attendance" actions={<Stack direction="row" spacing={1} alignItems="center" sx={{ width: { xs: "100%", sm: "auto" } }}>
+    <PageHeader title="Attendance" titleActions={<Button size="small" variant="outlined" startIcon={<SyncRoundedIcon />} aria-label="Resync schedules for selected date" disabled={scheduleSync.isPending || Boolean(activeScheduleSync)} onClick={() => scheduleSync.mutate()} sx={{ minHeight: 40, flexShrink: 0 }}>
+      {scheduleSync.isPending ? "Starting…" : activeScheduleSync ? "Syncing…" : "Refresh"}
+    </Button>} actions={<Stack direction="row" spacing={1} alignItems="center" sx={{ width: { xs: "100%", sm: "auto" } }}>
       <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value || todayInIndia())} InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 }, flex: { xs: 1, sm: "initial" } }} />
       <Button size="small" onClick={() => setSelectedDate(todayInIndia())} disabled={selectedDate === todayInIndia()}>Today</Button>
     </Stack>} />
@@ -504,14 +506,6 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       {schedules.isLoading && <LinearProgress />}
       {schedules.isError && <Alert severity="error" sx={{ m: 2 }}>Scheduled duties could not be loaded.</Alert>}
       {attendance.isError && <Alert severity="warning" sx={{ m: 2 }}>Attendance updates could not be loaded.</Alert>}
-      <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ xs: "stretch", sm: "center" }} sx={{ p: { xs: 1.25, sm: 2 }, borderBottom: "1px solid #e8edf3", flexShrink: 0 }}>
-        <Stack direction="row" spacing={1} alignItems="center" justifyContent="flex-start" flexWrap="wrap" useFlexGap sx={{ width: "100%" }}>
-          <Chip label={schedulesData.length.toLocaleString() + " patient schedules"} variant="outlined" />
-          <Button size="small" variant="outlined" startIcon={<SyncRoundedIcon />} aria-label="Resync schedules for selected date" disabled={scheduleSync.isPending || Boolean(activeScheduleSync)} onClick={() => scheduleSync.mutate()}>
-            {scheduleSync.isPending ? "Starting…" : activeScheduleSync ? "Syncing…" : "Refresh"}
-          </Button>
-        </Stack>
-      </Stack>
       {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 1.5, sm: 2 }, mt: 1, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
       {isMobile && <Stack spacing={1} sx={{ p: 1.25 }}>
         {pageRows.map(({ schedule, localTasks, status }) => {

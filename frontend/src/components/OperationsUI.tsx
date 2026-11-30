@@ -11,7 +11,7 @@ export function DemoDataNotice({ children = "Illustrative preview data — live 
 
 export const PageHeaderTargetContext = createContext<HTMLElement | null>(null);
 
-export function PageHeader({ title, actions, showOutboundOnly = false }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode; showOutboundOnly?: boolean }) {
+export function PageHeader({ title, actions, titleActions, showOutboundOnly = false }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode; titleActions?: ReactNode; showOutboundOnly?: boolean }) {
   const target = useContext(PageHeaderTargetContext);
   if (!target) return null;
   return createPortal(
@@ -19,6 +19,7 @@ export function PageHeader({ title, actions, showOutboundOnly = false }: { eyebr
       <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0, flex: 1, flexWrap: "wrap" }}>
         <Typography variant="h5" sx={{ fontWeight: 750 }} noWrap>{title}</Typography>
         {showOutboundOnly && <Chip label="Outbound only" size="small" sx={{ bgcolor: "#edf6f2", color: "#246b59", fontWeight: 650 }} />}
+        {titleActions}
       </Stack>
       {actions && <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ width: { xs: "100%", sm: "auto" }, justifyContent: { xs: "flex-start", sm: "flex-end" }, flexShrink: 0 }}>{actions}</Stack>}
     </Stack>,
