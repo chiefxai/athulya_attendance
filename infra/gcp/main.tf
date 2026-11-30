@@ -53,7 +53,7 @@ variable "api_secret_env" {
 }
 variable "worker_secret_env" {
   type        = map(string)
-  description = "Environment variable name to Secret Manager secret ID. Include DATABASE_URL, SARVAM_API_KEY, CALL_TASK_SHARED_SECRET, and any configured integration/storage secrets used by the worker."
+  description = "Environment variable name to Secret Manager secret ID. Include DATABASE_URL, EVENTBRIDGE_SCHEDULER_TOKEN, SARVAM_API_KEY, CALL_TASK_SHARED_SECRET, and any configured integration/storage secrets used by the worker."
 }
 variable "sarvam_org_id" { type = string }
 variable "sarvam_workspace_id" { type = string }
@@ -90,6 +90,7 @@ locals {
   api_gateway_spec = templatefile("${path.module}/openapi.yaml.template", {
     api_gateway_host = local.api_gateway_host
     api_backend_url  = google_cloud_run_v2_service.api.uri
+    worker_backend_url = google_cloud_run_v2_service.worker.uri
     sarvam_function_url = google_cloudfunctions2_function.sarvam_webhook.service_config[0].uri
   })
   call_task_url = "${google_cloud_run_v2_service.api.uri}/api/call-service/internal/tasks/place-call"
@@ -617,19 +618,23 @@ resource "google_cloud_run_v2_service" "api" {
   depends_on = [google_project_service.required, google_compute_instance.postgres]
 }
 
-resource "google_cloud_run_v2_worker_pool" "worker" {
+resource "google_cloud_run_v2_service" "worker" {
   name         = "attendance-worker"
   location     = var.region
   project      = var.project_id
-  launch_stage = "GA"
-  scaling {
-    manual_instance_count = 1
-  }
+  ingress      = "INGRESS_TRAFFIC_ALL"
   template {
+    timeout                          = "110s"
+    max_instance_request_concurrency = 1
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 5
+    }
     service_account = google_service_account.worker.email
     containers {
       image   = var.worker_image
-      command = ["node", "src/workers/start-worker.js"]
+      command = ["node", "src/workers/http-worker.js"]
+      ports { container_port = 8080 }
       env {
         name  = "GOOGLE_CLOUD_PROJECT"
         value = var.project_id
@@ -641,6 +646,10 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
       env {
         name  = "PG_POOL_MAX"
         value = "5"
+      }
+      env {
+        name  = "WORKER_BATCH_SIZE"
+        value = "10"
       }
       env {
         name  = "OBJECT_STORAGE_ENDPOINT"
@@ -736,6 +745,13 @@ resource "google_cloud_run_v2_worker_pool" "worker" {
   depends_on = [google_project_service.required, google_compute_instance.postgres]
 }
 
+resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker" {
+  name     = google_cloud_run_v2_service.worker.name
+  location = google_cloud_run_v2_service.worker.location
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.api_gateway.email}"
+}
+
 resource "google_cloud_run_v2_service" "frontend" {
   name     = "attendance-frontend"
   location = var.region
@@ -779,7 +795,7 @@ resource "google_api_gateway_api" "attendance" {
 resource "google_api_gateway_api_config" "attendance" {
   provider      = google-beta
   api           = google_api_gateway_api.attendance.api_id
-  api_config_id = "attendance-config"
+  api_config_id = "attendance-${substr(sha256(local.api_gateway_spec), 0, 8)}"
   project       = var.project_id
   gateway_config {
     backend_config { google_service_account = google_service_account.api_gateway.email }
@@ -794,6 +810,7 @@ resource "google_api_gateway_api_config" "attendance" {
   depends_on = [
     google_cloud_run_v2_service_iam_member.gateway_invokes_api,
     google_cloud_run_v2_service_iam_member.gateway_invokes_sarvam_webhook,
+    google_cloud_run_v2_service_iam_member.gateway_invokes_worker,
   ]
 }
 
