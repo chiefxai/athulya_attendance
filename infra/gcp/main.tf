@@ -153,12 +153,12 @@ variable "sarvam_webhook_min_instances" {
 }
 
 locals {
-  postgres_private_ip  = google_compute_address.postgres.address
-  api_gateway_host     = "${var.api_gateway_api_id}.apigateway.${var.project_id}.cloud.goog"
+  postgres_private_ip = google_compute_address.postgres.address
+  api_gateway_host    = "${var.api_gateway_api_id}.apigateway.${var.project_id}.cloud.goog"
   api_gateway_spec = templatefile("${path.module}/openapi.yaml.template", {
-    api_gateway_host = local.api_gateway_host
-    api_backend_url  = google_cloud_run_v2_service.api.uri
-    worker_backend_url = google_cloud_run_v2_service.worker.uri
+    api_gateway_host    = local.api_gateway_host
+    api_backend_url     = google_cloud_run_v2_service.api.uri
+    worker_backend_url  = google_cloud_run_v2_service.worker.uri
     sarvam_function_url = google_cloudfunctions2_function.sarvam_webhook.service_config[0].uri
   })
   call_task_url = "${google_cloud_run_v2_service.api.uri}/api/call-service/internal/tasks/place-call"
@@ -176,9 +176,9 @@ resource "google_project_service" "required" {
 }
 
 resource "google_project_service_identity" "cloud_tasks" {
-  provider = google-beta
-  project  = var.project_id
-  service  = "cloudtasks.googleapis.com"
+  provider   = google-beta
+  project    = var.project_id
+  service    = "cloudtasks.googleapis.com"
   depends_on = [google_project_service.required]
 }
 
@@ -277,8 +277,8 @@ resource "google_compute_disk" "postgres_boot" {
 }
 
 resource "google_compute_resource_policy" "postgres_snapshots" {
-  name   = "attendance-postgres-daily-snapshots"
-  region = var.region
+  name       = "attendance-postgres-daily-snapshots"
+  region     = var.region
   depends_on = [google_project_service.required]
   snapshot_schedule_policy {
     schedule {
@@ -323,21 +323,21 @@ resource "google_compute_instance" "postgres" {
     auto_delete = false
   }
   network_interface {
-    subnetwork         = google_compute_subnetwork.postgres.id
-    network_ip         = google_compute_address.postgres.address
-    stack_type         = "IPV4_ONLY"
+    subnetwork = google_compute_subnetwork.postgres.id
+    network_ip = google_compute_address.postgres.address
+    stack_type = "IPV4_ONLY"
   }
   service_account {
     email  = google_service_account.postgres_vm.email
     scopes = ["https://www.googleapis.com/auth/cloud-platform"]
   }
   metadata_startup_script = templatefile("${path.module}/postgres-startup.sh.tftpl", {
-    project_id                 = var.project_id
+    project_id                  = var.project_id
     database_password_secret_id = var.database_password_secret_id
-    database_name              = var.database_name
-    database_user              = var.database_user
+    database_name               = var.database_name
+    database_user               = var.database_user
   })
-  metadata = { enable-oslogin = "TRUE" }
+  metadata            = { enable-oslogin = "TRUE" }
   deletion_protection = true
   depends_on = [
     google_project_service.required,
@@ -357,7 +357,7 @@ resource "google_storage_bucket" "recordings" {
     action { type = "Delete" }
     condition { age = var.recording_retention_days }
   }
-  depends_on                  = [google_project_service.required]
+  depends_on = [google_project_service.required]
 }
 
 resource "google_service_account" "api_gateway" {
@@ -494,14 +494,14 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
     }
   }
   service_config {
-    service_account_email            = google_service_account.sarvam_webhook.email
-    available_memory                  = "512M"
-    timeout_seconds                   = 30
-    max_instance_count                = 10
-    min_instance_count                = var.sarvam_webhook_min_instances
-    max_instance_request_concurrency  = 1
-    ingress_settings                  = "ALLOW_ALL"
-    all_traffic_on_latest_revision    = true
+    service_account_email           = google_service_account.sarvam_webhook.email
+    available_memory                 = "512M"
+    timeout_seconds                  = 30
+    max_instance_count               = 10
+    min_instance_count               = var.sarvam_webhook_min_instances
+    max_instance_request_concurrency = 1
+    ingress_settings                 = "ALLOW_ALL"
+    all_traffic_on_latest_revision   = true
     direct_vpc_network_interface {
       network    = google_compute_network.postgres.name
       subnetwork = google_compute_subnetwork.postgres.name
@@ -557,13 +557,13 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     }
   }
   service_config {
-    service_account_email            = google_service_account.athulya_sync.email
-    available_memory                  = "1Gi"
-    timeout_seconds                   = 540
-    max_instance_count                = 2
-    min_instance_count                = 0
-    max_instance_request_concurrency  = 1
-    ingress_settings                  = "ALLOW_ALL"
+    service_account_email           = google_service_account.athulya_sync.email
+    available_memory                 = "1Gi"
+    timeout_seconds                  = 540
+    max_instance_count               = 2
+    min_instance_count               = 0
+    max_instance_request_concurrency = 1
+    ingress_settings                 = "ALLOW_ALL"
     environment_variables = {
       NODE_ENV     = "production"
       APP_TIMEZONE = "Asia/Kolkata"
@@ -617,8 +617,8 @@ resource "google_cloud_scheduler_job" "athulya_schedule_sync" {
   region           = var.region
   schedule         = "0 */12 * * *"
   time_zone        = "Asia/Kolkata"
-  attempt_deadline  = "600s"
-  paused            = var.aws_schedule_manager_url == ""
+  attempt_deadline = "600s"
+  paused           = var.aws_schedule_manager_url == ""
   retry_config {
     retry_count          = 3
     max_retry_duration   = "3600s"
@@ -822,10 +822,10 @@ resource "google_cloud_run_v2_service" "api" {
 }
 
 resource "google_cloud_run_v2_service" "worker" {
-  name         = "attendance-worker"
-  location     = var.region
-  project      = var.project_id
-  ingress      = "INGRESS_TRAFFIC_ALL"
+  name     = "attendance-worker"
+  location = var.region
+  project  = var.project_id
+  ingress  = "INGRESS_TRAFFIC_ALL"
   template {
     timeout                          = "110s"
     max_instance_request_concurrency = 1
@@ -991,7 +991,7 @@ resource "google_monitoring_alert_policy" "service_5xx" {
   conditions {
     display_name = "HTTP 5xx rate above zero"
     condition_threshold {
-      filter = "metric.type=\"run.googleapis.com/request_count\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${each.value}\" AND metric.labels.response_code_class=\"5xx\""
+      filter          = "metric.type=\"run.googleapis.com/request_count\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${each.value}\" AND metric.labels.response_code_class=\"5xx\""
       comparison      = "COMPARISON_GT"
       threshold_value = 0
       duration        = "60s"
