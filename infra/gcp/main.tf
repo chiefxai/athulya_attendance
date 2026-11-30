@@ -46,6 +46,15 @@ variable "database_password_secret_id" {
 variable "api_image" { type = string }
 variable "worker_image" { type = string }
 variable "frontend_image" { type = string }
+variable "aws_schedule_manager_url" {
+  type        = string
+  default     = ""
+  description = "AWS Lambda Function URL output used to create one-time EventBridge Scheduler call schedules."
+  validation {
+    condition     = var.aws_schedule_manager_url == "" || startswith(var.aws_schedule_manager_url, "https://")
+    error_message = "aws_schedule_manager_url must be an HTTPS URL when configured."
+  }
+}
 variable "default_organization_id" { type = string }
 variable "api_secret_env" {
   type        = map(string)
@@ -100,7 +109,7 @@ resource "google_project_service" "required" {
   for_each = toset([
     "apigateway.googleapis.com", "artifactregistry.googleapis.com", "cloudresourcemanager.googleapis.com",
     "cloudbuild.googleapis.com", "cloudfunctions.googleapis.com", "cloudtasks.googleapis.com", "eventarc.googleapis.com",
-    "iam.googleapis.com", "iamcredentials.googleapis.com", "run.googleapis.com", "servicemanagement.googleapis.com", "servicecontrol.googleapis.com",
+    "iam.googleapis.com", "iamcredentials.googleapis.com", "run.googleapis.com", "cloudscheduler.googleapis.com", "servicemanagement.googleapis.com", "servicecontrol.googleapis.com",
     "compute.googleapis.com", "storage.googleapis.com", "secretmanager.googleapis.com"
   ])
   service            = each.value
@@ -313,6 +322,16 @@ resource "google_service_account" "sarvam_webhook" {
   display_name = "Attendance Sarvam webhook function"
 }
 
+resource "google_service_account" "athulya_sync" {
+  account_id   = "attendance-athulya-sync"
+  display_name = "Attendance scheduled Athulya sync function"
+}
+
+resource "google_service_account" "cloud_scheduler" {
+  account_id   = "attendance-cloud-scheduler"
+  display_name = "Attendance Cloud Scheduler invoker"
+}
+
 resource "google_storage_bucket" "function_source" {
   name                        = "${var.project_id}-attendance-function-source"
   location                    = var.region
@@ -457,6 +476,106 @@ resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_sarvam_webhoo
   location = google_cloudfunctions2_function.sarvam_webhook.location
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.api_gateway.email}"
+}
+
+resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
+  name        = "attendance-athulya-schedule-sync"
+  location    = var.region
+  description = "Fetches Athulya schedules twice daily, upserts them, and creates one-time EventBridge call schedules."
+  build_config {
+    runtime     = "nodejs22"
+    entry_point = "athulyaScheduleSync"
+    source {
+      storage_source {
+        bucket = google_storage_bucket.function_source.name
+        object = google_storage_bucket_object.sarvam_webhook_source.name
+      }
+    }
+  }
+  service_config {
+    service_account_email            = google_service_account.athulya_sync.email
+    available_memory                  = "1Gi"
+    timeout_seconds                   = 540
+    max_instance_count                = 2
+    min_instance_count                = 0
+    max_instance_request_concurrency  = 1
+    ingress_settings                  = "ALLOW_ALL"
+    environment_variables = {
+      NODE_ENV                  = "production"
+      APP_TIMEZONE              = "Asia/Kolkata"
+      AWS_SCHEDULE_MANAGER_URL  = var.aws_schedule_manager_url
+    }
+    dynamic "secret_environment_variables" {
+      for_each = {
+        DATABASE_URL                       = var.worker_secret_env["DATABASE_URL"]
+        ATHULYA_CREDENTIALS_ENCRYPTION_KEY = var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"]
+        EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN = var.worker_secret_env["EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN"]
+      }
+      content {
+        key        = secret_environment_variables.key
+        project_id = var.project_id
+        secret     = secret_environment_variables.value
+        version    = "latest"
+      }
+    }
+    vpc_access {
+      egress = "PRIVATE_RANGES_ONLY"
+      network_interfaces {
+        network    = google_compute_network.postgres.name
+        subnetwork = google_compute_subnetwork.postgres.name
+        tags       = ["attendance-postgres-client"]
+      }
+    }
+  }
+  depends_on = [
+    google_project_service.required,
+    google_storage_bucket_object.sarvam_webhook_source,
+    google_secret_manager_secret_iam_member.athulya_sync_secrets,
+    google_compute_instance.postgres,
+  ]
+}
+
+resource "google_secret_manager_secret_iam_member" "athulya_sync_secrets" {
+  for_each  = toset([var.worker_secret_env["DATABASE_URL"], var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"], var.worker_secret_env["EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN"]])
+  project   = var.project_id
+  secret_id = each.value
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.athulya_sync.email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "scheduler_invokes_athulya_sync" {
+  project  = var.project_id
+  name     = google_cloudfunctions2_function.athulya_schedule_sync.name
+  location = google_cloudfunctions2_function.athulya_schedule_sync.location
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.cloud_scheduler.email}"
+}
+
+resource "google_cloud_scheduler_job" "athulya_schedule_sync" {
+  name             = "attendance-athulya-twice-daily-sync"
+  description      = "Fetch, deduplicate, and persist Athulya schedules; create one-time EventBridge triggers."
+  region           = var.region
+  schedule         = "0 */12 * * *"
+  time_zone        = "Asia/Kolkata"
+  attempt_deadline  = "600s"
+  paused            = var.aws_schedule_manager_url == ""
+  retry_config {
+    retry_count          = 3
+    max_retry_duration   = "3600s"
+    min_backoff_duration = "30s"
+    max_backoff_duration = "300s"
+    max_doublings        = 3
+  }
+  http_target {
+    http_method = "POST"
+    uri         = google_cloudfunctions2_function.athulya_schedule_sync.service_config[0].uri
+    body        = base64encode("{}")
+    oidc_token {
+      service_account_email = google_service_account.cloud_scheduler.email
+      audience              = google_cloudfunctions2_function.athulya_schedule_sync.service_config[0].uri
+    }
+  }
+  depends_on = [google_cloud_run_v2_service_iam_member.scheduler_invokes_athulya_sync]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "cloud_tasks_invokes_api" {
@@ -650,6 +769,10 @@ resource "google_cloud_run_v2_service" "worker" {
       env {
         name  = "WORKER_BATCH_SIZE"
         value = "10"
+      }
+      env {
+        name  = "AWS_SCHEDULE_MANAGER_URL"
+        value = var.aws_schedule_manager_url
       }
       env {
         name  = "OBJECT_STORAGE_ENDPOINT"

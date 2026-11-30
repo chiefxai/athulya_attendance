@@ -17,7 +17,7 @@ async function invokeWorker(record) {
       "x-api-key": API_GATEWAY_KEY,
       "x-eventbridge-token": `Bearer ${SCHEDULER_TOKEN}`,
     },
-    body: JSON.stringify({ eventId: String(event.id || "").slice(0, 128), requestedAt: event.time || null }),
+    body: JSON.stringify({ eventId: String(event.jobId || event.id || "").slice(0, 128), requestedAt: event.time || null }),
     signal: AbortSignal.timeout(105_000),
   });
   if (!response.ok) {

@@ -12,6 +12,7 @@ const {
   createAttendanceBackendClient,
   createCloudTasksDispatcher,
   createAthulyaScheduleSyncHandler,
+  createEventBridgeScheduleClient,
   createAthulyaAttendanceClient,
 } = require("../index");
 const { createScheduledMaintenanceHandler } = require("./scheduled-maintenance");
@@ -35,6 +36,9 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
     },
   });
   const recordings = createS3CompatibleRecordingStore();
+  const eventBridge = process.env.AWS_SCHEDULE_MANAGER_URL
+    ? createEventBridgeScheduleClient()
+    : null;
   const handlers = createAttendanceHandlers({
     repository,
     queue,
@@ -45,7 +49,7 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
     retry: config.callRetry,
     capacity: config.callCapacity,
     additionalHandlers: {
-      sync_athulya_schedules: createAthulyaScheduleSyncHandler({ repository, queue }),
+      sync_athulya_schedules: createAthulyaScheduleSyncHandler({ repository, queue, scheduleCall: eventBridge?.scheduleCall }),
       scheduled_maintenance: createScheduledMaintenanceHandler({ repository, queue, callRetry: config.callRetry }),
     },
   });

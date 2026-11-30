@@ -8,11 +8,16 @@ Attendance automation for scheduled caregiver check-in and check-out calls. The 
 flowchart LR
   UI[Dashboard / Athulya API] --> API[Cloud Run API]
   API --> DB[(PostgreSQL on private GCE VM)]
-  DB --> Worker[Cloud Run Worker Service]
-  EventBridge[AWS EventBridge] --> WakeQueue[Encrypted SQS wake queue]
+  CloudScheduler[GCP Cloud Scheduler<br/>00:00 and 12:00 Asia/Kolkata] --> Sync[Schedule sync Cloud Function]
+  Sync -->|fetch, deduplicate, persist| DB
+  Sync -->|create one-time schedule per due call job| ScheduleManager[AWS schedule-manager Lambda]
+  ScheduleManager --> EventBridge[EventBridge Scheduler<br/>one-time triggers]
+  EventBridge --> WakeQueue[Encrypted SQS wake queue]
+  Recovery[EventBridge recovery rule<br/>every minute] --> WakeQueue
   WakeQueue --> Bridge[AWS Lambda bridge]
-  Bridge --> Gateway
-  Worker --> DB
+  Bridge --> Gateway[Google API Gateway]
+  Gateway --> Worker[Cloud Run Worker Service]
+  DB --> Worker[Cloud Run Worker Service]
   Worker -->|due place-call job| Tasks[Cloud Tasks rate-limited queue]
   Tasks -->|OIDC + task secret| API
   API -->|start outbound call| Sarvam[Sarvam Voice Agents]

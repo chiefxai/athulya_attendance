@@ -306,8 +306,19 @@ class PostgresRepository {
     return rows;
   }
 
+  async hasRecoverableAthulyaSyncRun(organizationId, slotKey) {
+    const { rows } = await this.pool.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM athulya_sync_runs WHERE organization_id=$1 AND filters->>'slot'=$2
+           AND (status='failed' OR (status='running' AND started_at < NOW() - INTERVAL '15 minutes'))
+       ) AS recoverable`, [organizationId, slotKey],
+    );
+    return rows[0]?.recoverable === true;
+  }
+
   async enqueueScheduledAthulyaSync({ organizationId, slotKey, slotAt, filters = {}, scope = "all", scopeId = "", client }) {
     if (!client?.query) throw new Error("A database transaction client is required");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))", [organizationId, slotKey]);
     const claimed = await client.query(
       `UPDATE athulya_integration_settings SET last_auto_sync_slot=$2,updated_at=NOW()
        WHERE organization_id=$1 AND auto_sync_enabled=TRUE
@@ -315,7 +326,18 @@ class PostgresRepository {
            SELECT 1 FROM mock_platform_server_settings mock
            WHERE mock.organization_id=athulya_integration_settings.organization_id AND mock.enabled=TRUE
          ))
-         AND auto_sync_enabled_at <= $3 AND (last_auto_sync_slot IS NULL OR last_auto_sync_slot < $2)
+         AND auto_sync_enabled_at <= $3 AND (
+           last_auto_sync_slot IS NULL OR last_auto_sync_slot < $2
+           OR EXISTS (
+             SELECT 1 FROM athulya_sync_runs runs WHERE runs.organization_id=$1
+               AND runs.filters->>'slot'=$2 AND runs.status='failed'
+           )
+           OR EXISTS (
+             SELECT 1 FROM athulya_sync_runs runs WHERE runs.organization_id=$1
+               AND runs.filters->>'slot'=$2 AND runs.status='running'
+               AND runs.started_at < NOW() - INTERVAL '15 minutes'
+           )
+         )
        RETURNING organization_id`, [organizationId, slotKey, slotAt],
     );
     if (!claimed.rowCount) return null;
@@ -337,10 +359,18 @@ class PostgresRepository {
   }
 
   async finishAthulyaSyncRun(id, { status, recordsReceived = 0, recordsUpserted = 0, errorMessage = null }) {
-    await this.pool.query(
-      `UPDATE athulya_sync_runs SET status=$2,records_received=$3,records_upserted=$4,error_message=$5,completed_at=NOW() WHERE id=$1`,
+    const { rows } = await this.pool.query(
+      `UPDATE athulya_sync_runs SET status=$2,records_received=$3,records_upserted=$4,error_message=$5,completed_at=NOW()
+       WHERE id=$1 RETURNING organization_id,filters->>'slot' AS slot`,
       [id, status, recordsReceived, recordsUpserted, errorMessage],
     );
+    if (status === "failed" && rows[0]?.slot) {
+      await this.pool.query(
+        `UPDATE athulya_integration_settings SET last_auto_sync_slot=NULL,updated_at=NOW()
+         WHERE organization_id=$1 AND last_auto_sync_slot=$2`,
+        [rows[0].organization_id, rows[0].slot],
+      );
+    }
   }
 
   async upsertAthulyaSchedules(organizationId, records) {
