@@ -359,32 +359,35 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           const checkIn = caregiverStageProgress(localTasks, "checkIn", schedule.caregivers.length, schedule.date, schedule.startTime);
           const checkOut = caregiverStageProgress(localTasks, "checkOut", schedule.caregivers.length, schedule.date, schedule.endTime);
           return <Card key={schedule.id} variant="outlined" sx={{ p: { xs: 1.5, sm: 1.75 }, borderColor: "#e2e8f0", boxShadow: "none", transition: "border-color .16s ease, box-shadow .16s ease", "&:hover": { borderColor: "#b7c8e6", boxShadow: "0 2px 8px rgba(30, 64, 120, .06)" } }}>
-            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))", xl: "minmax(180px, 1.35fr) minmax(140px, .9fr) repeat(2, minmax(130px, 1fr)) minmax(190px, 1.15fr)" }, gap: { xs: 1.25, sm: 1.5 }, alignItems: "center" }}>
-              <Box sx={{ minWidth: 0 }}>
-                <Typography variant="body1" fontWeight={750} noWrap title={schedule.patient.name || "Patient"}>{schedule.patient.name || "Patient"}</Typography>
-                <Typography variant="caption" color="text.secondary" display="block" noWrap>Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography>
-              </Box>
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", sm: "repeat(2, minmax(0, 1fr))", xl: "minmax(180px, 1.35fr) minmax(140px, .9fr) repeat(2, minmax(130px, 1fr)) minmax(190px, 1.15fr)" }, gap: { xs: 1.25, sm: 1.5 }, alignItems: "center" }}>
+              <Stack direction={{ xs: "column", sm: "row", xl: "column" }} spacing={1} alignItems={{ xs: "flex-start", sm: "center", xl: "flex-start" }} justifyContent="space-between" sx={{ minWidth: 0, gridColumn: { xs: "1 / -1", xl: "auto" } }}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="body1" fontWeight={750} sx={{ overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }} title={schedule.patient.name || "Patient"}>{schedule.patient.name || "Patient"}</Typography>
+                  <Typography variant="caption" color="text.secondary" display="block" noWrap title={`Schedule ${schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"} · UHID ${schedule.patient.uhid || "—"}`}>Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"} · UHID {schedule.patient.uhid || "—"}</Typography>
+                </Box>
+                <StatusChip compact status={status} />
+              </Stack>
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.2 }}>SHIFT</Typography>
                 <Typography variant="body2" fontWeight={700} noWrap>{scheduleClock(schedule.startTime)} – {scheduleClock(schedule.endTime)}</Typography>
                 <Typography variant="caption" color="text.secondary" noWrap>{scheduleDateLabel(schedule.date)}</Typography>
               </Box>
-              {([["Check-in", checkIn], ["Check-out", checkOut]] as const).map(([label, progress]) => <Box key={label} sx={{ minWidth: 0 }}>
-                <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.2 }}>{label.toUpperCase()}</Typography>
-                <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                  <Typography variant="body2" fontWeight={700}>{progress.total ? `${progress.confirmed}/${progress.total} confirmed` : "No caregivers"}</Typography>
-                  {progress.reviewSessionId
-                    ? <Chip size="small" color={progress.status === "escalated" ? "warning" : "error"} label={progress.status === "escalated" ? "Escalation" : "Review"} clickable onClick={() => { setSelectedSchedule(schedule); setReviewFocus({ sessionId: progress.reviewSessionId!, stage: label === "Check-in" ? "check_in" : "check_out" }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
-                    : !["completed", "upcoming"].includes(progress.status) && <StatusChip compact status={progress.status} />}
-                </Stack>
-              </Box>)}
-              <Stack direction="row" spacing={1} alignItems="center" justifyContent={{ sm: "space-between" }} flexWrap="wrap" useFlexGap sx={{ minWidth: 0 }}>
-                <Stack spacing={0.5}>
-                  <Chip size="small" variant="outlined" label={`${schedule.caregivers.length} ${schedule.caregivers.length === 1 ? "caregiver" : "caregivers"}`} sx={{ alignSelf: "flex-start", fontWeight: 650, bgcolor: "#fff" }} />
-                  <StatusChip compact status={status} />
-                </Stack>
+              <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap sx={{ minWidth: 0, order: { xl: 1 } }}>
+                <Typography variant="caption" color="text.secondary" fontWeight={700}>{schedule.caregivers.length} {schedule.caregivers.length === 1 ? "caregiver" : "caregivers"}</Typography>
                 <Button size="small" variant="outlined" onClick={() => setSelectedSchedule(schedule)}>Details</Button>
               </Stack>
+              <Stack direction="row" spacing={1} sx={{ minWidth: 0, gridColumn: { xs: "1 / -1", xl: "auto" }, display: { xs: "grid", xl: "contents" }, gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))" } }}>
+              {([["Check-in", checkIn], ["Check-out", checkOut]] as const).map(([label, progress]) => <Box key={label} sx={{ minWidth: 0, border: { xs: "1px solid #e8edf3", xl: "none" }, borderRadius: { xs: 1.5, xl: 0 }, p: { xs: 1, xl: 0 } }}>
+                  <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.2 }}>{label.toUpperCase()}</Typography>
+                  <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+                    <Typography variant="body2" fontWeight={700}>{progress.total ? `${progress.confirmed}/${progress.total} confirmed` : "No caregivers"}</Typography>
+                    {progress.reviewSessionId
+                      ? <Chip size="small" color={progress.status === "escalated" ? "warning" : "error"} label={progress.status === "escalated" ? "Escalation" : "Review"} clickable onClick={() => { setSelectedSchedule(schedule); setReviewFocus({ sessionId: progress.reviewSessionId!, stage: label === "Check-in" ? "check_in" : "check_out" }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                      : !["completed", "upcoming"].includes(progress.status) && <StatusChip compact status={progress.status} />}
+                  </Stack>
+                </Box>)}
+              </Stack>
+
             </Box>
           </Card>;
         })}
