@@ -293,7 +293,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
   const [selectedDate, setSelectedDate] = useState(todayInIndia);
-  const [hoveredCaregiver, setHoveredCaregiver] = useState<{ scheduleId: string; rowKey: string } | null>(null);
+  const [hoveredCaregiver, setHoveredCaregiver] = useState<{ scheduleId: string; rowKey: string | null } | null>(null);
   const [sortBy, setSortBy] = useState<ScheduleSort>("check_in_descending");
   const [selectedSchedule, setSelectedSchedule] = useState<AthulyaSchedule | null>(null);
   const [reviewFocus, setReviewFocus] = useState<{ sessionId: string; stage: "check_in" | "check_out" } | null>(null);
@@ -495,47 +495,73 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
               return <Fragment key={schedule.id}>
                 {caregiverRows.map((caregiverRow, caregiverIndex) => {
                   const hoverKey = schedule.id + ":" + caregiverRow.key;
+                  const isScheduleHighlighted = hoveredCaregiver?.scheduleId === schedule.id;
+                  const isGroupHover = isScheduleHighlighted && hoveredCaregiver?.rowKey === null;
                   const isCaregiverHovered = hoveredCaregiver?.rowKey === hoverKey;
-                  const isSharedServiceHighlighted = hoveredCaregiver?.scheduleId === schedule.id;
-                  const enterCaregiver = () => setHoveredCaregiver({ scheduleId: schedule.id, rowKey: hoverKey });
-                  const leaveCaregiver = () => setHoveredCaregiver((current) => current?.rowKey === hoverKey ? null : current);
-                  return <TableRow key={caregiverRow.key} hover sx={{
+                  const enterScheduleGroup = () => setHoveredCaregiver({ scheduleId: schedule.id, rowKey: null });
+                  const leaveScheduleGroup = () => setHoveredCaregiver((current) =>
+                    current?.scheduleId === schedule.id && current.rowKey === null ? null : current);
+                  const enterCaregiverRow = () => setHoveredCaregiver({ scheduleId: schedule.id, rowKey: hoverKey });
+                  const leaveCaregiverRow = () => setHoveredCaregiver((current) =>
+                    current?.scheduleId === schedule.id && current.rowKey === hoverKey ? null : current);
+                  const neutralHighlight = "#f1f3f4";
+                  const cellHighlightSx = {
+                    bgcolor: isScheduleHighlighted ? neutralHighlight : undefined,
+                    transition: "background-color .12s ease",
+                  };
+                  const rowHighlightSx = {
+                    bgcolor: isGroupHover || isCaregiverHovered ? neutralHighlight : undefined,
+                    transition: "background-color .12s ease",
+                  };
+                  return <TableRow key={caregiverRow.key} sx={{
                     "& > .MuiTableCell-root": { borderBottom: caregiverIndex === caregiverRows.length - 1 ? "2px solid #d9e2ec" : "1px solid #edf1f5" },
                     bgcolor: caregiverIndex % 2 === 0 ? "#fff" : "#fcfdff",
                   }}>
-                    {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{ minWidth: 190, verticalAlign: "middle" }}>
+                    {caregiverIndex === 0 && <TableCell
+                      rowSpan={caregiverRows.length}
+                      tabIndex={0}
+                      onMouseEnter={enterScheduleGroup}
+                      onMouseLeave={leaveScheduleGroup}
+                      onFocus={enterScheduleGroup}
+                      onBlur={leaveScheduleGroup}
+                      sx={{ minWidth: 190, verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
+                    >
                       <Typography variant="body2" fontWeight={700}>{schedule.patient.name || "—"}</Typography>
                       <Typography variant="caption" color="text.secondary" display="block">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography>
                     </TableCell>}
                     <TableCell
                       tabIndex={0}
-                      onMouseEnter={enterCaregiver}
-                      onMouseLeave={leaveCaregiver}
-                      onFocus={enterCaregiver}
-                      onBlur={leaveCaregiver}
-                      sx={{ minWidth: 185, borderLeft: "2px solid #e5edf6", cursor: "default", bgcolor: isCaregiverHovered ? "#eff5ff" : undefined, "&:focus-visible": { outline: "2px solid #5b7fc0", outlineOffset: -2 } }}
+                      onMouseEnter={enterCaregiverRow}
+                      onMouseLeave={leaveCaregiverRow}
+                      onFocus={enterCaregiverRow}
+                      onBlur={leaveCaregiverRow}
+                      sx={{ minWidth: 185, borderLeft: "2px solid #e5edf6", cursor: "default", ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
                     >
                       <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
-                        <Box aria-hidden="true" sx={{ width: 25, height: 25, flexShrink: 0, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: isCaregiverHovered ? "#d9e7ff" : "#edf2fa", color: "#425b82", fontSize: 10, fontWeight: 750 }}>{caregiverIndex + 1}</Box>
+                        <Box aria-hidden="true" sx={{ width: 25, height: 25, flexShrink: 0, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: isCaregiverHovered ? "#dfe3e8" : "#edf0f2", color: "#425b82", fontSize: 10, fontWeight: 750 }}>{caregiverIndex + 1}</Box>
                         <Box sx={{ minWidth: 0 }}>
                           <Typography variant="body2" fontWeight={650} noWrap>{caregiverRow.caregiver?.name || caregiverRow.employee?.name || (caregiverRow.caregiver || caregiverRow.employee ? "Caregiver" : "No caregiver assigned")}</Typography>
                           {(caregiverRow.caregiver?.id || caregiverRow.employee?.id) && <Typography variant="caption" color="text.secondary" display="block" noWrap>ID {caregiverRow.caregiver?.id || caregiverRow.employee?.id}</Typography>}
                         </Box>
                       </Stack>
                     </TableCell>
-                    {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{
-                      verticalAlign: "middle",
-                      bgcolor: isSharedServiceHighlighted ? "#eaf2ff" : undefined,
-                      transition: "background-color .15s ease",
-                    }}>{schedule.service || "—"}</TableCell>}
-                  <TableCell sx={{ minWidth: 165, bgcolor: isCaregiverHovered ? "#eff5ff" : undefined, transition: "background-color .15s ease" }}>
+                    {caregiverIndex === 0 && <TableCell
+                      rowSpan={caregiverRows.length}
+                      tabIndex={0}
+                      onMouseEnter={enterScheduleGroup}
+                      onMouseLeave={leaveScheduleGroup}
+                      onFocus={enterScheduleGroup}
+                      onBlur={leaveScheduleGroup}
+                      sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
+                    >{schedule.service || "—"}</TableCell>}
+                  <TableCell tabIndex={0} onMouseEnter={enterCaregiverRow} onMouseLeave={leaveCaregiverRow} onFocus={enterCaregiverRow} onBlur={leaveCaregiverRow} sx={{ minWidth: 165, ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}>
                     <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
                   </TableCell>
-                  <TableCell sx={{ minWidth: 165, bgcolor: isCaregiverHovered ? "#eff5ff" : undefined, transition: "background-color .15s ease" }}>
+                  <TableCell tabIndex={0} onMouseEnter={enterCaregiverRow} onMouseLeave={leaveCaregiverRow} onFocus={enterCaregiverRow} onBlur={leaveCaregiverRow} sx={{ minWidth: 165, ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}>
                     <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
                   </TableCell>
-                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{ verticalAlign: "middle" }}><StatusChip compact status={status} /></TableCell>}
-                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} sx={{ verticalAlign: "middle" }}><Button size="small" onClick={() => setSelectedSchedule(schedule)}>Details</Button></TableCell>}
+                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><StatusChip compact status={status} /></TableCell>}
+                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><Button size="small" onClick={() => setSelectedSchedule(schedule)}>Details</Button></TableCell>}
                 </TableRow>;})}
               </Fragment>;
             })}
