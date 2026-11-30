@@ -25,6 +25,14 @@ variable "scheduler_token" {
   type      = string
   sensitive = true
 }
+variable "schedule_manager_token" {
+  type      = string
+  sensitive = true
+  validation {
+    condition     = length(var.schedule_manager_token) >= 32
+    error_message = "schedule_manager_token must contain at least 32 characters."
+  }
+}
 
 provider "aws" { region = var.aws_region }
 
@@ -36,6 +44,12 @@ data "archive_file" "worker_bridge" {
   type        = "zip"
   source_file = "${path.module}/../../backend/src/aws/sqs-worker.js"
   output_path = "${path.module}/.terraform/sqs-worker.zip"
+}
+
+data "archive_file" "schedule_manager" {
+  type        = "zip"
+  source_file = "${path.module}/schedule_manager.py"
+  output_path = "${path.module}/.terraform/schedule-manager.zip"
 }
 
 resource "aws_cloudwatch_event_rule" "attendance_tick" {
@@ -170,6 +184,104 @@ resource "aws_lambda_event_source_mapping" "worker_wake" {
   scaling_config { maximum_concurrency = 5 }
 }
 
+resource "aws_scheduler_schedule_group" "call_jobs" {
+  name = "attendance-call-jobs"
+}
+
+data "aws_caller_identity" "current" {}
+
+resource "aws_iam_role" "scheduler_target" {
+  name = "attendance-eventbridge-call-target"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "scheduler.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+        ArnLike      = { "aws:SourceArn" = "arn:aws:scheduler:${var.aws_region}:${data.aws_caller_identity.current.account_id}:schedule/${aws_scheduler_schedule_group.call_jobs.name}/*" }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "scheduler_target" {
+  role = aws_iam_role.scheduler_target.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["sqs:SendMessage"]
+      Resource = aws_sqs_queue.worker_wake.arn
+    }]
+  })
+}
+
+resource "aws_iam_role" "schedule_manager" {
+  name = "attendance-eventbridge-schedule-manager"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{ Effect = "Allow", Principal = { Service = "lambda.amazonaws.com" }, Action = "sts:AssumeRole" }]
+  })
+}
+
+resource "aws_iam_role_policy" "schedule_manager" {
+  role = aws_iam_role.schedule_manager.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["scheduler:CreateSchedule", "scheduler:UpdateSchedule"]
+        Resource = "arn:aws:scheduler:${var.aws_region}:${data.aws_caller_identity.current.account_id}:schedule/${aws_scheduler_schedule_group.call_jobs.name}/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["iam:PassRole"]
+        Resource = aws_iam_role.scheduler_target.arn
+        Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "arn:aws:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/attendance-eventbridge-schedule-manager:*"
+      }
+    ]
+  })
+}
+
+resource "aws_cloudwatch_log_group" "schedule_manager" {
+  name              = "/aws/lambda/attendance-eventbridge-schedule-manager"
+  retention_in_days = 30
+}
+
+resource "aws_lambda_function" "schedule_manager" {
+  function_name                  = "attendance-eventbridge-schedule-manager"
+  role                           = aws_iam_role.schedule_manager.arn
+  runtime                        = "python3.13"
+  handler                        = "schedule_manager.handler"
+  filename                       = data.archive_file.schedule_manager.output_path
+  source_code_hash               = data.archive_file.schedule_manager.output_base64sha256
+  memory_size                    = 256
+  timeout                        = 15
+  reserved_concurrent_executions = 5
+  environment {
+    variables = {
+      SCHEDULE_MANAGER_TOKEN   = var.schedule_manager_token
+      SCHEDULE_GROUP           = aws_scheduler_schedule_group.call_jobs.name
+      WAKE_QUEUE_ARN           = aws_sqs_queue.worker_wake.arn
+      SCHEDULER_TARGET_ROLE_ARN = aws_iam_role.scheduler_target.arn
+    }
+  }
+  depends_on = [aws_cloudwatch_log_group.schedule_manager]
+}
+
+resource "aws_lambda_function_url" "schedule_manager" {
+  function_name      = aws_lambda_function.schedule_manager.function_name
+  authorization_type = "NONE"
+}
+
 resource "aws_cloudwatch_metric_alarm" "worker_dlq_messages" {
   alarm_name          = "attendance-worker-dlq-nonempty"
   alarm_description   = "One or more worker wake messages exhausted retries and need inspection."
@@ -187,3 +299,4 @@ output "event_rule_arn" { value = aws_cloudwatch_event_rule.attendance_tick.arn 
 output "worker_queue_url" { value = aws_sqs_queue.worker_wake.url }
 output "worker_dlq_url" { value = aws_sqs_queue.worker_dlq.url }
 output "scheduler_delivery_dlq_url" { value = aws_sqs_queue.scheduler_dlq.url }
+output "schedule_manager_url" { value = aws_lambda_function_url.schedule_manager.function_url }

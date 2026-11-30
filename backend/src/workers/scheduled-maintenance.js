@@ -4,13 +4,17 @@ const { latestDueAthulyaSyncSlot } = require("../infrastructure/integrations/ath
 
 function createScheduledMaintenanceHandler({ repository, queue, callRetry }) {
   return async function scheduledMaintenance() {
-    const organizations = await repository.listAutoSyncAthulyaIntegrations();
+    const organizations = process.env.NODE_ENV === "production" && !process.env.AWS_SCHEDULE_MANAGER_URL
+      ? []
+      : await repository.listAutoSyncAthulyaIntegrations();
     for (const integration of organizations) {
       const slot = latestDueAthulyaSyncSlot(new Date(), {
         timeZone: process.env.APP_TIMEZONE || "Asia/Kolkata",
         enabledAt: integration.autoSyncEnabledAt,
       });
-      if (!slot || (integration.lastAutoSyncSlot && integration.lastAutoSyncSlot >= slot.key)) continue;
+      if (!slot) continue;
+      if (integration.lastAutoSyncSlot && integration.lastAutoSyncSlot >= slot.key
+          && !await repository.hasRecoverableAthulyaSyncRun(integration.organizationId, slot.key)) continue;
       const scope = integration.autoSyncScope || "all";
       const scopeId = String(integration.autoSyncScopeId || "").trim();
       const scheduleDate = slot.key.slice(0, 10);
