@@ -1,25 +1,21 @@
 import { useEffect, useState, type FormEvent } from "react";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Tooltip, Typography } from "@mui/material";
+import { Alert, Button, Card, CardContent, Chip, CircularProgress, Box, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip, Typography } from "@mui/material";
 import LockResetRoundedIcon from "@mui/icons-material/LockResetRounded";
 import { AxiosError } from "axios";
 import { fetchCareManagers, provisionCareManagerAccount, resetCareManagerPassword, setCareManagerActive, type CareManager } from "../api/client";
 import { PageHeader, OperationsTable } from "../components/OperationsUI";
-import { SortByMenu } from "../components/SortByMenu";
 import { formatAppDate, formatAppDateTime } from "../utils/dateTime";
 
-type ManagerSort = "name_ascending" | "name_descending" | "created_newest" | "created_oldest";
-const managerSortOptions = [
-  { value: "name_ascending", label: "Name: A to Z" },
-  { value: "name_descending", label: "Name: Z to A" },
-  { value: "created_newest", label: "Created: newest first" },
-  { value: "created_oldest", label: "Created: oldest first" },
-] as const;
+type ManagerSortKey = "name" | "phone" | "athulyaId" | "status" | "created" | "lastLogin";
+type ManagerSort = `${ManagerSortKey}_${"ascending" | "descending"}`;
 
 const errorMessage = (error: unknown) => error instanceof AxiosError ? error.response?.data?.error || error.message : error instanceof Error ? error.message : "Request failed";
 
 export function CareManagersPage() {
   const client = useQueryClient();
+  const isMobile = useMediaQuery((theme) => theme.breakpoints.down("sm"));
   const query = useQuery({ queryKey: ["care-managers"], queryFn: fetchCareManagers });
   const [passwordTarget, setPasswordTarget] = useState<CareManager | null>(null);
   const [accountTarget, setAccountTarget] = useState<CareManager | null>(null);
@@ -29,15 +25,23 @@ export function CareManagersPage() {
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
   const [sortBy, setSortBy] = useState<ManagerSort>("name_ascending");
+  useEffect(() => { setRowsPerPage(isMobile ? 5 : 25); setPage(0); }, [isMobile]);
   const managers = query.data || [];
+  const activeSortKey = sortBy.replace(/_(ascending|descending)$/, "") as ManagerSortKey;
+  const sortDirection = sortBy.endsWith("ascending") ? "asc" : "desc";
+  const changeSort = (key: ManagerSortKey) => setSortBy((current) => {
+    const direction = current.startsWith(`${key}_`) && current.endsWith("ascending") ? "descending" : "ascending";
+    return `${key}_${direction}` as ManagerSort;
+  });
+  const managerStatus = (manager: CareManager) => !manager.userId ? "Account not provisioned" : manager.active && manager.accountActive === true ? "Active" : "Inactive";
+  const managerName = (manager: CareManager) => manager.name || `Care Manager ${manager.athulyaCareManagerId}`;
   const sortedManagers = [...managers].sort((a, b) => {
-    if (sortBy.startsWith("name_")) {
-      const comparison = (a.name || `Care Manager ${a.athulyaCareManagerId}`).localeCompare(b.name || `Care Manager ${b.athulyaCareManagerId}`, undefined, { sensitivity: "base" });
-      return sortBy === "name_ascending" ? comparison : -comparison;
-    }
-    const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-    const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-    return sortBy === "created_newest" ? dateB - dateA : dateA - dateB;
+    const valueFor = (manager: CareManager) => ({
+      name: managerName(manager), phone: manager.phone || "", athulyaId: manager.athulyaCareManagerId,
+      status: managerStatus(manager), created: manager.createdAt || "", lastLogin: manager.lastLogin || "",
+    })[activeSortKey] || "";
+    const comparison = valueFor(a).localeCompare(valueFor(b), undefined, { numeric: true, sensitivity: "base" });
+    return sortDirection === "asc" ? comparison : -comparison;
   });
   useEffect(() => setPage(0), [managers.length, sortBy]);
   const pageManagers = sortedManagers.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
@@ -73,29 +77,59 @@ export function CareManagersPage() {
   };
 
   return <Stack spacing={{ xs: 1.5, md: 1.75 }} sx={{ height: { xs: "auto", md: "calc(100dvh - 152px)" }, minHeight: { xs: 0, md: 440 }, pb: { xs: 1, md: 0 } }}>
-    <PageHeader eyebrow="ORGANIZATION / CARE MANAGERS" title="Care Managers" description="Manage care manager accounts, integration identifiers, and access status." actions={<SortByMenu value={sortBy} options={managerSortOptions} onChange={setSortBy} />} />
+    <PageHeader eyebrow="ORGANIZATION / CARE MANAGERS" title="Care Managers" description="Manage care manager accounts, integration identifiers, and access status." />
     {query.isError && <Alert severity="error">Could not load Care Managers: {errorMessage(query.error)}</Alert>}
     {toggle.isError && <Alert severity="error">Could not update account: {errorMessage(toggle.error)}</Alert>}
     {reset.isSuccess && <Alert severity="success">Password reset. The Care Manager must choose a new password at their next sign-in.</Alert>}
     {provision.isSuccess && <Alert severity="success">Account provided. The Care Manager can sign in with their registered phone number and must change the temporary password.</Alert>}
     {provision.isError && <Alert severity="error">Could not provide account: {errorMessage(provision.error)}</Alert>}
     <Card sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: { xs: 380, md: 0 }, overflow: "hidden" }}><CardContent sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
-      {query.isLoading ? <Stack alignItems="center" sx={{ py: 5 }}><CircularProgress /></Stack> : <OperationsTable sx={{ flex: 1, minHeight: { xs: 230, md: 0 }, maxHeight: { xs: "55dvh", md: "none" }, overflow: "auto" }}>
-        <Table size="small"><TableHead><TableRow><TableCell>Name</TableCell><TableCell>Phone</TableCell><TableCell>Athulya ID</TableCell><TableCell>Status</TableCell><TableCell>Created</TableCell><TableCell>Last login</TableCell><TableCell align="right">Actions</TableCell></TableRow></TableHead>
+      {query.isLoading ? <Stack alignItems="center" sx={{ py: 5 }}><CircularProgress /></Stack> : isMobile ? <Stack spacing={1} sx={{ flex: 1, minHeight: 0, overflowY: "auto", p: 1 }}>
+        {pageManagers.map((manager) => {
+          const active = manager.active && manager.accountActive === true;
+          const provisioned = Boolean(manager.userId);
+          return <Card key={manager.id} variant="outlined" sx={{ borderColor: "#e3e9ef", borderRadius: 2.5 }}>
+            <CardContent sx={{ p: "14px !important" }}>
+              <Stack spacing={1.25}>
+                <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
+                  <Box sx={{ minWidth: 0 }}><Typography variant="subtitle1" fontWeight={750} sx={{ overflowWrap: "anywhere" }}>{managerName(manager)}</Typography><Typography variant="caption" color="text.secondary">Athulya ID · {manager.athulyaCareManagerId}</Typography></Box>
+                  <Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} sx={{ maxWidth: 155 }} />
+                </Stack>
+                <Stack spacing={0.5}>
+                  <Typography variant="body2"><Typography component="span" color="text.secondary">Phone · </Typography>{manager.phone || "—"}</Typography>
+                  <Typography variant="body2"><Typography component="span" color="text.secondary">Created · </Typography>{manager.createdAt ? formatAppDate(manager.createdAt) : "—"}</Typography>
+                  <Typography variant="body2"><Typography component="span" color="text.secondary">Last login · </Typography>{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</Typography>
+                </Stack>
+                <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
+                  {!provisioned && <Button size="small" sx={{ minHeight: 40 }} disabled={!manager.phone || provision.isPending} onClick={() => { setError(""); setAccountTarget(manager); }}>Provide account</Button>}
+                  <Tooltip title={provisioned ? "Reset password" : "Provision this login from the server first"}>
+                    <span><IconButton sx={{ width: 40, height: 40 }} disabled={!provisioned} onClick={() => { setError(""); setPasswordTarget(manager); }} aria-label={`Reset ${managerName(manager)}'s password`}><LockResetRoundedIcon /></IconButton></span>
+                  </Tooltip>
+                  {provisioned && <Button size="small" sx={{ minHeight: 40 }} disabled={toggle.isPending} onClick={() => toggle.mutate({ id: manager.id, active: !active })}>{active ? "Deactivate" : "Activate"}</Button>}
+                </Stack>
+              </Stack>
+            </CardContent>
+          </Card>;
+        })}
+        {query.isSuccess && managers.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>No Care Manager IDs have been imported yet. Sync Athulya schedules to load them.</Typography>}
+      </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+        <Table size="small" sx={{ minWidth: 880 }}><TableHead><TableRow>{([{ key: "name", label: "Name" }, { key: "phone", label: "Phone" }, { key: "athulyaId", label: "Athulya ID" }, { key: "status", label: "Status" }, { key: "created", label: "Created" }, { key: "lastLogin", label: "Last login" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
+          <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
+        </TableCell>)}<TableCell align="right">Actions</TableCell></TableRow></TableHead>
           <TableBody>{pageManagers.map((manager) => {
             const active = manager.active && manager.accountActive === true;
             const provisioned = Boolean(manager.userId);
             return <TableRow key={manager.id} hover>
-              <TableCell><Typography fontWeight={650}>{manager.name || `Care Manager ${manager.athulyaCareManagerId}`}</Typography></TableCell>
+              <TableCell><Typography fontWeight={650}>{managerName(manager)}</Typography></TableCell>
               <TableCell>{manager.phone || "—"}</TableCell>
               <TableCell>{manager.athulyaCareManagerId}</TableCell>
-              <TableCell><Chip size="small" color={active ? "success" : "default"} label={!provisioned ? "Account not provisioned" : active ? "Active" : "Inactive"} /></TableCell>
+              <TableCell><Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} /></TableCell>
               <TableCell>{manager.createdAt ? formatAppDate(manager.createdAt) : "—"}</TableCell>
               <TableCell>{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</TableCell>
               <TableCell align="right"><Stack direction="row" spacing={.5} justifyContent="flex-end">
                 {!provisioned && <Button size="small" disabled={!manager.phone || provision.isPending} onClick={() => { setError(""); setAccountTarget(manager); }}>Provide account</Button>}
                 <Tooltip title={provisioned ? "Reset password" : "Provision this login from the server first"}>
-                  <span><IconButton disabled={!provisioned} onClick={() => { setError(""); setPasswordTarget(manager); }} aria-label={`Reset ${manager.name || manager.athulyaCareManagerId}'s password`}><LockResetRoundedIcon /></IconButton></span>
+                  <span><IconButton disabled={!provisioned} onClick={() => { setError(""); setPasswordTarget(manager); }} aria-label={`Reset ${managerName(manager)}'s password`}><LockResetRoundedIcon /></IconButton></span>
                 </Tooltip>
                 <Tooltip title={provisioned ? active ? "Deactivate account" : "Activate account" : "Provision this login from the server before activating"}>
                   <span><Button size="small" disabled={!provisioned || toggle.isPending} onClick={() => toggle.mutate({ id: manager.id, active: !active })}>{active ? "Deactivate" : "Activate"}</Button></span>
@@ -104,8 +138,8 @@ export function CareManagersPage() {
             </TableRow>;
           })}{query.isSuccess && managers.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5, color: "text.secondary" }}>No Care Manager IDs have been imported yet. Sync Athulya schedules to load them.</TableCell></TableRow>}</TableBody>
         </Table>
-        <TablePagination component="div" count={managers.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Care managers per page" />
       </OperationsTable>}
+      {!query.isLoading && <TablePagination component="div" count={managers.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Care managers per page"} sx={isMobile ? { overflowX: "auto", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 52 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12 } } : undefined} />}
     </CardContent></Card>
 
     <Dialog open={Boolean(accountTarget)} onClose={() => setAccountTarget(null)} fullWidth maxWidth="xs"><DialogTitle>Provide Care Manager account</DialogTitle><Stack component="form" onSubmit={submitAccount}><DialogContent><Stack spacing={2}><Typography variant="body2" color="text.secondary">Sign-in will use {accountTarget?.phone || "the registered phone number"}. The account starts inactive until you activate it. The Care Manager must change this temporary password after signing in.</Typography><TextField required type="password" label="Temporary password" helperText="At least 12 characters" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} />{error && <Alert severity="error">{error}</Alert>}</Stack></DialogContent><DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setAccountTarget(null)}>Cancel</Button><Button type="submit" variant="contained" disabled={provision.isPending}>{provision.isPending ? "Providing…" : "Provide account"}</Button></DialogActions></Stack></Dialog>

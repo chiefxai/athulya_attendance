@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import ElderlyRoundedIcon from "@mui/icons-material/ElderlyRounded";
 import MedicalServicesRoundedIcon from "@mui/icons-material/MedicalServicesRounded";
@@ -9,18 +10,11 @@ import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import { AxiosError } from "axios";
 import { fetchAttendance, fetchPatients, updatePatient, type AttendanceRecord, type CreatePatientPayload, type PatientRecord } from "../api/client";
 import { MetricCard, PageHeader, SearchFilterBar, OperationsTable } from "../components/OperationsUI";
-import { INDIAN_MOBILE_ERROR, normalizeIndianMobile } from "../utils/phone";
 import { AddressFields } from "../components/AddressFields";
-import { SortByMenu } from "../components/SortByMenu";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
 
-type PatientSort = "name_ascending" | "name_descending" | "id_ascending" | "id_descending";
-const patientSortOptions = [
-  { value: "name_ascending", label: "Name: A to Z" },
-  { value: "name_descending", label: "Name: Z to A" },
-  { value: "id_ascending", label: "Patient ID: ascending" },
-  { value: "id_descending", label: "Patient ID: descending" },
-] as const;
+type PatientSortKey = "name" | "id" | "uhid" | "branch" | "address" | "language";
+type PatientSort = `${PatientSortKey}_${"ascending" | "descending"}`;
 
 function errorMessage(error: unknown) { return error instanceof AxiosError ? error.response?.data?.error || error.message : error instanceof Error ? error.message : "Request failed"; }
 
@@ -36,8 +30,9 @@ export function PatientRecordsPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [viewPatient, setViewPatient] = useState<PatientRecord | null>(null);
   const [newPatient, setNewPatient] = useState<CreatePatientPayload>({ id: "", name: "", phoneNumber: "", address: "", language: "ta", careCategory: "", hub: "" });
-  const [phoneError, setPhoneError] = useState("");
   const queryClient = useQueryClient();
+  const isMobile = useMediaQuery((theme) => theme.breakpoints.down("sm"));
+  useEffect(() => { setRowsPerPage(isMobile ? 5 : 25); setPage(0); }, [isMobile]);
   const query = useQuery({ queryKey: ["patients"], queryFn: () => fetchPatients({ limit: 500 }), refetchInterval: 30_000 });
   const upcomingTasks = useQuery({
     queryKey: ["patient-upcoming-tasks", viewPatient?.id],
@@ -48,19 +43,26 @@ export function PatientRecordsPage() {
     mutationFn: ({ payload, id }: { payload: CreatePatientPayload; id: string }) => updatePatient(id, payload),
     onSuccess: async () => {
       setEditOpen(false);
-      setPhoneError("");
       await queryClient.invalidateQueries({ queryKey: ["patients"] });
     },
   });
   const records = query.data || [];
-  const filtered = records.filter((row) => (!search || `${row.id} ${row.name} ${row.phoneNumber || ""} ${row.assignedStaff} ${row.address}`.toLowerCase().includes(search.toLowerCase()))
+  const filtered = records.filter((row) => (!search || `${row.id} ${row.name} ${row.assignedStaff} ${row.address}`.toLowerCase().includes(search.toLowerCase()))
     && (hub === "all" || row.hub === hub) && (category === "all" || row.careCategory === category)
     && (language === "all" || row.language.toLowerCase().includes(language)) && (status === "all" || row.status === status));
+  const activeSortKey = sortBy.replace(/_(ascending|descending)$/, "") as PatientSortKey;
+  const sortDirection = sortBy.endsWith("ascending") ? "asc" : "desc";
+  const changeSort = (key: PatientSortKey) => setSortBy((current) => {
+    const direction = current.startsWith(`${key}_`) && current.endsWith("ascending") ? "descending" : "ascending";
+    return `${key}_${direction}` as PatientSort;
+  });
   const sortedRecords = [...filtered].sort((a, b) => {
-    const left = sortBy.startsWith("name_") ? a.name : a.id;
-    const right = sortBy.startsWith("name_") ? b.name : b.id;
-    const comparison = left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" });
-    return sortBy.endsWith("ascending") ? comparison : -comparison;
+    const valueFor = (row: PatientRecord) => ({
+      name: row.name, id: row.id, uhid: row.patientUhid, branch: row.branch,
+      address: row.address, language: row.language,
+    })[activeSortKey] || "";
+    const comparison = valueFor(a).localeCompare(valueFor(b), undefined, { numeric: true, sensitivity: "base" });
+    return sortDirection === "asc" ? comparison : -comparison;
   });
   useEffect(() => setPage(0), [search, hub, category, language, status, sortBy]);
   const pageRows = sortedRecords.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
@@ -71,11 +73,7 @@ export function PatientRecordsPage() {
       && !["completed", "cancelled"].includes(task.sessionStatus.toLowerCase()))
     .sort((a, b) => new Date(a.scheduledStartAt).getTime() - new Date(b.scheduledStartAt).getTime());
   const savePatient = () => {
-    const phoneInput = newPatient.phoneNumber?.trim() || "";
-    const phoneNumber = phoneInput ? normalizeIndianMobile(phoneInput) : "";
-    if (phoneInput && !phoneNumber) { setPhoneError(INDIAN_MOBILE_ERROR); return; }
-    setPhoneError("");
-    const payload = { ...newPatient, id: newPatient.id.trim(), name: newPatient.name.trim(), phoneNumber: phoneNumber || undefined, address: newPatient.address.trim(), careCategory: newPatient.careCategory?.trim(), hub: newPatient.hub?.trim() };
+    const payload = { ...newPatient, id: newPatient.id.trim(), name: newPatient.name.trim(), phoneNumber: newPatient.phoneNumber || undefined, address: newPatient.address.trim(), careCategory: newPatient.careCategory?.trim(), hub: newPatient.hub?.trim() };
     updateMutation.mutate({ payload, id: payload.id });
   };
   const categories = [...new Set(records.map((row) => row.careCategory).filter((value) => value !== "Not specified"))];
@@ -108,7 +106,6 @@ export function PatientRecordsPage() {
         activeFilters={activeFilters}
         resultCount={filtered.length}
         resultLabel="records"
-        actions={<SortByMenu value={sortBy} options={patientSortOptions} onChange={setSortBy} />}
         onClearFilters={() => { setHub("all"); setCategory("all"); setLanguage("all"); setStatus("all"); }}
         filters={<>
           <FormControl size="small" fullWidth><InputLabel>Hub</InputLabel><Select label="Hub" value={hub} onChange={(event) => setHub(event.target.value)}><MenuItem value="all">All hubs</MenuItem>{hubs.map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Select></FormControl>
@@ -118,19 +115,36 @@ export function PatientRecordsPage() {
         </>}
       />
       {query.isLoading && <LinearProgress />}
-      <OperationsTable sx={{ flex: 1, minHeight: { xs: 230, md: 0 }, maxHeight: { xs: "55dvh", md: "none" }, overflow: "auto" }}><Table size="small" aria-label="Patient records" sx={{ minWidth: 820 }}>
-        <TableHead><TableRow>{["Patient name", "UHID", "Branch", "Mobile number", "Address", "Language", "Actions"].map((item) => <TableCell key={item} sx={{ bgcolor: "#f7f9fc", fontWeight: 750, whiteSpace: "nowrap" }}>{item}</TableCell>)}</TableRow></TableHead>
+      {isMobile ? <Stack spacing={1} sx={{ p: 1.25, flex: 1, overflowY: "auto" }}>
+        {pageRows.map((row) => <Card key={`${row.id}:${row.assignedStaff}`} variant="outlined" sx={{ borderColor: "#e3e9ef", borderRadius: 2.5 }}>
+          <Stack spacing={1.25} sx={{ p: 1.5 }}>
+            <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
+              <Box sx={{ minWidth: 0 }}><Typography variant="subtitle1" fontWeight={750} sx={{ overflowWrap: "anywhere" }}>{row.name}</Typography><Typography variant="caption" color="text.secondary">ID {row.id}</Typography></Box>
+              <Stack direction="row" spacing={0.5}><Button size="small" onClick={() => setViewPatient(row)} sx={{ minHeight: 40 }}>View</Button><Button size="small" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)} sx={{ minHeight: 40 }}>Edit</Button></Stack>
+            </Stack>
+            <Grid container spacing={1}>
+              <Grid size={{ xs: 6 }}><Typography variant="caption" color="text.secondary" display="block">UHID</Typography><Typography variant="body2" fontWeight={600}>{row.patientUhid || "—"}</Typography></Grid>
+              <Grid size={{ xs: 6 }}><Typography variant="caption" color="text.secondary" display="block">Branch</Typography><Typography variant="body2" fontWeight={600}>{row.branch || "—"}</Typography></Grid>
+              <Grid size={{ xs: 6 }}><Typography variant="caption" color="text.secondary" display="block">Language</Typography><Typography variant="body2" fontWeight={600}>{row.language.toUpperCase()}</Typography></Grid>
+              <Grid size={{ xs: 6 }}><Typography variant="caption" color="text.secondary" display="block">Care category</Typography><Typography variant="body2" fontWeight={600}>{row.careCategory || "—"}</Typography></Grid>
+              <Grid size={12}><Typography variant="caption" color="text.secondary" display="block">Address</Typography><Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>{row.address || "Not provided"}</Typography></Grid>
+            </Grid>
+          </Stack>
+        </Card>)}
+        {query.isSuccess && filtered.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>No patient records match these filters.</Typography>}
+      </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}><Table size="small" aria-label="Patient records" sx={{ minWidth: 820 }}>
+        <TableHead><TableRow>{([{ key: "name", label: "Patient name" }, { key: "id", label: "Patient ID" }, { key: "uhid", label: "UHID" }, { key: "branch", label: "Branch" }, { key: "address", label: "Address" }, { key: "language", label: "Language" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
+          <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
+        </TableCell>)}<TableCell>Actions</TableCell></TableRow></TableHead>
         <TableBody>{pageRows.map((row) => <TableRow key={`${row.id}:${row.assignedStaff}`} hover>
-          <TableCell><Typography variant="body2" fontWeight={700}>{row.name}</Typography><Typography variant="caption" color="text.secondary">{row.id}</Typography></TableCell>
-          <TableCell>{row.patientUhid || "—"}</TableCell>
-          <TableCell>{row.branch || "—"}</TableCell>
-          <TableCell>{row.phoneNumber || "Not provided"}</TableCell>
+          <TableCell><Typography variant="body2" fontWeight={700}>{row.name}</Typography></TableCell>
+          <TableCell>{row.id}</TableCell><TableCell>{row.patientUhid || "—"}</TableCell><TableCell>{row.branch || "—"}</TableCell>
           <TableCell sx={{ minWidth: 240, maxWidth: 360, whiteSpace: "normal" }}>{row.address || "Not provided"}</TableCell>
           <TableCell>{row.language.toUpperCase()}</TableCell>
           <TableCell><Stack direction="row" spacing={.5}><Button size="small" onClick={() => setViewPatient(row)}>View</Button><Button size="small" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)}>Edit</Button></Stack></TableCell>
         </TableRow>)}</TableBody>
-      </Table></OperationsTable>
-      <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Patients per page" />
+      </Table></OperationsTable>}
+      <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Patients per page"} sx={isMobile ? { overflowX: "auto", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 52 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12 } } : undefined} />
       {query.isSuccess && filtered.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>No patient records match these filters.</Typography>}
     </Card>
     <Dialog open={editOpen} onClose={closeEditDialog} fullWidth maxWidth="sm">
@@ -141,7 +155,6 @@ export function PatientRecordsPage() {
           <Grid container spacing={1.5}>
             <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required label="Patient ID" value={newPatient.id} InputProps={{ readOnly: true }} helperText="Generated automatically" /></Grid>
             <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required label="Full name" value={newPatient.name} onChange={(event) => setNewPatient((current) => ({ ...current, name: event.target.value }))} /></Grid>
-            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth type="tel" label="Indian mobile number (optional)" placeholder="9876543210 or +919876543210" error={Boolean(phoneError)} helperText={phoneError || "If provided, enter 10 digits; 91 or +91 is optional."} value={newPatient.phoneNumber || ""} onChange={(event) => { setPhoneError(""); setNewPatient((current) => ({ ...current, phoneNumber: event.target.value })); }} onBlur={() => { const input = newPatient.phoneNumber?.trim() || ""; if (!input) { setPhoneError(""); return; } const normalized = normalizeIndianMobile(input); if (!normalized) setPhoneError(INDIAN_MOBILE_ERROR); else { setPhoneError(""); setNewPatient((current) => ({ ...current, phoneNumber: normalized })); } }} /></Grid>
             <Grid size={{ xs: 12, sm: 6 }}><FormControl fullWidth size="small"><InputLabel>Preferred language</InputLabel><Select label="Preferred language" value={newPatient.language} onChange={(event) => setNewPatient((current) => ({ ...current, language: event.target.value }))}><MenuItem value="ta">Tamil</MenuItem><MenuItem value="en">English</MenuItem><MenuItem value="ml">Malayalam</MenuItem><MenuItem value="te">Telugu</MenuItem></Select></FormControl></Grid>
             <Grid size={12}><AddressFields required value={newPatient.address} onChange={(address) => setNewPatient((current) => ({ ...current, address }))} /></Grid>
             <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth label="Care category (optional)" value={newPatient.careCategory || ""} onChange={(event) => setNewPatient((current) => ({ ...current, careCategory: event.target.value }))} /></Grid>
@@ -154,7 +167,6 @@ export function PatientRecordsPage() {
     <Dialog open={Boolean(viewPatient)} onClose={() => setViewPatient(null)} fullWidth maxWidth="md" scroll="paper">{viewPatient && <><DialogTitle>Patient profile · {viewPatient.name}</DialogTitle><DialogContent dividers><Stack spacing={2.5} sx={{ pt: 1 }}>
       <Grid container spacing={1.5}>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient ID</Typography><Typography>{viewPatient.id}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Mobile number</Typography><Typography>{viewPatient.phoneNumber || "Not provided"}</Typography></Grid>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient UHID</Typography><Typography>{viewPatient.patientUhid || "Not provided"}</Typography></Grid>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Branch</Typography><Typography>{viewPatient.branch || "Not provided"}</Typography></Grid>
         <Grid size={12}><Typography variant="overline" color="text.secondary">Address</Typography><Typography>{viewPatient.address || "Not provided"}</Typography></Grid>
