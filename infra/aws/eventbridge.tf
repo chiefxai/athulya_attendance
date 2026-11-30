@@ -329,9 +329,83 @@ resource "aws_cloudwatch_metric_alarm" "schedule_delivery_dlq_messages" {
   dimensions          = { QueueName = aws_sqs_queue.schedule_delivery_dlq.name }
 }
 
-resource "aws_lambda_function_url" "schedule_manager" {
-  function_name      = aws_lambda_function.schedule_manager.function_name
-  authorization_type = "NONE"
+resource "aws_apigatewayv2_api" "schedule_manager" {
+  name          = "attendance-${var.environment}-schedule-manager"
+  protocol_type = "HTTP"
+  description   = "Throttled HTTPS ingress for the cross-cloud schedule manager."
+}
+
+resource "aws_apigatewayv2_integration" "schedule_manager" {
+  api_id                 = aws_apigatewayv2_api.schedule_manager.id
+  integration_type       = "AWS_PROXY"
+  integration_method     = "POST"
+  integration_uri        = aws_lambda_function.schedule_manager.invoke_arn
+  payload_format_version = "2.0"
+  timeout_milliseconds   = 10000
+}
+
+resource "aws_apigatewayv2_route" "schedule_manager" {
+  api_id    = aws_apigatewayv2_api.schedule_manager.id
+  route_key = "$default"
+  target    = "integrations/${aws_apigatewayv2_integration.schedule_manager.id}"
+}
+
+resource "aws_cloudwatch_log_group" "schedule_manager_api" {
+  name              = "/aws/apigateway/attendance-${var.environment}-schedule-manager"
+  retention_in_days = 30
+}
+
+resource "aws_apigatewayv2_stage" "schedule_manager" {
+  api_id      = aws_apigatewayv2_api.schedule_manager.id
+  name        = "$default"
+  auto_deploy = true
+  default_route_settings {
+    throttling_burst_limit = 10
+    throttling_rate_limit  = 5
+  }
+  access_log_settings {
+    destination_arn = aws_cloudwatch_log_group.schedule_manager_api.arn
+    format = jsonencode({
+      requestId = "$context.requestId"
+      sourceIp  = "$context.identity.sourceIp"
+      routeKey  = "$context.routeKey"
+      status    = "$context.status"
+    })
+  }
+}
+
+resource "aws_lambda_permission" "schedule_manager_api_gateway" {
+  statement_id  = "AllowAttendanceScheduleManagerApiGateway"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.schedule_manager.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.schedule_manager.execution_arn}/*/*"
+}
+
+resource "aws_cloudwatch_metric_alarm" "schedule_manager_throttles" {
+  alarm_name          = "attendance-${var.environment}-schedule-manager-throttles"
+  alarm_description   = "Schedule manager reached its Lambda concurrency cap; investigate abusive or excessive requests."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Throttles"
+  statistic           = "Sum"
+  period              = 60
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  dimensions          = { FunctionName = aws_lambda_function.schedule_manager.function_name }
+}
+
+resource "aws_cloudwatch_metric_alarm" "schedule_manager_api_4xx" {
+  alarm_name          = "attendance-${var.environment}-schedule-manager-api-4xx"
+  alarm_description   = "Elevated rejected requests at the throttled schedule-manager API."
+  namespace           = "AWS/ApiGateway"
+  metric_name         = "4xx"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 100
+  comparison_operator = "GreaterThanThreshold"
+  dimensions          = { ApiId = aws_apigatewayv2_api.schedule_manager.id, Stage = aws_apigatewayv2_stage.schedule_manager.name }
 }
 
 resource "aws_cloudwatch_metric_alarm" "worker_dlq_messages" {
@@ -378,4 +452,4 @@ output "worker_queue_url" { value = aws_sqs_queue.worker_wake.url }
 output "worker_dlq_url" { value = aws_sqs_queue.worker_dlq.url }
 output "scheduler_delivery_dlq_url" { value = aws_sqs_queue.scheduler_dlq.url }
 output "schedule_delivery_dlq_url" { value = aws_sqs_queue.schedule_delivery_dlq.url }
-output "schedule_manager_url" { value = aws_lambda_function_url.schedule_manager.function_url }
+output "schedule_manager_url" { value = aws_apigatewayv2_api.schedule_manager.api_endpoint }

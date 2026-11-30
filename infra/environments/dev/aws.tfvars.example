@@ -1,6 +1,6 @@
 environment = "dev"
 aws_region = "ap-south-1"
-api_gateway_url = "REPLACE_WITH_DEV_API_GATEWAY_URL"
+api_gateway_url = "https://REPLACE_WITH_DEV_API_GATEWAY_HOST"
 api_gateway_key_secret_arn = "arn:aws:secretsmanager:ap-south-1:ACCOUNT_ID:secret:attendance-dev-api-gateway-key"
 scheduler_token_secret_arn = "arn:aws:secretsmanager:ap-south-1:ACCOUNT_ID:secret:attendance-dev-eventbridge-scheduler-token"
 schedule_manager_token_secret_arn = "arn:aws:secretsmanager:ap-south-1:ACCOUNT_ID:secret:attendance-dev-schedule-manager-token"
