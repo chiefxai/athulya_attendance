@@ -114,28 +114,12 @@ function normalizeMatchingScheduleTimes(startValue, endValue) {
     `${String(clock.hour12).padStart(2, "0")}:${String(clock.minute).padStart(2, "0")}:${String(clock.second).padStart(2, "0")} ${meridiem}`;
   const sameClock = start.hour12 === end.hour12 && start.minute === end.minute && start.second === end.second;
 
-  if (sameClock) {
-    // Explicit AM-to-AM (or PM-to-PM) endpoints mean a 24-hour shift.
-    if (start.explicitMeridiem && end.explicitMeridiem && start.meridiem === end.meridiem) {
-      return { startTime: format(start, start.meridiem), endTime: format(end, end.meridiem), endDayOffset: 1, normalized: true };
-    }
-    // Meridian-less matching values remain the conventional same-day AM-to-PM shift.
-    return { startTime: format(start, "AM"), endTime: format(end, "PM"), endDayOffset: 0, normalized: true };
+  if (sameClock && start.explicitMeridiem && end.explicitMeridiem && start.meridiem === end.meridiem) {
+    // Matching explicit AM/PM times represent a 24-hour shift.
+    return { startTime: format(start, start.meridiem), endTime: format(end, end.meridiem), endDayOffset: 1, normalized: true };
   }
 
-  // Correct reversed AM/PM input for a same-day shift.
-  if (start.meridiem === "PM" && end.meridiem === "AM") {
-    return { startTime: format(start, "AM"), endTime: format(end, "PM"), endDayOffset: 0, normalized: true };
-  }
-
-  // Same-day check-in must be earlier than check-out.
-  const isStartAfterEnd = start.hour24 > end.hour24
-    || (start.hour24 === end.hour24 && start.minute > end.minute)
-    || (start.hour24 === end.hour24 && start.minute === end.minute && start.second > end.second);
-  if (isStartAfterEnd) {
-    return { startTime: format(end), endTime: format(start), endDayOffset: 0, normalized: true };
-  }
-
+  // Preserve the supplied endpoints; do not infer or swap AM/PM values.
   return { startTime: startValue, endTime: endValue, endDayOffset: 0, normalized: false };
 }
 
