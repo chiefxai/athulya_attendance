@@ -285,6 +285,9 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       const providerCallId = call.session_id || call.call_id || call.id;
       if (!providerCallId) throw new Error("ChiefVoice response did not include session_id; reconcile before retrying");
       await repository.attachProviderCallId(attempt.id, providerCallId, call, "chiefvoice");
+      console.info("[attendance-worker] call_provider_accepted", JSON.stringify({
+        callAttemptId: attempt.id, stage, attemptNumber, provider: "chiefvoice",
+      }));
     } catch (error) {
       // A timeout may mean ChiefVoice accepted the request but its response was
       // lost. Do not blindly redial; mark the placement for reconciliation.
