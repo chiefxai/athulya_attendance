@@ -108,6 +108,9 @@ jobs:
           printf 'bucket = "%s"\nkey = "attendance/dev/aws-eventbridge.tfstate"\nregion = "%s"\nencrypt = true\nuse_lockfile = true\n' "$AWS_STATE_BUCKET" "$AWS_REGION" > "$RUNNER_TEMP/aws.backend.hcl"
           terraform -chdir=infra/aws init -input=false -backend-config="$RUNNER_TEMP/aws.backend.hcl"
           EXISTING_AWS_URL="$(terraform -chdir=infra/aws output -raw schedule_manager_url 2>/dev/null || true)"
+          if [[ "$EXISTING_AWS_URL" != https://* ]]; then
+            EXISTING_AWS_URL=""
+          fi
           jq --arg url "$EXISTING_AWS_URL" '.aws_schedule_manager_url=$url' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
       - name: Bootstrap Dev Artifact Registry only
