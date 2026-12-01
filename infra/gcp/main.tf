@@ -43,7 +43,7 @@ variable "environment" {
   type        = string
   description = "Isolated deployment name; use dev or prod."
   validation {
-    condition     = contains(["dev", "prod"], var.environment)
+    condition = contains(["dev", "prod"], var.environment)
     error_message = "environment must be dev or prod."
   }
 }
