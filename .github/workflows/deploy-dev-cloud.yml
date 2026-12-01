@@ -147,8 +147,17 @@ jobs:
             "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
       - name: Review and apply Dev GCP plan
+        env:
+          GCP_DEV_REGION: ${{ vars.GCP_DEV_REGION }}
         run: |
           set -euo pipefail
+          API_ADDRESS="google_cloud_run_v2_service.api"
+          if ! terraform -chdir=infra/gcp state list | grep -Fxq "$API_ADDRESS"; then
+            if gcloud run services describe attendance-dev-api --region "$GCP_DEV_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
+              terraform -chdir=infra/gcp import -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" \
+                "$API_ADDRESS" "projects/$GCP_PROJECT_ID/locations/$GCP_DEV_REGION/services/attendance-dev-api"
+            fi
+          fi
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp.tfplan" > "$RUNNER_TEMP/gcp-plan.json"
