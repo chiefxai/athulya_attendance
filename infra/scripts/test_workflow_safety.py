@@ -43,7 +43,7 @@ class WorkflowSafetyTests(unittest.TestCase):
 
     def test_schedule_manager_uses_throttled_gateway_and_constant_time_token(self):
         terraform = (ROOT / "infra/aws/eventbridge.tf").read_text()
-        handler = (ROOT / "infra/aws/schedule_manager.py").read_text()
+        handler = (ROOT / "infra/aws/lambda_src/schedule_manager.py").read_text()
         self.assertIn('resource "aws_apigatewayv2_api" "schedule_manager"', terraform)
         self.assertIn("throttling_rate_limit  = 5", terraform)
         self.assertIn("throttling_burst_limit = 10", terraform)
