@@ -26,6 +26,11 @@ paths:
         '200':
           description: API health
   /api/auth/{path=**}:
+    parameters:
+      - name: path
+        in: path
+        required: true
+        type: string
     get:
       operationId: authGet
       responses:
@@ -122,6 +127,11 @@ paths:
         '500':
           description: Transient database failure; retry callback
   /api/call-service/{path=**}:
+    parameters:
+      - name: path
+        in: path
+        required: true
+        type: string
     get:
       operationId: callServiceGet
       responses:
