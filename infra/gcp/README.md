@@ -1,0 +1,9 @@
+# GCP infrastructure
+
+This Terraform root supports environment-isolated GCP deployments. Set the required `environment` input to `dev` or `prod`; names and IAM identities are suffixed accordingly. Read [environment setup, deployment commands, cost estimates, CI/CD, and operational readiness](../ENVIRONMENTS.md) before applying.
+
+The GCP side provisions Artifact Registry, Cloud Run API/worker/frontend, Cloud Functions Gen 2 handlers for Sarvam callbacks and Athulya synchronization, API Gateway, Cloud Tasks, Cloud Scheduler, Secret Manager IAM bindings, a private VPC/NAT and a private 4 GiB PostgreSQL and Redis VM with a 30 GiB disk and daily snapshots, plus a private GCS recordings bucket.
+
+The VM runs PostgreSQL and password-protected Redis on private addresses; TCP 5432 and 6379 accept traffic only from the private subnet. Create separate Secret Manager secrets for the PostgreSQL and Redis passwords, application credentials, and the three AWS Lambda secrets listed in `aws_lambda_secret_env`; set their IDs and the AWS account ID in the environment tfvars. Redis is provisioned for private application workloads; PostgreSQL remains the source of durable application and queue state. GCP creates an AWS Workload Identity Federation provider constrained to the two environment-specific Lambda roles, then grants each role access to only its required GCP Secret Manager secrets.
+
+Use only the environment-specific remote state and tfvars examples under `infra/environments/<env>/`. Never use a Dev service account or backend against Production. Do not apply a plan until its environment, project, state prefix, bucket, and resource names have been reviewed.

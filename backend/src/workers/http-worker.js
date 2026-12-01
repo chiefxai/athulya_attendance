@@ -1,0 +1,70 @@
+"use strict";
+
+require("dotenv/config");
+const crypto = require("node:crypto");
+const express = require("express");
+const { createWorkerRuntime } = require("./worker-runtime");
+const { processDueJobs } = require("./worker-runner");
+
+async function main() {
+  const runtime = createWorkerRuntime();
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "32kb" }));
+  app.get("/healthz", (_req, res) => res.json({ status: "ok" }));
+
+  app.post("/api/call-service/internal/worker/tick", async (req, res) => {
+    const expected = Buffer.from(String(process.env.EVENTBRIDGE_SCHEDULER_TOKEN || ""));
+    const header = String(req.get("x-eventbridge-token") || "");
+    const supplied = Buffer.from(header.slice(0, 7).toLowerCase() === "bearer " ? header.slice(7).trim() : "");
+    if (expected.length < 32 || expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+      return res.status(401).json({ error: "Invalid worker trigger credentials" });
+    }
+
+    try {
+      const suppliedTime = typeof req.body?.requestedAt === "string" ? Date.parse(req.body.requestedAt) : NaN;
+      const requestedAt = new Date(Number.isFinite(suppliedTime) ? suppliedTime : Date.now()).toISOString();
+      const eventId = typeof req.body?.eventId === "string" ? req.body.eventId.replace(/[^a-z0-9_-]/gi, "").slice(0, 128) : "";
+      const idempotencyKey = eventId ? `eventbridge:${eventId}` : `scheduled-maintenance:${requestedAt.slice(0, 16)}`;
+      await runtime.queue.enqueue("scheduled_maintenance", { requestedAt }, {
+        idempotencyKey,
+        maxAttempts: 3,
+      });
+      const batch = await processDueJobs({
+        queue: runtime.queue,
+        handlers: runtime.handlers,
+        dispatchCall: runtime.dispatchCall,
+        maxJobs: Number(process.env.WORKER_BATCH_SIZE) || 10,
+      });
+      return res.status(200).json({ accepted: true, ...batch });
+    } catch (error) {
+      console.error("[attendance-worker] batch failed", { code: String(error.code || "worker_batch_failed").slice(0, 40) });
+      return res.status(500).json({ error: "Worker batch failed" });
+    }
+  });
+
+  const port = Number(process.env.PORT || 3000);
+  const host = process.env.API_BIND_HOST || "0.0.0.0";
+  const server = app.listen(port, host, () => console.log(`[attendance-worker] listening on ${host}:${port}`));
+  server.on("error", (error) => console.error("[attendance-worker] server error", error.message));
+  runtime.pool.on("error", (error) => console.error("[attendance-worker] postgres pool error", error.message));
+
+  let stopping = false;
+  async function shutdown(signal) {
+    if (stopping) return;
+    stopping = true;
+    console.log(`[attendance-worker] received ${signal}; shutting down`);
+    server.close(async () => {
+      await runtime.pool.end();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 15_000).unref();
+  }
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+}
+
+main().catch((error) => {
+  console.error("[attendance-worker] failed to start", error);
+  process.exitCode = 1;
+});

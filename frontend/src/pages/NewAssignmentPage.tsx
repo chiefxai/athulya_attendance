@@ -294,7 +294,7 @@ export function NewAssignmentPage() {
 
   return (
     <Stack spacing={3}>
-      <PageHeader eyebrow="SCHEDULE OUTBOUND CALLS" title="New assignment" description="Add the shift and contact details. ChiefVoice calls the employee at check-in and check-out times." />
+      <PageHeader eyebrow="SCHEDULE OUTBOUND CALLS" title="New assignment" description="Add the shift and contact details. Sarvam calls the employee at check-in and check-out times." />
       {mutation.isError && <Alert severity="error">Assignment could not be scheduled: {errorMessage}</Alert>}
       {(staff.isError || patients.isError) && <Alert severity="warning">Saved staff or patient records could not be loaded. You can still enter the details manually.</Alert>}
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -309,7 +309,7 @@ export function NewAssignmentPage() {
             <Grid container spacing={2}>
               <Grid size={{ xs: 12, sm: 6 }}><FormField label="Assignment ID" value={form.assignmentId} onChange={update("assignmentId")} required readOnly helperText="Generated automatically" /></Grid>
               
-              <Grid size={{ xs: 12, sm: 6 }}><FormField label="ChiefVoice caller ID override (optional)" value={form.fromNumber} onChange={update("fromNumber")} helperText="Leave blank to use CHIEFVOICE_CALLER_ID from the backend .env file." /></Grid>
+              <Grid size={{ xs: 12, sm: 6 }}><FormField label="Sarvam caller ID override (optional)" value={form.fromNumber} onChange={update("fromNumber")} helperText="Leave blank to use SARVAM_AGENT_PHONE_NUMBER from the backend environment." /></Grid>
               <Grid size={{ xs: 12, sm: 6 }}><TextField select fullWidth size="small" label="Call language" value={form.language} onChange={(event) => update("language")(event.target.value)}>{[{ value: "ta", label: "Tamil" }, { value: "en", label: "English" }, { value: "ml", label: "Malayalam" }, { value: "te", label: "Telugu" }].map((language) => <MenuItem key={language.value} value={language.value}>{language.label}</MenuItem>)}</TextField></Grid>
               <Grid size={{ xs: 12, sm: 6 }}><FormField label="Scheduled check-in" value={form.scheduledStartAt} onChange={update("scheduledStartAt")} type="datetime-local" required /></Grid>
               <Grid size={{ xs: 12, sm: 6 }}><FormField label="Scheduled check-out" value={form.scheduledEndAt} onChange={update("scheduledEndAt")} type="datetime-local" required /></Grid>

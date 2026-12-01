@@ -6,9 +6,10 @@ const { normalizeIndianMobile } = require("../domain/attendance/phone-number");
 const { assertRepository } = require("../domain/repository-contract");
 const { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAthulyaSchedules, resolveAthulyaConnection, localDateInTimeZone } = require("../infrastructure/integrations/athulya-platform");
 const { verifyChiefVoiceSignature, normalizeChiefVoiceWebhook, normalizeChiefVoiceFailureWebhook } = require("../infrastructure/integrations/chiefvoice-webhook");
+const { normalizeSarvamWebhook } = require("../infrastructure/integrations/sarvam-webhook");
 const { processChiefVoiceResult, processChiefVoiceFailure } = require("../domain/attendance/chiefvoice-result");
 
-function createCallServiceRouter({ express, repository, queue, recordings }) {
+function createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler = null }) {
   if (!express?.Router) throw new Error("An Express-compatible module is required");
   assertRepository(repository);
   if (!queue?.enqueue || !queue?.transaction) throw new Error("A transactional durable job queue is required");
@@ -21,8 +22,27 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
     const supplied = Buffer.from(String(req.get("x-api-admin-token") || ""));
     return expected.length > 0 && expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
   };
+  const validateScheduledTickToken = (req) => {
+    const expected = Buffer.from(process.env.EVENTBRIDGE_SCHEDULER_TOKEN || "");
+    const header = String(req.get("x-eventbridge-token") || "");
+    const supplied = Buffer.from(header.slice(0, 7).toLowerCase() === "bearer " ? header.slice(7).trim() : "");
+    return expected.length >= 32 && expected.length === supplied.length && crypto.timingSafeEqual(expected, supplied);
+  };
   router.use(async (req, res, next) => {
     if (req.method === "POST" && req.path === "/webhooks/chiefvoice") return next();
+    if (req.method === "POST" && (req.path === "/sarvam/context" || req.path.startsWith("/webhooks/sarvam/"))) return next();
+    if (req.method === "POST" && req.path === "/internal/tasks/place-call") return next();
+    if (req.method === "POST" && req.path === "/internal/scheduled-tick") {
+      if (!validateScheduledTickToken(req)) return res.status(401).json({ error: "Valid scheduler credentials are required" });
+      try {
+        const minute = new Date().toISOString().slice(0, 16);
+        const job = await queue.enqueue("scheduled_maintenance", { requestedAt: new Date().toISOString() }, {
+          idempotencyKey: `scheduled-maintenance:${minute}`,
+          maxAttempts: 3,
+        });
+        return res.status(202).json({ accepted: true, jobId: job.id });
+      } catch (error) { return next(error); }
+    }
     if (req.path === "/test-platform" || req.path.startsWith("/test-platform/")) {
       if (!process.env.DEFAULT_ORGANIZATION_ID) return res.status(503).json({ error: "Default organization is not configured" });
       req.orgId = process.env.DEFAULT_ORGANIZATION_ID;
@@ -52,9 +72,12 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
         return next();
       }
 
-      const match = /^Bearer\s+(.+)$/i.exec(String(req.get("authorization") || ""));
-      if (!match) return res.status(401).json({ error: "Sign in or provide a service API key." });
-      const keyHash = crypto.createHash("sha256").update(match[1]).digest("hex");
+      const serviceKey = String(req.get("x-api-key") || "").trim();
+      const authorization = String(req.get("authorization") || "");
+      const presentedKey = serviceKey || (authorization.slice(0, 7).toLowerCase() === "bearer " ? authorization.slice(7).trim() : "");
+      if (!presentedKey) return res.status(401).json({ error: "Sign in or provide a service API key." });
+      // codeql[js/insufficient-password-hash] API keys are random 256-bit tokens; account passwords use scrypt.
+      const keyHash = crypto.createHash("sha256").update(presentedKey).digest("hex");
       const organizationId = await repository.resolveApiKey(keyHash);
       if (!organizationId) return res.status(401).json({ error: "API key is invalid or revoked" });
       req.orgId = organizationId;
@@ -69,6 +92,60 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
     }
     return req.orgId;
   };
+
+  router.post("/internal/tasks/place-call", async (req, res) => {
+    const expected = Buffer.from(String(process.env.CALL_TASK_SHARED_SECRET || ""));
+    const supplied = Buffer.from(String(req.get("x-call-task-token") || ""));
+    if (expected.length < 32 || expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+      return res.status(401).json({ error: "Invalid task credentials" });
+    }
+    if (typeof placeCallHandler !== "function") return res.status(503).json({ error: "Call task handler is unavailable" });
+    const payload = req.body?.payload;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return res.status(400).json({ error: "Invalid task payload" });
+    try {
+      await placeCallHandler(payload);
+      return res.status(204).send();
+    } catch (error) {
+      if (error.safeToRetry === false) return res.status(204).send();
+      if (error.status === 429) return res.status(429).send();
+      return res.status(500).json({ error: "Call task processing failed" });
+    }
+  });
+
+  router.post("/sarvam/context", async (req, res) => {
+    const expected = Buffer.from(String(process.env.SARVAM_CONTEXT_TOKEN || ""));
+    const supplied = Buffer.from(String(req.get("x-sarvam-context-token") || ""));
+    if (expected.length < 32 || expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+      return res.status(401).json({ error: "Invalid context credentials" });
+    }
+    const phoneNumber = normalizeIndianMobile(req.body?.user_identifier || req.body?.user_phone_number || req.body?.phone_number);
+    if (!phoneNumber) return res.status(400).json({ error: "A valid call phone number is required" });
+    try {
+      const context = await repository.getSarvamCallContextForPhone(phoneNumber);
+      if (!context) return res.status(404).json({ error: "No unique active call context matched" });
+      return res.status(200).json({ agent_variables: context });
+    } catch (error) { return next(error); }
+  });
+
+  router.post("/webhooks/sarvam/:callAttemptId/:callbackToken", async (req, res) => {
+    const { callAttemptId, callbackToken } = req.params;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(callAttemptId)
+      || !/^[A-Za-z0-9_-]{43}$/.test(callbackToken)) return res.status(404).json({ error: "Not found" });
+    try {
+      const tokenHash = crypto.createHash("sha256").update(callbackToken).digest("hex");
+      if (!await repository.verifySarvamWebhookToken(callAttemptId, tokenHash)) return res.status(401).json({ error: "Invalid callback credential" });
+      const event = normalizeSarvamWebhook(req.body);
+      if (event.callAttemptId && event.callAttemptId !== callAttemptId) return res.status(400).json({ error: "Callback correlation mismatch" });
+      const result = event.failure
+        ? await processChiefVoiceFailure({ event, repository, queue })
+        : await processChiefVoiceResult({ event, repository, queue });
+      return res.status(200).json({ received: true, ...(result.duplicate ? { duplicate: true } : {}) });
+    } catch (error) {
+      const status = error.status === 400 ? 400 : error.status === 404 ? 404 : 500;
+      console.error("[sarvam-webhook] processing failed", { code: String(error.safeCode || error.code || "webhook_processing_failed").replace(/[^a-z0-9_-]/gi, "").slice(0, 40) });
+      return res.status(status).json({ error: "Webhook processing failed" });
+    }
+  });
   const requireAdmin = (req, res) => {
     if (req.webUser?.role === "admin") return true;
     res.status(403).json({ error: "Admin access is required for this action." });
@@ -95,10 +172,18 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
   const getEffectiveCallingSettings = async (organizationId) => {
     const stored = await repository.getOrganizationCallSettings(organizationId);
     const storedRetry = stored.callRetry || {};
+    const storedProviderLimits = stored.providerLimits || {};
     const configuredGrace = envNumber("ATHULYA_LATE_SCHEDULE_GRACE_MINUTES", 2);
     const environmentGrace = Number.isInteger(configuredGrace) && configuredGrace >= 0 && configuredGrace <= 30 ? configuredGrace : 2;
+    const providerMaxConcurrentCalls = Math.max(1, envNumber("SARVAM_PROVIDER_MAX_CONCURRENT_CALLS", 4));
+    const infrastructureMaxConcurrentCalls = Math.min(providerMaxConcurrentCalls, Math.max(1, envNumber("MAX_CONCURRENT_CALLS", 3)));
+    const providerMaxCallsPerSecond = Math.max(0.001, envNumber("SARVAM_PROVIDER_MAX_CALLS_PER_SECOND", 20 / 60));
+    const infrastructureMaxCallsPerSecond = Math.min(providerMaxCallsPerSecond, Math.max(0.001, envNumber("CALL_TASK_MAX_DISPATCHES_PER_SECOND", 0.25)));
+    const infrastructureMaxConcurrentDispatches = Math.max(1, Math.min(5000, envNumber("CALL_TASK_MAX_CONCURRENT_DISPATCHES", 4)));
+    const activeCapacity = await repository.getProviderCallCapacity?.(`sarvam:${process.env.SARVAM_ORG_ID || "default"}`)
+      || { activeCalls: 0, activeDispatches: 0 };
     return {
-      defaultFromNumber: stored.defaultFromNumber ?? process.env.CHIEFVOICE_CALLER_ID ?? "",
+      defaultFromNumber: stored.defaultFromNumber ?? process.env.SARVAM_AGENT_PHONE_NUMBER ?? process.env.CHIEFVOICE_CALLER_ID ?? "",
       unansweredCallEscalation: stored.unansweredCallEscalation ?? "call_care_manager",
       lateScheduleGraceMinutes: stored.lateScheduleGraceMinutes ?? environmentGrace,
       retry: {
@@ -106,6 +191,19 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
         initialMinutes: storedRetry.initialMinutes ?? envNumber("CALL_RETRY_INITIAL_MINUTES", 3),
         multiplier: storedRetry.multiplier ?? envNumber("CALL_RETRY_MULTIPLIER", 1.2),
         maxMinutes: storedRetry.maxMinutes ?? envNumber("CALL_RETRY_MAX_MINUTES", 30),
+      },
+      providerLimits: {
+        maxConcurrentCalls: Math.min(storedProviderLimits.maxConcurrentCalls ?? infrastructureMaxConcurrentCalls, infrastructureMaxConcurrentCalls),
+        maxCallsPerSecond: Math.min(storedProviderLimits.maxCallsPerSecond ?? infrastructureMaxCallsPerSecond, infrastructureMaxCallsPerSecond),
+        maxConcurrentDispatches: Math.min(storedProviderLimits.maxConcurrentDispatches ?? infrastructureMaxConcurrentDispatches, infrastructureMaxConcurrentDispatches),
+        providerMaxConcurrentCalls,
+        infrastructureMaxConcurrentCalls,
+        providerMaxCallsPerSecond,
+        infrastructureMaxCallsPerSecond,
+        infrastructureMaxConcurrentDispatches,
+        activeCalls: activeCapacity.activeCalls,
+        activeDispatches: activeCapacity.activeDispatches,
+        source: Object.keys(storedProviderLimits).length ? "settings" : "environment",
       },
       webhookSecretConfigured: Boolean(stored.encryptedChiefVoiceWebhookSecret || process.env.CHIEFVOICE_WEBHOOK_SECRET),
       webhookSecretEnvironmentConfigured: Boolean(process.env.CHIEFVOICE_WEBHOOK_SECRET),
@@ -681,6 +779,27 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
         return res.status(400).json({ error: "Retry limit must be 1–20, initial/max intervals 1–1440 minutes with max ≥ initial, and multiplier 1–5" });
       }
       const existingSettings = await repository.getOrganizationCallSettings(organizationId);
+      let providerLimits = existingSettings.providerLimits || {};
+      if (body.providerLimits !== undefined) {
+        const input = body.providerLimits;
+        if (!input || typeof input !== "object" || Array.isArray(input)) return res.status(400).json({ error: "providerLimits must be an object" });
+        const maxConcurrentCalls = Number(input.maxConcurrentCalls);
+        const maxCallsPerSecond = Number(input.maxCallsPerSecond);
+        const maxConcurrentDispatches = Number(input.maxConcurrentDispatches);
+        const providerMaxConcurrentCalls = Math.max(1, envNumber("SARVAM_PROVIDER_MAX_CONCURRENT_CALLS", 4));
+        const infrastructureMaxConcurrentCalls = Math.min(providerMaxConcurrentCalls, Math.max(1, envNumber("MAX_CONCURRENT_CALLS", 3)));
+        const effectiveMaxCallsPerSecond = Math.min(
+          Math.max(0.001, envNumber("SARVAM_PROVIDER_MAX_CALLS_PER_SECOND", 20 / 60)),
+          Math.max(0.001, envNumber("CALL_TASK_MAX_DISPATCHES_PER_SECOND", 0.25)),
+        );
+        const infrastructureMaxConcurrentDispatches = Math.max(1, Math.min(5000, envNumber("CALL_TASK_MAX_CONCURRENT_DISPATCHES", 4)));
+        if (!Number.isInteger(maxConcurrentCalls) || maxConcurrentCalls < 1 || maxConcurrentCalls > infrastructureMaxConcurrentCalls
+          || !Number.isFinite(maxCallsPerSecond) || maxCallsPerSecond < 0.001 || maxCallsPerSecond > effectiveMaxCallsPerSecond
+          || !Number.isInteger(maxConcurrentDispatches) || maxConcurrentDispatches < 1 || maxConcurrentDispatches > infrastructureMaxConcurrentDispatches) {
+          return res.status(400).json({ error: `Provider limits must be concurrency 1–${infrastructureMaxConcurrentCalls}, call starts 0.001–${effectiveMaxCallsPerSecond} per second, and concurrent call starts 1–${infrastructureMaxConcurrentDispatches}.` });
+        }
+        providerLimits = { maxConcurrentCalls, maxCallsPerSecond, maxConcurrentDispatches };
+      }
       const webhookSecretInput = typeof body.chiefvoiceWebhookSecret === "string" ? body.chiefvoiceWebhookSecret.trim() : "";
       const clearWebhookSecret = body.clearChiefVoiceWebhookSecret === true;
       const apiKeyInput = typeof body.chiefvoiceApiKey === "string" ? body.chiefvoiceApiKey.trim() : "";
@@ -716,6 +835,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
         defaultFromNumber,
         lateScheduleGraceMinutes,
         callRetry: { maxConsecutiveNoAnswer, initialMinutes, multiplier, maxMinutes },
+        providerLimits,
         unansweredCallEscalation: body.unansweredCallEscalation ?? existingSettings.unansweredCallEscalation ?? "call_care_manager",
         encryptedChiefVoiceWebhookSecret,
         encryptedChiefVoiceApiKey,
@@ -729,7 +849,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
     try {
       const organizationId = org(req);
       const existingSettings = await repository.getOrganizationCallSettings(organizationId);
-      await repository.saveOrganizationCallSettings(organizationId, { ...existingSettings, defaultFromNumber: null, lateScheduleGraceMinutes: null, callRetry: null, unansweredCallEscalation: "call_care_manager", encryptedChiefVoiceWebhookSecret: null, encryptedChiefVoiceApiKey: null });
+      await repository.saveOrganizationCallSettings(organizationId, { ...existingSettings, defaultFromNumber: null, lateScheduleGraceMinutes: null, callRetry: null, providerLimits: null, unansweredCallEscalation: "call_care_manager", encryptedChiefVoiceWebhookSecret: null, encryptedChiefVoiceApiKey: null });
       res.json(await getEffectiveCallingSettings(organizationId));
     } catch (error) { fail(res, error); }
   });
@@ -750,7 +870,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
       const patientPhoneInput = String(body.patient?.phoneNumber || "").trim();
       const patientPhone = patientPhoneInput ? normalizeIndianMobile(patientPhoneInput) : "";
       if (missing.length || !fromNumber || !body.employee?.id || !body.employee?.name || !body.patient?.id || !body.patient?.name || !body.patient?.address) {
-        return res.status(400).json({ error: "Assignment requires assignmentId, language, scheduledStartAt, scheduledEndAt, employee identity, patient identity and address, and either fromNumber or the default ChiefVoice caller ID in Settings/.env" });
+        return res.status(400).json({ error: "Assignment requires assignmentId, language, scheduledStartAt, scheduledEndAt, employee identity, patient identity and address, and either fromNumber or the configured provider caller ID" });
       }
       if (!employeePhone) return res.status(400).json({ error: "Enter a valid 10-digit Indian employee mobile number, optionally prefixed with 91 or +91." });
       if (patientPhoneInput && !patientPhone) return res.status(400).json({ error: "Enter a valid 10-digit Indian patient mobile number, optionally prefixed with 91 or +91." });
@@ -778,7 +898,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
         }, client);
         const created = await repository.createAttendanceSession({
           organizationId, assignmentId: body.assignmentId, scheduleVersion: body.scheduleVersion || "1",
-          callProvider: "chiefvoice", fromNumber, language: body.language,
+          callProvider: process.env.CALL_PROVIDER || "sarvam", fromNumber, language: body.language,
           employee: { ...body.employee, companyName: employeeCompanyName, phoneNumber: employeePhone },
           patient: { ...body.patient, phoneNumber: patientPhone || undefined }, scheduledStartAt: startAt,
           scheduledEndAt: endAt, metadata: body.metadata || {},

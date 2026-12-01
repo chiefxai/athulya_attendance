@@ -99,7 +99,7 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       <Grid size={{ xs: 6, md: 3 }}><MetricCard label="Care categories" value={query.isLoading ? "—" : String(categories.length)} detail="Categories supplied in assignments" icon={<MedicalServicesRoundedIcon />} tint="#e9efff" accent="#1557c0" compact /></Grid>
       <Grid size={{ xs: 6, md: 3 }}><MetricCard label="GPS perimeter" value="Not connected" detail="Location verification is unavailable" icon={<ShareLocationRoundedIcon />} tint="#edf1f8" accent="#69778d" compact /></Grid>
     </Grid>
-    <Card sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: { xs: 380, md: 0 }, overflow: "hidden" }}>
+    <Card sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: { xs: 380, md: 0 }, overflow: "hidden", borderRadius: { xs: 1.25, sm: 1 } }}>
       <SearchFilterBar
         search={search}
         onSearchChange={(value) => { setSearch(value); setPage(0); }}

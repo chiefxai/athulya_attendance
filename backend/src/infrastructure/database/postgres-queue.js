@@ -32,7 +32,9 @@ class PostgresJobQueue {
 
   async enqueue(jobType, payload, { idempotencyKey, runAt = new Date(), maxAttempts = this.defaultMaxAttempts, client, skipIfPast = false } = {}) {
     if (!jobType || !idempotencyKey) throw new Error("jobType and idempotencyKey are required");
-    const result = await (client || this.pool).query(
+    // The durable job and its EventBridge schedule intent must commit together.
+    if (!client) return this.transaction((tx) => this.enqueue(jobType, payload, { idempotencyKey, runAt, maxAttempts, client: tx, skipIfPast }));
+    const result = await client.query(
       `INSERT INTO attendance_jobs (job_type, payload, idempotency_key, run_at, max_attempts)
        SELECT $1, $2::jsonb, $3, $4, $5
        WHERE NOT $6::boolean OR $4::timestamptz > NOW()
@@ -41,16 +43,91 @@ class PostgresJobQueue {
        RETURNING *`,
       [jobType, JSON.stringify(payload || {}), idempotencyKey, runAt, maxAttempts, skipIfPast],
     );
-    return result.rows[0];
+    const job = result.rows[0];
+    const shouldSchedule = job.status === "queued" && new Date(job.run_at).getTime() > Date.now() + 60_000;
+    if (shouldSchedule) {
+      await client.query(
+        `INSERT INTO attendance_schedule_outbox(job_id, action, run_at, status, available_at)
+         VALUES($1,'upsert',$2,'pending',NOW())
+         ON CONFLICT(job_id) DO UPDATE SET action='upsert',run_at=EXCLUDED.run_at,status='pending',attempts=0,
+           available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW()`,
+        [job.id, job.run_at],
+      );
+    } else {
+      await client.query(
+        `UPDATE attendance_schedule_outbox SET action='delete',run_at=NULL,status='pending',attempts=0,
+           available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW() WHERE job_id=$1`,
+        [job.id],
+      );
+    }
+    return job;
   }
 
   async reschedule(jobId, runAt = new Date()) {
+    return this.transaction(async (client) => {
+      const result = await client.query(
+        `UPDATE attendance_jobs SET run_at=LEAST(run_at,$2), updated_at=NOW()
+         WHERE id=$1 AND status='queued' RETURNING id,run_at`, [jobId, runAt],
+      );
+      if (!result.rowCount) return false;
+      const { id, run_at: scheduledAt } = result.rows[0];
+      if (new Date(scheduledAt).getTime() > Date.now() + 60_000) {
+        await client.query(
+          `INSERT INTO attendance_schedule_outbox(job_id,action,run_at,status,available_at)
+           VALUES($1,'upsert',$2,'pending',NOW())
+           ON CONFLICT(job_id) DO UPDATE SET action='upsert',run_at=EXCLUDED.run_at,status='pending',attempts=0,
+             available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW()`, [id, scheduledAt],
+        );
+      } else {
+        await client.query(`UPDATE attendance_schedule_outbox SET action='delete',run_at=NULL,status='pending',attempts=0,available_at=NOW(),lease_until=NULL,updated_at=NOW() WHERE job_id=$1`, [id]);
+      }
+      return true;
+    });
+  }
+
+  async claimScheduleOutbox(limit = 50) {
     const result = await this.pool.query(
-      `UPDATE attendance_jobs SET run_at=LEAST(run_at,$2), updated_at=NOW()
-       WHERE id=$1 AND status='queued' RETURNING id`,
-      [jobId, runAt],
+      `WITH candidates AS (
+         SELECT job_id FROM attendance_schedule_outbox
+         WHERE (status='pending' AND available_at<=NOW()) OR (status='processing' AND lease_until<NOW())
+         ORDER BY available_at,updated_at FOR UPDATE SKIP LOCKED LIMIT $1
+       )
+       UPDATE attendance_schedule_outbox o SET status='processing',attempts=o.attempts+1,
+         lease_until=NOW()+INTERVAL '60 seconds',updated_at=NOW()
+       FROM candidates c WHERE o.job_id=c.job_id RETURNING o.*`, [limit],
     );
-    return result.rowCount === 1;
+    return result.rows;
+  }
+
+  async markScheduleOutboxDelivered(jobId, action) {
+    if (action === "delete") {
+      await this.pool.query("DELETE FROM attendance_schedule_outbox WHERE job_id=$1", [jobId]);
+      return;
+    }
+    await this.pool.query(
+      `UPDATE attendance_schedule_outbox SET status='delivered',lease_until=NULL,last_error=NULL,
+         reconciled_at=NOW(),updated_at=NOW() WHERE job_id=$1`, [jobId],
+    );
+  }
+
+  async markScheduleOutboxFailed(jobId, error, attempts = 1) {
+    const delay = Math.min(3600, 5 * (2 ** Math.min(10, Math.max(0, attempts - 1))));
+    await this.pool.query(
+      `UPDATE attendance_schedule_outbox SET status='pending',available_at=NOW()+($2 * INTERVAL '1 second'),
+         lease_until=NULL,last_error=$3,updated_at=NOW() WHERE job_id=$1`,
+      [jobId, delay, String(error?.message || error || "schedule write failed").slice(0, 1000)],
+    );
+  }
+
+  async listFutureJobsNeedingSchedule(limit = 100) {
+    const result = await this.pool.query(
+      `SELECT j.id,j.run_at FROM attendance_jobs j
+       LEFT JOIN attendance_schedule_outbox o ON o.job_id=j.id
+       WHERE j.status='queued' AND j.run_at>NOW()+INTERVAL '60 seconds'
+         AND (o.job_id IS NULL OR (o.status='delivered' AND (o.reconciled_at IS NULL OR o.reconciled_at<NOW()-INTERVAL '6 hours')))
+       ORDER BY j.run_at LIMIT $1`, [limit],
+    );
+    return result.rows;
   }
 
   async claim(workerId) {
@@ -79,27 +156,48 @@ class PostgresJobQueue {
   }
 
   async complete(jobId, workerId) {
-    const result = await this.pool.query(
-      `UPDATE attendance_jobs SET status='done', completed_at=NOW(), lease_owner=NULL,
-       lease_until=NULL, last_error=NULL, updated_at=NOW()
-       WHERE id=$1 AND status='running' AND lease_owner=$2 RETURNING id`,
-      [jobId, workerId],
-    );
-    if (!result.rowCount) throw new Error(`Job ${jobId} is no longer leased by ${workerId}`);
+    await this.transaction(async (client) => {
+      const result = await client.query(
+        `UPDATE attendance_jobs SET status='done', completed_at=NOW(), lease_owner=NULL,
+         lease_until=NULL, last_error=NULL, updated_at=NOW()
+         WHERE id=$1 AND status='running' AND lease_owner=$2 RETURNING id`, [jobId, workerId],
+      );
+      if (!result.rowCount) throw new Error(`Job ${jobId} is no longer leased by ${workerId}`);
+      await client.query(
+        `UPDATE attendance_schedule_outbox SET action='delete',run_at=NULL,status='pending',attempts=0,
+           available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW() WHERE job_id=$1`, [jobId],
+      );
+    });
   }
 
   async fail(job, workerId, error) {
     const message = String(error?.message || error || "Job failed").slice(0, 4000);
     const dead = error?.retryable === false || job.attempts >= job.max_attempts;
     const delayMs = backoffMilliseconds(job.attempts, this.retry);
-    const result = await this.pool.query(
-      `UPDATE attendance_jobs SET status=$3,
-       run_at=CASE WHEN $3='queued' THEN NOW() + ($4 * INTERVAL '1 millisecond') ELSE run_at END,
-       lease_owner=NULL, lease_until=NULL, last_error=$5, updated_at=NOW()
-       WHERE id=$1 AND status='running' AND lease_owner=$2 RETURNING id`,
-      [job.id, workerId, dead ? "dead" : "queued", delayMs, message],
-    );
-    if (!result.rowCount) throw new Error(`Job ${job.id} is no longer leased by ${workerId}`);
+    await this.transaction(async (client) => {
+      const result = await client.query(
+        `UPDATE attendance_jobs SET status=$3,
+         run_at=CASE WHEN $3='queued' THEN NOW() + ($4 * INTERVAL '1 millisecond') ELSE run_at END,
+         lease_owner=NULL, lease_until=NULL, last_error=$5, updated_at=NOW()
+         WHERE id=$1 AND status='running' AND lease_owner=$2 RETURNING id,run_at,status`,
+        [job.id, workerId, dead ? "dead" : "queued", delayMs, message],
+      );
+      if (!result.rowCount) throw new Error(`Job ${job.id} is no longer leased by ${workerId}`);
+      const updated = result.rows[0];
+      if (updated.status === "queued" && new Date(updated.run_at).getTime() > Date.now() + 60_000) {
+        await client.query(
+          `INSERT INTO attendance_schedule_outbox(job_id,action,run_at,status,available_at)
+           VALUES($1,'upsert',$2,'pending',NOW())
+           ON CONFLICT(job_id) DO UPDATE SET action='upsert',run_at=EXCLUDED.run_at,status='pending',attempts=0,
+             available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW()`, [updated.id, updated.run_at],
+        );
+      } else {
+        await client.query(
+          `UPDATE attendance_schedule_outbox SET action='delete',run_at=NULL,status='pending',attempts=0,
+             available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW() WHERE job_id=$1`, [job.id],
+        );
+      }
+    });
   }
 
   async heartbeat(jobId, workerId) {

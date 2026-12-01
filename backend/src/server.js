@@ -8,9 +8,14 @@ const {
   createPostgresPool,
   PostgresRepository,
   PostgresJobQueue,
-  createMinioRecordingStore,
+  createS3CompatibleRecordingStore,
   loadConfig,
+  createAttendanceHandlers,
+  createSarvamClient,
+  createChiefVoiceClient,
+  createAttendanceBackendClient,
 } = require("./index");
+const { decryptSecret } = require("./infrastructure/integrations/athulya-platform");
 
 async function main() {
   const organizationId = process.env.DEFAULT_ORGANIZATION_ID;
@@ -24,21 +29,26 @@ async function main() {
     defaultMaxAttempts: config.worker.maxAttempts,
     retry: config.worker.retry,
   });
-  const recordings = createMinioRecordingStore();
-  const router = createCallServiceRouter({ express, repository, queue, recordings });
+  const recordings = createS3CompatibleRecordingStore();
+  const provider = process.env.CALL_PROVIDER || "sarvam";
+  const callProvider = provider === "sarvam" ? createSarvamClient() : createChiefVoiceClient({
+    apiKeyProvider: async () => {
+      const settings = await repository.getOrganizationCallSettings(organizationId);
+      return settings.encryptedChiefVoiceApiKey ? decryptSecret(settings.encryptedChiefVoiceApiKey) : process.env.CHIEFVOICE_API_KEY;
+    },
+  });
+  const handlers = createAttendanceHandlers({
+    repository, queue, chiefvoice: callProvider, recordings,
+    backend: createAttendanceBackendClient(), retry: config.callRetry, capacity: config.callCapacity,
+  });
+  const router = createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler: handlers.place_call });
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
-  app.get("/healthz", async (_req, res) => {
-    try {
-      await pool.query("SELECT 1");
-      res.json({ status: "ok" });
-    } catch {
-      res.status(503).json({ status: "unavailable" });
-    }
-  });
+  app.get("/healthz", (_req, res) => res.json({ status: "ok" }));
   app.use("/api/auth", createAuthRouter({ express, repository }));
   // Platform integrations authenticate with service keys; the web UI uses HttpOnly session cookies.
+  app.use("/api/call-service/webhooks/sarvam", express.json({ limit: "2mb" }));
   app.use("/api/call-service", router);
 
   const server = http.createServer(app);

@@ -14,7 +14,7 @@ import { formatAppDateTime } from "../utils/dateTime";
 
 const example = [
   "curl -X POST https://calls.elvoryx.in/api/call-service/assignments \\",
-  "  -H \"Authorization: Bearer <YOUR_API_KEY>\" \\",
+  "  -H \"X-API-Key: <YOUR_API_KEY>\" \\",
   "  -H \"Content-Type: application/json\" \\",
   "  -d '{",
   '    "assignmentId": "SHIFT-2026-001",',
@@ -27,11 +27,11 @@ const example = [
 ].join("\n");
 const sessionArtifactsExample = [
   "curl -X GET https://calls.elvoryx.in/api/call-service/assignments/<SESSION_ID>/artifacts \\",
-  "  -H \"Authorization: Bearer <YOUR_API_KEY>\"",
+  "  -H \"X-API-Key: <YOUR_API_KEY>\"",
 ].join("\n");
 const recordingExample = [
   "curl -L https://calls.elvoryx.in/api/call-service/assignments/<SESSION_ID>/recordings/<ATTEMPT_ID> \\",
-  "  -H \"Authorization: Bearer <YOUR_API_KEY>\" \\",
+  "  -H \"X-API-Key: <YOUR_API_KEY>\" \\",
   "  --output call-recording.wav",
 ].join("\n");
 const completionPayloadExample = [
@@ -152,8 +152,8 @@ export function ApiAccessPage({ section = "docs" }: { section?: "settings" | "do
     <SectionCard title="1. Authentication and base URL" subtitle="Use the service API key from your server. Keep it out of browser and mobile application code.">
       <Stack spacing={1.25}>
         <Typography variant="body2">Base URL: <Box component="code">https://calls.elvoryx.in/api/call-service</Box></Typography>
-        <Typography variant="body2">Send <Box component="code">Authorization: Bearer &lt;YOUR_API_KEY&gt;</Box> and <Box component="code">Content-Type: application/json</Box> on API requests. Create and revoke keys from the signed-in app under Settings → API configuration; the full key is shown once.</Typography>
-        <Typography variant="caption" color="text.secondary">All records and recordings are scoped to the organization that owns the API key. ChiefVoice webhooks use provider signature validation instead of this bearer key.</Typography>
+        <Typography variant="body2">Send <Box component="code">X-API-Key: &lt;YOUR_API_KEY&gt;</Box> and <Box component="code">Content-Type: application/json</Box> on API requests. Create and revoke keys from the signed-in app under Settings → API configuration; the full key is shown once.</Typography>
+        <Typography variant="caption" color="text.secondary">All records and recordings are scoped to the organization that owns the API key. Provider callbacks use their own request validation instead of this bearer key.</Typography>
       </Stack>
     </SectionCard>
     </Box>
@@ -161,7 +161,7 @@ export function ApiAccessPage({ section = "docs" }: { section?: "settings" | "do
     <Box id="directory" sx={{ scrollMarginTop: 100 }}>
     <SectionCard title="Save staff and patient profiles" subtitle="Create directory records before scheduling assignments. Newly saved people appear in the New assignment dropdowns.">
       <Stack spacing={1.5}>
-        <Typography variant="body2">Both endpoints require <Box component="code">Authorization: Bearer &lt;API_KEY&gt;</Box> and <Box component="code">Content-Type: application/json</Box>.</Typography>
+        <Typography variant="body2">Both endpoints require <Box component="code">X-API-Key: &lt;API_KEY&gt;</Box> and <Box component="code">Content-Type: application/json</Box>.</Typography>
         <Grid container spacing={2}>
           <Grid size={{ xs: 12, lg: 6 }}>
             <Typography variant="subtitle2" fontWeight={700}>Save staff</Typography>
@@ -183,7 +183,7 @@ export function ApiAccessPage({ section = "docs" }: { section?: "settings" | "do
     <SectionCard title="Create an assignment from your platform" subtitle="POST a duty assignment. The service creates separate check-in and check-out tasks and retries each asynchronously.">
       <Stack spacing={1.5}>
         <Typography variant="body2">Endpoint: <Box component="code">POST /api/call-service/assignments</Box></Typography>
-        <Typography variant="body2">Headers: <Box component="code">Authorization: Bearer &lt;API_KEY&gt;</Box> and <Box component="code">Content-Type: application/json</Box>.</Typography>
+        <Typography variant="body2">Headers: <Box component="code">X-API-Key: &lt;API_KEY&gt;</Box> and <Box component="code">Content-Type: application/json</Box>.</Typography>
         <Paper variant="outlined" sx={{ position: "relative", p: 1.5, bgcolor: "#f7f9fc", overflow: "auto" }}>
           <IconButton size="small" aria-label="Copy API example" onClick={() => copy(example)} sx={{ position: "absolute", right: 8, top: 8, zIndex: 1 }}><ContentCopyRoundedIcon fontSize="small" /></IconButton>
           <Box component="pre" sx={{ m: 0, pr: 5, whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 12, lineHeight: 1.6 }}>{example}</Box>
@@ -229,12 +229,12 @@ export function ApiAccessPage({ section = "docs" }: { section?: "settings" | "do
         <SectionCard title="Retrieve a session transcript and logs" subtitle="Use the session ID returned when creating an assignment. The response includes both attendance stages, call attempts, transcripts, extracted outcomes, and audit events.">
           <Stack spacing={1.5}>
             <Typography variant="body2">Endpoint: <Box component="code">GET /api/call-service/assignments/&#123;SESSION_ID&#125;/artifacts</Box></Typography>
-            <Typography variant="body2">Authentication: <Box component="code">Authorization: Bearer &lt;API_KEY&gt;</Box>. The service API key must belong to the session organization.</Typography>
+            <Typography variant="body2">Authentication: <Box component="code">X-API-Key: &lt;API_KEY&gt;</Box>. The service API key must belong to the session organization.</Typography>
             <Paper variant="outlined" sx={{ position: "relative", p: 1.5, bgcolor: "#f7f9fc", overflow: "auto" }}>
               <IconButton size="small" aria-label="Copy session artifacts example" onClick={() => copy(sessionArtifactsExample)} sx={{ position: "absolute", right: 8, top: 8, zIndex: 1 }}><ContentCopyRoundedIcon fontSize="small" /></IconButton>
               <Box component="pre" sx={{ m: 0, pr: 5, whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 12, lineHeight: 1.6 }}>{sessionArtifactsExample}</Box>
             </Paper>
-            <Typography variant="caption" color="text.secondary">The response contains <Box component="code">session</Box>, <Box component="code">callAttempts</Box>, <Box component="code">transcripts</Box>, and <Box component="code">logs</Box>. Recording URLs are returned only for recordings already stored in private MinIO.</Typography>
+            <Typography variant="caption" color="text.secondary">The response contains <Box component="code">session</Box>, <Box component="code">callAttempts</Box>, <Box component="code">transcripts</Box>, and <Box component="code">logs</Box>. Recording URLs are returned only for recordings already stored in the private GCS bucket.</Typography>
           </Stack>
         </SectionCard>
       </Grid>
@@ -242,7 +242,7 @@ export function ApiAccessPage({ section = "docs" }: { section?: "settings" | "do
         <SectionCard title="Download a call recording" subtitle="Recordings are streamed from private storage through the authenticated service API.">
           <Stack spacing={1.5}>
             <Typography variant="body2">Endpoint: <Box component="code">GET /api/call-service/assignments/&#123;SESSION_ID&#125;/recordings/&#123;ATTEMPT_ID&#125;</Box></Typography>
-            <Typography variant="body2">Authentication: <Box component="code">Authorization: Bearer &lt;API_KEY&gt;</Box>. The attempt must belong to the requested session.</Typography>
+            <Typography variant="body2">Authentication: <Box component="code">X-API-Key: &lt;API_KEY&gt;</Box>. The attempt must belong to the requested session.</Typography>
             <Paper variant="outlined" sx={{ position: "relative", p: 1.5, bgcolor: "#f7f9fc", overflow: "auto" }}>
               <IconButton size="small" aria-label="Copy recording download example" onClick={() => copy(recordingExample)} sx={{ position: "absolute", right: 8, top: 8, zIndex: 1 }}><ContentCopyRoundedIcon fontSize="small" /></IconButton>
               <Box component="pre" sx={{ m: 0, pr: 5, whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 12, lineHeight: 1.6 }}>{recordingExample}</Box>

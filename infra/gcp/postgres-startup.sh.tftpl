@@ -1,0 +1,74 @@
+#!/bin/bash
+set -euo pipefail
+
+exec > >(tee -a /var/log/attendance-postgres-startup.log) 2>&1
+
+PROJECT_ID='${project_id}'
+PASSWORD_SECRET_ID='${database_password_secret_id}'
+REDIS_PASSWORD_SECRET_ID='${redis_password_secret_id}'
+DATABASE_NAME='${database_name}'
+DATABASE_USER='${database_user}'
+
+get_access_token() {
+  curl --fail --silent --show-error \
+    -H 'Metadata-Flavor: Google' \
+    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
+}
+
+ACCESS_TOKEN="$(get_access_token)"
+DB_PASSWORD="$(curl --fail --silent --show-error \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  "https://secretmanager.googleapis.com/v1/projects/$PROJECT_ID/secrets/$PASSWORD_SECRET_ID/versions/latest:access" \
+  | python3 -c 'import base64,json,sys; print(base64.b64decode(json.load(sys.stdin)["payload"]["data"]).decode())')"
+REDIS_PASSWORD="$(curl --fail --silent --show-error \
+  -H "Authorization: Bearer $(get_access_token)" \
+  "https://secretmanager.googleapis.com/v1/projects/$PROJECT_ID/secrets/$REDIS_PASSWORD_SECRET_ID/versions/latest:access" \
+  | python3 -c 'import base64,json,sys; print(base64.b64decode(json.load(sys.stdin)["payload"]["data"]).decode())')"
+unset ACCESS_TOKEN
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install --yes postgresql redis-server
+
+PG_VERSION="$(find /etc/postgresql -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n 1)"
+PG_CONFIG="/etc/postgresql/$PG_VERSION/main/postgresql.conf"
+PG_HBA="/etc/postgresql/$PG_VERSION/main/pg_hba.conf"
+sed -i "s|^[#[:space:]]*listen_addresses[[:space:]]*=.*|listen_addresses = '*'|" "$PG_CONFIG"
+PG_HBA_RULE="host ${database_name} ${database_user} 10.42.0.0/24 scram-sha-256"
+grep -qxF "$PG_HBA_RULE" "$PG_HBA" || printf '\n%s\n' "$PG_HBA_RULE" >> "$PG_HBA"
+systemctl restart postgresql
+
+export DB_USER='${database_user}' DB_PASSWORD="$DB_PASSWORD" DB_NAME='${database_name}'
+runuser -u postgres --preserve-environment -- psql <<'SQL'
+\getenv db_user DB_USER
+\getenv db_password DB_PASSWORD
+\getenv db_name DB_NAME
+SELECT format('CREATE ROLE %I LOGIN', :'db_user')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'db_user')
+\gexec
+SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'db_user', :'db_password')
+\gexec
+SELECT format('CREATE DATABASE %I OWNER %I', :'db_name', :'db_user')
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'db_name')
+\gexec
+SQL
+unset DB_PASSWORD DB_USER DB_NAME
+
+REDIS_CONFIG=/etc/redis/redis.conf
+sed -i 's/^[#[:space:]]*bind .*/bind 127.0.0.1 10.42.0.10/' "$REDIS_CONFIG"
+python3 - "$REDIS_CONFIG" "$REDIS_PASSWORD" <<'PYREDIS'
+import json
+import pathlib
+import sys
+config = pathlib.Path(sys.argv[1])
+password = sys.argv[2]
+lines = [line for line in config.read_text().splitlines() if not line.lstrip().startswith("requirepass ")]
+lines.append("requirepass " + json.dumps(password))
+config.write_text("\n".join(lines) + "\n")
+PYREDIS
+unset REDIS_PASSWORD
+systemctl restart redis-server
+
+# Redis is reachable only from the private application subnet and requires authentication.
+touch /var/lib/attendance-postgres-ready

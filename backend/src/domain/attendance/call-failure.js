@@ -14,7 +14,8 @@ const NO_ANSWER_FAILURE_CODES = new Set([
   "busy",
   "user_busy",
   "subscriber_busy",
-  // Unavailable post-call transcript means attendance is unverified; retry it.
+  // ChiefVoice can fail post-call STT because the call yielded no usable
+  // transcript. Attendance is then unverified, so keep it on the retry path.
   "no_transcript_data_error",
   "notranscriptdataerror",
   "recording_transcription_failed",

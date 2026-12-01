@@ -1,0 +1,8 @@
+environment = "prod"
+aws_region = "ap-south-1"
+api_gateway_url = "https://REPLACE_WITH_PROD_API_GATEWAY_HOST"
+gcp_project_id = "REPLACE_WITH_PROD_GCP_PROJECT_ID"
+gcp_project_number = "REPLACE_WITH_PROD_GCP_PROJECT_NUMBER"
+api_gateway_key_secret_id = "attendance-prod-api-gateway-key"
+scheduler_token_secret_id = "attendance-prod-eventbridge-scheduler-token"
+schedule_manager_token_secret_id = "attendance-prod-schedule-manager-token"

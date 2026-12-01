@@ -3,7 +3,7 @@
 const os = require("node:os");
 const crypto = require("node:crypto");
 
-function startWorkers({ queue, handlers, concurrency = 4, pollMs = 500, workerPrefix = os.hostname() } = {}) {
+function startWorkers({ queue, handlers, dispatchCall = null, concurrency = 4, pollMs = 500, workerPrefix = os.hostname() } = {}) {
   if (!queue || !handlers) throw new Error("queue and handlers are required");
   let stopping = false;
   const workerIds = Array.from({ length: concurrency }, (_, index) => `${workerPrefix}-${index}-${crypto.randomUUID()}`);
@@ -28,6 +28,11 @@ function startWorkers({ queue, handlers, concurrency = 4, pollMs = 500, workerPr
       }, Math.max(1000, Math.floor((queue.leaseMs || 60_000) / 3)));
       heartbeat.unref?.();
       try {
+        if (job.job_type === "place_call" && dispatchCall) {
+          await dispatchCall(job);
+          await queue.complete(job.id, workerId);
+          continue;
+        }
         const handler = handlers[job.job_type];
         if (!handler) throw new Error(`No handler registered for job type ${job.job_type}`);
         await handler(job.payload, { job, queue, workerId });
@@ -50,4 +55,41 @@ function startWorkers({ queue, handlers, concurrency = 4, pollMs = 500, workerPr
   };
 }
 
-module.exports = { startWorkers };
+async function processDueJobs({ queue, handlers, dispatchCall = null, maxJobs = 10, workerId = `http-${crypto.randomUUID()}` } = {}) {
+  if (!queue || !handlers) throw new Error("queue and handlers are required");
+  const limit = Math.max(1, Math.min(100, Number(maxJobs) || 10));
+  const result = { processed: 0, failed: 0, maxJobs: limit };
+
+  while (result.processed < limit) {
+    const job = await queue.claim(workerId);
+    if (!job) break;
+    const heartbeat = setInterval(() => {
+      queue.heartbeat(job.id, workerId).catch((error) => {
+        console.error("[attendance-worker] lease heartbeat failed", error.message);
+      });
+    }, Math.max(1000, Math.floor((queue.leaseMs || 60_000) / 3)));
+    heartbeat.unref?.();
+    try {
+      if (job.job_type === "place_call" && dispatchCall) {
+        await dispatchCall(job);
+      } else {
+        const handler = handlers[job.job_type];
+        if (!handler) throw new Error(`No handler registered for job type ${job.job_type}`);
+        await handler(job.payload, { job, queue, workerId });
+      }
+      await queue.complete(job.id, workerId);
+    } catch (error) {
+      result.failed += 1;
+      console.error(`[attendance-worker] ${job.job_type} failed`, error.message);
+      try { await queue.fail(job, workerId, error); }
+      catch (queueError) { console.error("[attendance-worker] could not update failed job", queueError.message); }
+    } finally {
+      clearInterval(heartbeat);
+      result.processed += 1;
+    }
+  }
+
+  return result;
+}
+
+module.exports = { startWorkers, processDueJobs };

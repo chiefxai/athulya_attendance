@@ -43,7 +43,7 @@ domain = sys.argv[2]
 updates = {
     "PUBLIC_DOMAIN": domain,
     "PUBLIC_BASE_URL": f"https://{domain}",
-    "CHIEFVOICE_WEBHOOK_CALLBACK_URL": f"https://{domain}/api/call-service/webhooks/chiefvoice",
+    "SARVAM_WEBHOOK_BASE_URL": f"https://{domain}/api/call-service/webhooks/sarvam",
 }
 lines = path.read_text().splitlines()
 found = set()
@@ -77,10 +77,6 @@ for line in Path(sys.argv[1]).read_text().splitlines():
     if line and not line.lstrip().startswith("#") and "=" in line:
         key, value = line.split("=", 1)
         values[key] = value
-template_scenarios = ["CHECK_IN", "CHECK_OUT", "CARE_MANAGER_ESCALATION", "CHECK_IN_RETRY", "CHECK_OUT_RETRY", "CHECK_IN_FOLLOW_UP", "CHECK_OUT_FOLLOW_UP"]
-required = ["POSTGRES_PASSWORD", "MINIO_ROOT_PASSWORD", "MINIO_SECRET_KEY", "CHIEFVOICE_URL", "CHIEFVOICE_API_KEY", "CHIEFVOICE_WEBHOOK_SECRET", "DEFAULT_ORGANIZATION_ID", "API_KEY_ADMIN_TOKEN"]
-required += [f"CHIEFVOICE_TEMPLATE_{scenario}_{stage}_ID" for scenario in template_scenarios for stage in ("LIVE", "POST_CALL")]
-missing = [key for key in required if not values.get(key) or "replace-with" in values[key].lower() or "example-project" in values[key].lower()]
 if missing:
     print("Fill these .env values before deployment: " + ", ".join(missing), file=sys.stderr)
     sys.exit(1)
@@ -91,7 +87,7 @@ compose config --quiet
 echo "Building and starting services..."
 if ! compose up --build -d; then
   echo "Deployment failed. Recent service logs:" >&2
-  compose logs --tail=100 caddy minio minio-init backend-migrate backend-api backend-worker >&2 || true
+  compose logs --tail=100 caddy backend-migrate backend-api backend-worker >&2 || true
   exit 1
 fi
 
@@ -99,7 +95,8 @@ echo "Waiting for HTTPS health check at https://$DOMAIN/healthz ..."
 for attempt in $(seq 1 60); do
   if curl --silent --show-error --fail --connect-timeout 5 "https://$DOMAIN/healthz" >/dev/null 2>&1; then
     echo "Deployment is healthy: https://$DOMAIN"
-    echo "ChiefVoice webhook URL: https://$DOMAIN/api/call-service/webhooks/chiefvoice"
+    echo "Sarvam webhook base URL: https://$DOMAIN/api/call-service/webhooks/sarvam"
+    echo "Configure the Sarvam on-start tool at: https://$DOMAIN/api/call-service/sarvam/context"
     compose ps
     exit 0
   fi

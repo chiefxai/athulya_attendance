@@ -20,6 +20,7 @@ const emptySettings: CallingForm = {
   unansweredCallEscalation: "call_care_manager",
   lateScheduleGraceMinutes: 2,
   retry: { maxConsecutiveNoAnswer: 3, initialMinutes: 3, multiplier: 1.2, maxMinutes: 30 },
+  providerLimits: { maxConcurrentCalls: 3, maxCallsPerSecond: 0.25, maxConcurrentDispatches: 4, providerMaxConcurrentCalls: 4, infrastructureMaxConcurrentCalls: 3, providerMaxCallsPerSecond: 20 / 60, infrastructureMaxCallsPerSecond: 0.25, infrastructureMaxConcurrentDispatches: 4, activeCalls: 0, activeDispatches: 0, source: "environment" },
   chiefvoiceWebhookSecret: "",
   clearChiefVoiceWebhookSecret: false,
   chiefvoiceApiKey: "",
@@ -41,7 +42,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
 
   useEffect(() => {
     if (!settings.data) return;
-    setForm({ defaultFromNumber: settings.data.defaultFromNumber, unansweredCallEscalation: settings.data.unansweredCallEscalation, lateScheduleGraceMinutes: settings.data.lateScheduleGraceMinutes, retry: settings.data.retry, chiefvoiceWebhookSecret: "", clearChiefVoiceWebhookSecret: false, chiefvoiceApiKey: "", clearChiefVoiceApiKey: false });
+    setForm({ defaultFromNumber: settings.data.defaultFromNumber, unansweredCallEscalation: settings.data.unansweredCallEscalation, lateScheduleGraceMinutes: settings.data.lateScheduleGraceMinutes, retry: settings.data.retry, providerLimits: settings.data.providerLimits, chiefvoiceWebhookSecret: "", clearChiefVoiceWebhookSecret: false, chiefvoiceApiKey: "", clearChiefVoiceApiKey: false });
   }, [settings.data]);
   useEffect(() => {
     if (integration.data) setIntegrationForm({ integrationName: integration.data.integrationName, apiBaseUrl: integration.data.apiBaseUrl, enabled: integration.data.enabled, autoSyncEnabled: integration.data.autoSyncEnabled, autoSyncScope: integration.data.autoSyncScope, autoSyncScopeId: integration.data.autoSyncScopeId, apiKey: "" });
@@ -102,12 +103,12 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
         <Stack component="form" onSubmit={submit} spacing={2.5}>
           <Box><Typography variant="h6">Outbound caller ID</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used when an assignment does not provide its own fromNumber.</Typography></Box>
           <TextField
-            fullWidth label="Default ChiefVoice caller ID" placeholder="+918071580130" value={form.defaultFromNumber}
+            fullWidth label="Default Sarvam caller ID" placeholder="+918071580130" value={form.defaultFromNumber}
             onChange={(event) => setForm((current) => ({ ...current, defaultFromNumber: event.target.value }))}
             helperText={settings.data.source.defaultFromNumber === "settings" ? "Workspace setting override · E.164 format" : "Using .env fallback · saving here overrides it"}
             inputProps={{ inputMode: "tel" }}
           />
-          <Box><Typography variant="h6">ChiefVoice webhook signing secret</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used to verify incoming ChiefVoice callbacks. Workspace overrides are encrypted in the database and never displayed after saving.</Typography></Box>
+          <Box><Typography variant="h6">Legacy ChiefVoice webhook secret</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used only when CALL_PROVIDER=chiefvoice. Sarvam callbacks use per-call credentials managed by the GCP webhook function.</Typography></Box>
           <TextField
             fullWidth type="password" label="Webhook signing secret" autoComplete="new-password"
             value={form.chiefvoiceWebhookSecret}
@@ -127,7 +128,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
             variant="text" sx={{ alignSelf: "flex-start" }}
             onClick={() => setForm((current) => ({ ...current, chiefvoiceWebhookSecret: "", clearChiefVoiceWebhookSecret: !current.clearChiefVoiceWebhookSecret }))}
           >{form.clearChiefVoiceWebhookSecret ? "Keep workspace override" : "Use .env fallback"}</Button>}
-          <Box><Typography variant="h6">ChiefVoice API key</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used for outbound calls and recordings. Workspace overrides are encrypted in the database and never shown after saving.</Typography></Box>
+          <Box><Typography variant="h6">Legacy ChiefVoice API key</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used only when CALL_PROVIDER=chiefvoice. Configure SARVAM_API_KEY in Secret Manager for production Sarvam calls.</Typography></Box>
           <TextField
             fullWidth type="password" label="ChiefVoice API key" autoComplete="new-password"
             value={form.chiefvoiceApiKey}
@@ -153,6 +154,12 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
           <Grid container spacing={2}>
             <Grid size={{ xs: 12, sm: 6 }}><FormControl fullWidth size="small"><InputLabel id="unanswered-escalation-label">After unanswered calls</InputLabel><Select labelId="unanswered-escalation-label" label="After unanswered calls" value={form.unansweredCallEscalation} onChange={(event) => setForm((current) => ({ ...current, unansweredCallEscalation: event.target.value as CallingForm["unansweredCallEscalation"] }))}><MenuItem value="platform_notification">Notify care manager in this app</MenuItem><MenuItem value="call_care_manager">Call the care manager</MenuItem></Select></FormControl></Grid>
             <Grid size={{ xs: 12, sm: 6 }}><Typography variant="body2" color="text.secondary" sx={{ pt: { sm: 1 } }}>After three unanswered calls, the assigned care manager is called by default. You can switch to an in-app notification.</Typography></Grid>
+          </Grid>
+          <Box><Typography variant="h6">Sarvam capacity</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>These limits apply across all running workers. Infrastructure caps are enforced globally; workspace settings can only lower them. Current provider plan: at most {settings.data.providerLimits.providerMaxConcurrentCalls} concurrent calls and {settings.data.providerLimits.providerMaxCallsPerSecond.toFixed(3)} call starts per second. Active now: {settings.data.providerLimits.activeCalls} live calls and {settings.data.providerLimits.activeDispatches} call-start requests. {settings.data.providerLimits.source === "settings" ? "Workspace override is active." : "Using infrastructure defaults."}</Typography></Box>
+          <Grid container spacing={2}>
+            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth type="number" label="Maximum concurrent calls" value={form.providerLimits.maxConcurrentCalls} onChange={(event) => setForm((current) => ({ ...current, providerLimits: { ...current.providerLimits, maxConcurrentCalls: Number(event.target.value) } }))} inputProps={{ min: 1, max: Math.min(settings.data.providerLimits.providerMaxConcurrentCalls, settings.data.providerLimits.infrastructureMaxConcurrentCalls), step: 1 }} helperText={`Allowed range: 1–${Math.min(settings.data.providerLimits.providerMaxConcurrentCalls, settings.data.providerLimits.infrastructureMaxConcurrentCalls)} globally`} /></Grid>
+            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth type="number" label="Maximum call starts per second" value={form.providerLimits.maxCallsPerSecond} onChange={(event) => setForm((current) => ({ ...current, providerLimits: { ...current.providerLimits, maxCallsPerSecond: Number(event.target.value) } }))} inputProps={{ min: 0.001, max: Math.min(settings.data.providerLimits.providerMaxCallsPerSecond, settings.data.providerLimits.infrastructureMaxCallsPerSecond), step: 0.01 }} helperText={`Allowed range: 0.001–${Math.min(settings.data.providerLimits.providerMaxCallsPerSecond, settings.data.providerLimits.infrastructureMaxCallsPerSecond).toFixed(3)} starts/second`} /></Grid>
+            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth type="number" label="Maximum concurrent Cloud Tasks call starts" value={form.providerLimits.maxConcurrentDispatches} onChange={(event) => setForm((current) => ({ ...current, providerLimits: { ...current.providerLimits, maxConcurrentDispatches: Number(event.target.value) } }))} inputProps={{ min: 1, max: settings.data.providerLimits.infrastructureMaxConcurrentDispatches, step: 1 }} helperText={`Workspace cap: 1–${settings.data.providerLimits.infrastructureMaxConcurrentDispatches}; the Terraform queue ceiling remains the upper bound.`} /></Grid>
           </Grid>
           <Grid container spacing={2}>
             <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth type="number" label="Maximum consecutive unanswered calls" value={form.retry.maxConsecutiveNoAnswer} onChange={(event) => updateRetry("maxConsecutiveNoAnswer", event.target.value)} inputProps={{ min: 1, max: 20, step: 1 }} helperText="Allowed range: 1–20 calls" /></Grid>

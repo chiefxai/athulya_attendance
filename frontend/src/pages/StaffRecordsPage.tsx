@@ -123,7 +123,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       <Grid size={{ xs: 6, md: 3 }}><MetricCard label="Calling languages" value={query.isLoading ? "—" : String(languages.length)} detail={languages.map((value) => value.toUpperCase()).join(" · ") || "None yet"} icon={<TranslateRoundedIcon />} tint="#e9efff" accent="#1557c0" compact /></Grid>
       <Grid size={{ xs: 6, md: 3 }}><MetricCard label="Contacts on record" value={query.isLoading ? "—" : String(contacts)} detail="Registered staff mobile numbers" icon={<PhoneIphoneRoundedIcon />} tint="#fff3df" accent="#b8751a" compact /></Grid>
     </Grid>
-    <Card sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: { xs: 380, md: 0 }, overflow: "hidden" }}>
+    <Card sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: { xs: 380, md: 0 }, overflow: "hidden", borderRadius: { xs: 1.25, sm: 1 } }}>
       <SearchFilterBar
         search={search}
         onSearchChange={(value) => { setSearch(value); setPage(0); }}

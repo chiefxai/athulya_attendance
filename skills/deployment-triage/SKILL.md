@@ -23,7 +23,7 @@ Use this skill when a deploy workflow fails, stalls, or reports unhealthy servic
 
 - **Build failure:** use the compiler's first actionable error. Reproduce the relevant package build when dependencies are available. Fix the source or build configuration, then confirm the same build succeeds before pushing.
 - **IAP/SSH failure:** distinguish authentication from instance permissions, zone/project mismatch, SSH key propagation, and VM reachability. Inspect the workflow's gcloud command and IAM setup. Never print credentials or service-account key contents.
-- **Compose/startup failure:** inspect `docker compose ps -a`, then logs for only the failed service and its immediate dependencies (typically `backend-api`, `backend-worker`, `backend-migrate`, `postgres`, `minio`, and `caddy`). Look for the first startup error, not just downstream dependency failures.
+- **Compose/startup failure:** inspect `docker compose ps -a`, then logs for only the failed service and its immediate dependencies (typically `backend-api`, `backend-worker`, `backend-migrate`, `postgres`, and `caddy`). Check bucket name and HMAC credentials for recording-storage errors. Look for the first startup error, not just downstream dependency failures.
 - **VM resource or health failure:** inspect `free -h`, `df -h`, `docker stats --no-stream`, container health, and relevant kernel/service logs. Check `curl -fsS https://calls.elvoryx.in/healthz` only after confirming the proxy and API are running.
 - **Provider or agent issue:** use targeted time-bounded logs (`--since`, `--timestamps`, `--no-color`) and filter by the service's Vobiz, Vertex, worker, or error prefixes. Redact phone numbers, tokens, and personal caller data from any report.
 

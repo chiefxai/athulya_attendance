@@ -24,7 +24,7 @@ Vite proxies `/api/call-service` to `VITE_BACKEND_ORIGIN` (defaults to
 `http://localhost:3000`). The browser client sends same-origin cookies so the
 host application's authenticated organization context can reach the backend.
 The UI reads `/dashboard/summary`, `/assignments`, `/staff`, `/patients`,
-`/supervision-queue`, `/attendance/ledger`, and `/call-center`, and posts or
+`/supervision-queue`, and `/attendance/ledger`, and posts or
 patches assignments through the same API.
 
 ## Current pages

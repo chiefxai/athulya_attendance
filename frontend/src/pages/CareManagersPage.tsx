@@ -95,52 +95,6 @@ export function CareManagersPage() {
     {reset.isSuccess && <Alert severity="success">Password reset. The Care Manager must choose a new password at their next sign-in.</Alert>}
     {provision.isSuccess && <Alert severity="success">Account provided. The Care Manager can sign in with their registered phone number and must change the temporary password.</Alert>}
     {provision.isError && <Alert severity="error">Could not provide account: {errorMessage(provision.error)}</Alert>}
-    <Card sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: { xs: 380, md: 0 }, overflow: "hidden" }}><CardContent sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
-    <SearchFilterBar
-      search={search}
-      onSearchChange={(value) => { setSearch(value); setPage(0); }}
-      searchLabel="Search name, phone, or Athulya ID"
-      activeFilters={Number(statusFilter !== "all")}
-      onClearFilters={() => setStatusFilter("all")}
-      resultCount={filteredManagers.length}
-      resultLabel="care managers"
-      filters={<FormControl size="small" fullWidth><InputLabel>Status</InputLabel><Select label="Status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }}><MenuItem value="all">All statuses</MenuItem><MenuItem value="active">Active</MenuItem><MenuItem value="inactive">Inactive</MenuItem><MenuItem value="unprovisioned">Not provisioned</MenuItem></Select></FormControl>}
-    />
-
-      {query.isLoading ? <Stack alignItems="center" sx={{ py: 5 }}><CircularProgress /></Stack> : isMobile ? <Stack spacing={1} sx={{ flex: 1, minHeight: 0, overflowY: "auto", p: 1 }}>
-        {pageManagers.map((manager) => {
-          const active = manager.active && manager.accountActive === true;
-          const provisioned = Boolean(manager.userId);
-          return <DirectoryMobileCard key={manager.id}>
-            <Stack spacing={1.5}>
-              <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
-                <Stack spacing={0.35} sx={{ minWidth: 0 }}>
-                  <Typography variant="subtitle1" fontWeight={750} sx={{ lineHeight: 1.25, overflowWrap: "anywhere" }}>{managerName(manager)}</Typography>
-                  <Typography variant="caption" color="text.secondary">Athulya ID · {manager.athulyaCareManagerId}</Typography>
-                </Stack>
-                <Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} sx={{ maxWidth: 155, flexShrink: 0 }} />
-              </Stack>
-              <Grid container spacing={1}>
-                <Grid size={{ xs: 6 }}><DirectoryMobileField label="Phone">{manager.phone}</DirectoryMobileField></Grid>
-                <Grid size={{ xs: 6 }}><DirectoryMobileField label="Created">{manager.createdAt ? formatAppDate(manager.createdAt) : "—"}</DirectoryMobileField></Grid>
-                <Grid size={12}><DirectoryMobileField label="Last login">{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</DirectoryMobileField></Grid>
-              </Grid>
-              <Stack direction="row" spacing={1} sx={{ pt: 0.25 }}>
-                {!provisioned
-                  ? <Button fullWidth variant="contained" sx={{ minHeight: 42 }} disabled={!manager.phone || provision.isPending} onClick={() => { setError(""); setAccountTarget(manager); }}>Provide account</Button>
-                  : <>
-                    <Button fullWidth variant="outlined" startIcon={<LockResetRoundedIcon />} sx={{ minHeight: 42 }} onClick={() => { setError(""); setPasswordTarget(manager); }}>Reset password</Button>
-                    <Button fullWidth variant={active ? "outlined" : "contained"} sx={{ minHeight: 42 }} disabled={toggle.isPending} onClick={() => toggle.mutate({ id: manager.id, active: !active })}>{active ? "Deactivate" : "Activate"}</Button>
-                  </>}
-              </Stack>
-            </Stack>
-          </DirectoryMobileCard>;
-        })}
-        {query.isSuccess && filteredManagers.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>{managers.length === 0 ? "No Care Manager IDs have been imported yet. Sync Athulya schedules to load them." : "No Care Managers match your search or filters."}</Typography>}
-      </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-        <Table size="small" aria-label="Care managers" sx={{ minWidth: 880 }}><TableHead><TableRow>{([{ key: "name", label: "Name" }, { key: "phone", label: "Phone" }, { key: "athulyaId", label: "Athulya ID" }, { key: "status", label: "Status" }, { key: "created", label: "Created" }, { key: "lastLogin", label: "Last login" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
-          <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
-        </TableCell>)}<TableCell align="right">Actions</TableCell></TableRow></TableHead>
           <TableBody>{pageManagers.map((manager) => {
             const active = manager.active && manager.accountActive === true;
             const provisioned = Boolean(manager.userId);

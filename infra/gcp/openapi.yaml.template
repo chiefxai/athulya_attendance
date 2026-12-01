@@ -1,0 +1,149 @@
+swagger: '2.0'
+info:
+  title: attendance-call-api
+  version: '1.0.0'
+host: ${api_gateway_host}
+schemes:
+  - https
+consumes:
+  - application/json
+produces:
+  - application/json
+securityDefinitions:
+  scheduler_key:
+    type: apiKey
+    name: x-api-key
+    in: header
+x-google-backend:
+  address: ${api_backend_url}
+  path_translation: APPEND_PATH_TO_ADDRESS
+  jwt_audience: ${api_backend_url}
+paths:
+  /healthz:
+    get:
+      operationId: apiHealthCheck
+      responses:
+        '200':
+          description: API health
+  /api/auth/{path=**}:
+    get:
+      operationId: authGet
+      responses:
+        '200':
+          description: Auth API response
+    post:
+      operationId: authPost
+      responses:
+        '200':
+          description: Auth API response
+  /api/call-service/internal/scheduled-tick:
+    post:
+      operationId: scheduledTick
+      security:
+        - scheduler_key: []
+      responses:
+        '202':
+          description: Scheduler tick accepted
+        '401':
+          description: Invalid scheduler bearer token
+        '429':
+          description: Rate limited
+  /api/call-service/internal/worker/tick:
+    post:
+      operationId: wakeAttendanceWorker
+      security:
+        - scheduler_key: []
+      parameters:
+        - name: x-eventbridge-token
+          in: header
+          required: true
+          type: string
+      x-google-backend:
+        address: ${worker_backend_url}
+        path_translation: APPEND_PATH_TO_ADDRESS
+        jwt_audience: ${worker_backend_url}
+        deadline: 110.0
+      responses:
+        '200':
+          description: Due jobs processed or no work available
+        '401':
+          description: Invalid scheduler credentials
+        '429':
+          description: Worker capacity unavailable; retry wakeup
+        '500':
+          description: Transient worker failure; retry wakeup
+  /api/call-service/internal/tasks/place-call:
+    post:
+      operationId: dispatchSarvamCallTask
+      responses:
+        '204':
+          description: Call placed or terminally handled
+        '401':
+          description: Invalid task credential
+        '429':
+          description: Provider rate limit; retry task
+        '500':
+          description: Transient task failure; retry task
+  /api/call-service/sarvam/context:
+    post:
+      operationId: loadSarvamCallContext
+      x-google-backend:
+        address: ${sarvam_function_url}
+        path_translation: APPEND_PATH_TO_ADDRESS
+        jwt_audience: ${sarvam_function_url}
+      responses:
+        '200':
+          description: Per-call input variables for Sarvam agent
+        '401':
+          description: Invalid agent context credential
+        '404':
+          description: No unique active call matched
+  /api/call-service/webhooks/sarvam/{callAttemptId}/{callbackToken}:
+    post:
+      operationId: sarvamPostCallWebhook
+      x-google-backend:
+        address: ${sarvam_function_url}
+        path_translation: APPEND_PATH_TO_ADDRESS
+        jwt_audience: ${sarvam_function_url}
+      parameters:
+        - name: callAttemptId
+          in: path
+          required: true
+          type: string
+        - name: callbackToken
+          in: path
+          required: true
+          type: string
+      responses:
+        '200':
+          description: Callback accepted
+        '401':
+          description: Invalid per-call credential
+        '500':
+          description: Transient database failure; retry callback
+  /api/call-service/{path=**}:
+    get:
+      operationId: callServiceGet
+      responses:
+        '200':
+          description: Call service API response
+    post:
+      operationId: callServicePost
+      responses:
+        '200':
+          description: Call service API response
+    put:
+      operationId: callServicePut
+      responses:
+        '200':
+          description: Call service API response
+    patch:
+      operationId: callServicePatch
+      responses:
+        '200':
+          description: Call service API response
+    delete:
+      operationId: callServiceDelete
+      responses:
+        '200':
+          description: Call service API response

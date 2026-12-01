@@ -1,0 +1,86 @@
+"use strict";
+
+function createScheduledMaintenanceHandler({ repository, queue, callRetry, scheduleClient = null }) {
+  return async function scheduledMaintenance() {
+    if (repository.purgeExpiredTranscripts) await repository.purgeExpiredTranscripts(500);
+    if (scheduleClient) {
+      const pendingSchedules = await queue.claimScheduleOutbox(50);
+      for (const pending of pendingSchedules) {
+        try {
+          if (pending.action === "delete") await scheduleClient.cancelCall({ jobId: pending.job_id });
+          else await scheduleClient.scheduleCall({ jobId: pending.job_id, runAt: pending.run_at });
+          await queue.markScheduleOutboxDelivered(pending.job_id, pending.action);
+        } catch (error) {
+          await queue.markScheduleOutboxFailed(pending.job_id, error, pending.attempts);
+          console.error("[attendance-worker] EventBridge schedule outbox delivery failed", {
+            jobId: String(pending.job_id), action: pending.action,
+            code: String(error.code || "schedule_delivery_failed").slice(0, 40),
+          });
+        }
+      }
+
+      // Re-upsert the future schedule set periodically so manual deletion or
+      // a lost control-plane acknowledgement is repaired from PostgreSQL.
+      const futureSchedules = await queue.listFutureJobsNeedingSchedule(50);
+      for (const scheduled of futureSchedules) {
+        try {
+          await scheduleClient.scheduleCall({ jobId: scheduled.id, runAt: scheduled.run_at });
+          await queue.markScheduleOutboxDelivered(scheduled.id, "upsert");
+        } catch (error) {
+          await queue.markScheduleOutboxFailed(scheduled.id, error, 1);
+          console.error("[attendance-worker] EventBridge schedule reconciliation failed", {
+            jobId: String(scheduled.id), code: String(error.code || "schedule_delivery_failed").slice(0, 40),
+          });
+        }
+      }
+    }
+
+    const dueCalls = await repository.listDueFollowUpCalls(100);
+    for (const due of dueCalls) {
+      if (due.hasRunningJob) continue;
+      const lastAttemptWasMissed = ["noanswer", "cancelled", "canceled"].includes(due.lastAttemptStatus);
+      const noAnswerCount = due.reason === "employee_requested_callback" ? 0
+        : lastAttemptWasMissed ? due.lastNoAnswerBefore + 1 : due.lastNoAnswerBefore;
+      const retryLimit = due.callTargetRole === "care_manager"
+        ? due.careManagerMaxAttempts || callRetry.maxConsecutiveNoAnswer
+        : callRetry.maxConsecutiveNoAnswer;
+      if (due.callTargetRole === "care_manager" && noAnswerCount >= retryLimit) {
+        await repository.setStageStatus(due.sessionId, due.stage, "unresolved", {
+          reason: "care_manager_retry_limit_reached", careManagerAttemptNumber: noAnswerCount,
+          careManagerMaxAttempts: retryLimit,
+        });
+        continue;
+      }
+      if (due.callTargetRole !== "care_manager" && due.reason !== "employee_requested_callback" && noAnswerCount >= retryLimit) {
+        await repository.setStageStatus(due.sessionId, due.stage, "not_answered", {
+          reason: "consecutive_no_answer_limit_reached", consecutiveNoAnswer: noAnswerCount,
+        });
+        await queue.enqueue("evaluate_session", { sessionId: due.sessionId, stage: due.stage }, {
+          idempotencyKey: `evaluate:${due.sessionId}:not-answered:${due.stage}`,
+        });
+        continue;
+      }
+      const attemptNumber = due.queuedAttemptNumber || Math.max(due.maxCallAttempt, due.maxJobAttempt) + 1;
+      const consecutiveNoAnswer = due.reason === "employee_requested_callback" ? 0
+        : due.callTargetRole === "care_manager" && due.reason === "care_manager_requested_callback" ? 0
+          : lastAttemptWasMissed ? due.lastNoAnswerBefore + 1 : due.lastNoAnswerBefore;
+      const payload = {
+        sessionId: due.sessionId, taskId: due.taskId, stage: due.stage, attemptNumber,
+        callTargetRole: due.callTargetRole, consecutiveNoAnswer,
+      };
+      if (due.queuedJobId) await queue.reschedule(due.queuedJobId, new Date());
+      else await queue.enqueue("place_call", payload, {
+        idempotencyKey: `call:${due.sessionId}:${due.stage}:${due.callTargetRole}:${attemptNumber}`,
+        runAt: new Date(),
+      });
+    }
+    const pendingEscalations = await repository.listPendingCareManagerEscalations(100);
+    for (const pending of pendingEscalations) {
+      await queue.enqueue("evaluate_session", { sessionId: pending.sessionId, stage: pending.stage }, {
+        idempotencyKey: `evaluate:${pending.sessionId}:care-manager-recovery:${pending.stage}`,
+      });
+    }
+  };
+}
+
+module.exports = { createScheduledMaintenanceHandler };

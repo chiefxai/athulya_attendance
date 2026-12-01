@@ -1,6 +1,7 @@
 "use strict";
 
 const { backoffMilliseconds } = require("../../infrastructure/database/postgres-queue");
+const crypto = require("node:crypto");
 const { normalizeChiefVoiceWebhook, extractChiefVoiceTranscript } = require("../../infrastructure/integrations/chiefvoice-webhook");
 const { normalizeIndianMobile } = require("./phone-number");
 const { processChiefVoiceResult } = require("./chiefvoice-result");
@@ -19,10 +20,11 @@ function normalizeCallbackTime(value, referenceDate = new Date()) {
   if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
 
   const text = String(value).trim();
+  if (text.length > 128) return null;
   const absolute = new Date(text);
   if (Number.isFinite(absolute.getTime()) && /\d{4}-\d{2}-\d{2}/.test(text)) return absolute;
 
-  const relative = text.match(/(?:in\s+)?(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h)\b/i);
+  const relative = text.match(/^(?:in[ \t]+)?(\d{1,6}(?:\.\d{1,2})?)[ \t]*(minutes?|mins?|m|hours?|hrs?|h)$/i);
   if (!relative) return null;
   const amount = Number(relative[1]);
   const unit = relative[2].toLowerCase();
@@ -113,7 +115,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
   if (missing.length) throw new Error(`Attendance workflow dependencies required: ${missing.join(", ")}`);
   const taskFor = (session, stage) => stage === "check_in" ? session?.checkInTask : session?.checkOutTask;
 
-  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false }) {
+  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false, sarvamWebhookBaseUrl = null }) {
     const session = await repository.getAttendanceSession(sessionId);
     // Check-in and check-out are independent tasks. Exhausting check-in retries
     // must not close the shared assignment; only an explicit cancellation or a
@@ -127,7 +129,8 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       organizationId: session.organizationId, sessionId, stage, attemptNumber,
       callTargetRole, scheduledAt: new Date(), consecutiveNoAnswer,
     });
-    if (attempt.providerCallId && attempt.provider === "chiefvoice" && !attempt.outcome) {
+    if (attempt.providerCallId && attempt.provider === (process.env.CALL_PROVIDER || "sarvam") && !attempt.outcome) {
+      if (attempt.provider === "sarvam") return;
       await queue.enqueue("poll_chiefvoice_call", { callAttemptId: attempt.id, pollCount: 0 }, {
         idempotencyKey: `chiefvoice-poll:${attempt.id}:0`,
         runAt: new Date(Date.now() + (Number(process.env.CHIEFVOICE_POLL_INITIAL_MS) || 15_000)),
@@ -186,6 +189,9 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         reason: callTargetRole === "care_manager" ? "care_manager_phone_unavailable" : "caregiver_phone_unavailable",
       });
       return;
+    }
+    if ((process.env.CALL_PROVIDER || "sarvam") === "sarvam") {
+      await repository.setSarvamAttemptTargetPhone(attempt.id, normalizedTargetPhone);
     }
     try {
       const stageContext = session.activeContext?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
@@ -261,9 +267,29 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       };
       const templateScenario = chiefVoiceTemplateScenario({ stage, attemptNumber, consecutiveNoAnswer, technicalFailureRetry });
       const selectedScenario = callTargetRole === "care_manager" ? "CARE_MANAGER_ESCALATION" : templateScenario;
-      // ChiefVoice counts workflow_context separately from post_call.context.
-      // Send only the assignment facts its attendance validator consumes
-      // instead of duplicating prompts and operational metadata a third time.
+      const callSettings = await repository.getOrganizationCallSettings(session.organizationId);
+      const callPrompts = require("./call-prompts").normalizeCallPrompts(callSettings.callPrompts);
+      const scenarioPrompts = callPrompts[selectedScenario];
+      callContext.app_live_prompt_instructions = scenarioPrompts.live;
+      postCallContext.app_post_call_prompt_instructions = scenarioPrompts.post;
+      const provider = process.env.CALL_PROVIDER || "sarvam";
+      const callbackToken = crypto.randomBytes(32).toString("base64url");
+      if (provider === "sarvam") {
+        await repository.setSarvamWebhookTokenHash(attempt.id, crypto.createHash("sha256").update(callbackToken).digest("hex"));
+        const agentVariableNames = [
+          "language", "expected_staff_name", "expected_patient_name", "expected_patient_address",
+          "identity_reference_candidates", "identity_reference_instructions", "scheduled_check_in_at",
+          "scheduled_check_out_at", "attempt_number", "call_target_role", "consecutive_no_answer",
+          "callback_requested_at", "app_live_prompt_instructions", "app_post_call_prompt_instructions",
+          "call_purpose", "care_manager_name",
+          "message", "escalation_message",
+        ];
+        const agentVariables = Object.fromEntries(agentVariableNames
+          .filter((key) => callContext[key] != null)
+          .map((key) => [key, String(callContext[key])]));
+        await repository.setSarvamAgentVariables(attempt.id, agentVariables);
+      }
+      // Kept separate for providers that accept workflow-level context.
       const postCallWorkflowContext = {
         caregiver_identity: callTargetRole === "care_manager"
           ? session.employee?.name || session.employee?.fullName || ""
@@ -273,19 +299,31 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       };
       const call = await chiefvoice.createOutboundCall({
         to: normalizedTargetPhone,
-        from: session.fromNumber || process.env.CHIEFVOICE_CALLER_ID,
+        from: session.fromNumber || process.env.SARVAM_AGENT_PHONE_NUMBER || process.env.CHIEFVOICE_CALLER_ID,
         sessionId,
         stage,
         callAttemptId: attempt.id,
+        callbackToken,
+        webhookBaseUrl: sarvamWebhookBaseUrl,
         context: callContext,
         postCallContext,
         postCallWorkflowContext,
         templateScenario: selectedScenario,
       });
-      const providerCallId = call.session_id || call.call_id || call.id;
-      if (!providerCallId) throw new Error("ChiefVoice response did not include session_id; reconcile before retrying");
-      await repository.attachProviderCallId(attempt.id, providerCallId, call, "chiefvoice");
+      const providerCallId = call.attempt_id || call.session_id || call.call_id || call.id;
+      if (!providerCallId) throw new Error(`${provider === "sarvam" ? "Sarvam" : "ChiefVoice"} response did not include a call identifier; reconcile before retrying`);
+      await repository.attachProviderCallId(attempt.id, providerCallId, call, provider);
     } catch (error) {
+      if ((process.env.CALL_PROVIDER || "sarvam") === "sarvam" && Number(error.status) === 429) {
+        await repository.resetCallAttemptForRetry(attempt.id);
+        await repository.releaseOutboundCallSlot(attempt.id);
+        const retryAt = new Date(Date.now() + (error.retryAfterMs || Number(process.env.SARVAM_RATE_LIMIT_RETRY_MS) || 15_000));
+        await repository.setStageStatus(sessionId, stage, "retry", {
+          reason: "sarvam_rate_limited", nextCallAt: retryAt.toISOString(), currentCallAttemptId: attempt.id,
+        });
+        error.safeToRetry = true;
+        throw error;
+      }
       // A timeout may mean ChiefVoice accepted the request but its response was
       // lost. Do not blindly redial; mark the placement for reconciliation.
       await repository.markCallPlacementFailed(attempt.id, error.message);
@@ -294,12 +332,15 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         providerHttpStatus: Number.isInteger(error.status) ? error.status : null,
         callAttemptId: attempt.id,
       });
+      error.safeToRetry = false;
       throw error;
     }
-    await queue.enqueue("poll_chiefvoice_call", { callAttemptId: attempt.id, pollCount: 0 }, {
-      idempotencyKey: `chiefvoice-poll:${attempt.id}:0`,
-      runAt: new Date(Date.now() + (Number(process.env.CHIEFVOICE_POLL_INITIAL_MS) || 15_000)),
-    });
+    if ((process.env.CALL_PROVIDER || "sarvam") === "chiefvoice") {
+      await queue.enqueue("poll_chiefvoice_call", { callAttemptId: attempt.id, pollCount: 0 }, {
+        idempotencyKey: `chiefvoice-poll:${attempt.id}:0`,
+        runAt: new Date(Date.now() + (Number(process.env.CHIEFVOICE_POLL_INITIAL_MS) || 15_000)),
+      });
+    }
   }
 
   async function pollChiefVoiceCall({ callAttemptId, pollCount = 0 }) {
@@ -687,7 +728,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       // The call-completed event can arrive before ChiefVoice finishes its
       // separate post-call analysis. The placement workflow already polls for
       // that result; don't expose a premature Review while that poll is active.
-      if (attempt.provider === "chiefvoice" && attempt.providerCallId) return;
+      if (["chiefvoice", "sarvam"].includes(attempt.provider) && attempt.providerCallId) return;
       await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", { reason: "chiefvoice_post_call_result_missing", callAttemptId });
       await queue.enqueue("evaluate_session", { sessionId: attempt.sessionId, stage: attempt.stage }, { idempotencyKey: `evaluate:${attempt.sessionId}:missing-result:${callAttemptId}` });
       return;
@@ -724,7 +765,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       }
     }
     if (!transcriptText) {
-      const maxTranscriptPolls = Math.max(0, Number(process.env.CHIEFVOICE_TRANSCRIPT_POLL_MAX_ATTEMPTS) || 3);
+      const maxTranscriptPolls = attempt.provider === "sarvam" ? 0 : Math.max(0, Number(process.env.CHIEFVOICE_TRANSCRIPT_POLL_MAX_ATTEMPTS) || 3);
       if (transcriptPollCount < maxTranscriptPolls) {
         const pollIntervalMs = Math.max(1_000, Number(process.env.CHIEFVOICE_TRANSCRIPT_POLL_INTERVAL_MS) || 15_000);
         await queue.enqueue("extract_intent", { callAttemptId, transcriptPollCount: transcriptPollCount + 1 }, {
@@ -734,7 +775,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         return;
       }
     }
-    const noCallerSpeech = attempt.provider === "chiefvoice" && !hasCallerSpeechTranscript(transcriptText);
+    const noCallerSpeech = ["chiefvoice", "sarvam"].includes(attempt.provider) && !hasCallerSpeechTranscript(transcriptText);
     if (noCallerSpeech) {
       // A completed/answered call with only the agent's greeting (or with no
       // saved transcript after bounded polling) is operationally a no-answer.

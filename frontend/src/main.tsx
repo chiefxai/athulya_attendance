@@ -26,7 +26,9 @@ const theme = createTheme({
     button: { textTransform: "none", fontWeight: 650 },
   },
   components: {
-    MuiCard: { styleOverrides: { root: { border: "1px solid #e8eeeb", boxShadow: "0 8px 24px rgba(31,57,48,.035)" } } },
+    MuiCard: { styleOverrides: { root: { border: "1px solid #e8eeeb", boxShadow: "0 8px 24px rgba(31,57,48,.035)", transition: "border-color .18s ease, box-shadow .18s ease" } } },
+    MuiOutlinedInput: { styleOverrides: { root: { backgroundColor: "#fff", transition: "box-shadow .18s ease", "&.Mui-focused": { boxShadow: "0 0 0 3px rgba(21,87,192,.10)" } } } },
+    MuiPaper: { styleOverrides: { rounded: { backgroundImage: "none" } } },
     MuiButton: { defaultProps: { disableElevation: true } },
   },
 });
