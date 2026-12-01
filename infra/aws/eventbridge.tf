@@ -173,7 +173,7 @@ resource "aws_lambda_function" "worker_bridge" {
   reserved_concurrent_executions = 5
   environment {
     variables = {
-      WORKER_API_URL                         = local.worker_api_url
+      WORKER_API_URL                        = local.worker_api_url
       GCP_PROJECT_ID                        = var.gcp_project_id
       GCP_WIF_AUDIENCE                      = local.wif_audience
       API_GATEWAY_KEY_SECRET_ID             = var.api_gateway_key_secret_id
@@ -296,11 +296,11 @@ resource "aws_lambda_function" "schedule_manager" {
     variables = {
       GCP_PROJECT_ID                     = var.gcp_project_id
       GCP_WIF_AUDIENCE                    = local.wif_audience
-      SCHEDULE_MANAGER_TOKEN_SECRET_ID   = var.schedule_manager_token_secret_id
-      SCHEDULE_GROUP                     = aws_scheduler_schedule_group.call_jobs.name
+      SCHEDULE_MANAGER_TOKEN_SECRET_ID = var.schedule_manager_token_secret_id
+      SCHEDULE_GROUP                   = aws_scheduler_schedule_group.call_jobs.name
       WAKE_QUEUE_ARN                    = aws_sqs_queue.worker_wake.arn
       SCHEDULE_DELIVERY_DLQ_ARN         = aws_sqs_queue.schedule_delivery_dlq.arn
-      SCHEDULER_TARGET_ROLE_ARN         = aws_iam_role.scheduler_target.arn
+      SCHEDULER_TARGET_ROLE_ARN        = aws_iam_role.scheduler_target.arn
     }
   }
   depends_on = [aws_cloudwatch_log_group.schedule_manager]

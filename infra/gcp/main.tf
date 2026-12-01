@@ -230,8 +230,8 @@ resource "google_iam_workload_identity_pool_provider" "aws_lambdas" {
   workload_identity_pool_provider_id = "aws-lambda"
   display_name                       = "Attendance ${var.environment} AWS Lambda"
   attribute_mapping = {
-    "google.subject"      = "assertion.arn"
-    "attribute.aws_role"  = "assertion.arn.extract('assumed-role/{role_name}/')"
+    "google.subject"     = "assertion.arn"
+    "attribute.aws_role" = "assertion.arn.extract('assumed-role/{role_name}/')"
   }
   attribute_condition = "assertion.arn.startsWith('arn:aws:sts::${var.aws_account_id}:assumed-role/attendance-${var.environment}-sqs-worker-bridge/') || assertion.arn.startsWith('arn:aws:sts::${var.aws_account_id}:assumed-role/attendance-${var.environment}-eventbridge-schedule-manager/')"
   aws {
