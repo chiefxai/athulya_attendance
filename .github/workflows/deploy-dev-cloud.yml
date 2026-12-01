@@ -152,7 +152,7 @@ jobs:
         run: |
           set -euo pipefail
           API_ADDRESS="google_cloud_run_v2_service.api"
-          if ! terraform -chdir=infra/gcp state list | grep -Fxq "$API_ADDRESS"; then
+          if ! terraform -chdir=infra/gcp state list | grep -Fx "$API_ADDRESS" >/dev/null; then
             if gcloud run services describe attendance-dev-api --region "$GCP_DEV_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
               terraform -chdir=infra/gcp import -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" \
                 "$API_ADDRESS" "projects/$GCP_PROJECT_ID/locations/$GCP_DEV_REGION/services/attendance-dev-api"
