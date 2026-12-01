@@ -502,7 +502,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       {schedules.isError && <Alert severity="error" sx={{ m: 2 }}>Scheduled duties could not be loaded.</Alert>}
       {attendance.isError && <Alert severity="warning" sx={{ m: 2 }}>Attendance updates could not be loaded.</Alert>}
       {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 1.5, sm: 2 }, mt: 1, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
-      {isMobile && <Stack spacing={1} sx={{ p: 1.25 }}>
+      {isMobile && <Stack spacing={1} sx={{ p: 1.25, flex: "1 1 auto", minHeight: 0, overflowY: "auto" }}>
         {pageRows.map(({ schedule, localTasks, status }) => {
           const claimed = new Set<string>();
           const rows: Array<{ key: string; caregiver: AthulyaSchedule["caregivers"][number] | null; employee: AttendanceRecord["employee"] | null; records: AttendanceRecord[] }> = schedule.caregivers.map((caregiver, index) => {
@@ -555,6 +555,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         })}
         {schedules.isSuccess && schedulesData.length === 0 && <Alert severity="info">No schedules found for {dateLabel}. Choose another date or contact your administrator.</Alert>}
       </Stack>}
+      {isMobile && <TablePagination component="div" count={sortedSchedules.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[5, 10, 25]} labelRowsPerPage="Rows" sx={{ flexShrink: 0, overflowX: "auto", borderTop: "1px solid #e8edf3", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 64, flexWrap: "wrap", justifyContent: "center", columnGap: 0.5 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12, my: 0.5 }, "& .MuiTablePagination-actions": { ml: 0.5 } }} />}
       {!isMobile && <>
       <OperationsTable sx={{ flex: 1, minHeight: { xs: 250, md: 0 }, maxHeight: { xs: "55dvh", md: "none" }, overflow: "auto" }}>
         <Table size="small" stickyHeader sx={{ minWidth: 850 }} aria-label="Attendance and schedules">

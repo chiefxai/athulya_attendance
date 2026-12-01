@@ -47,7 +47,7 @@ export function OperationsTable({ children, sx, ...props }: TableContainerProps)
 }
 
 export function DirectoryMobileCard({ children }: { children: ReactNode }) {
-  return <Card variant="outlined" sx={{ borderColor: "#e2e8f0", borderRadius: 3, bgcolor: "#fff", boxShadow: "0 2px 8px rgba(15, 23, 42, 0.045)", overflow: "hidden" }}>
+  return <Card variant="outlined" sx={{ borderColor: "#e2e8f0", borderRadius: 1.5, bgcolor: "#fff", boxShadow: "0 2px 8px rgba(15, 23, 42, 0.045)", overflow: "hidden" }}>
     <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>{children}</CardContent>
   </Card>;
 }
