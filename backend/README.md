@@ -14,6 +14,19 @@ The backend schedules attendance calls and applies attendance business rules. Ch
 
 There is no Vobiz media bridge, local Gemini/Vertex runtime, local speech transcription, or local post-call LLM extraction.
 
+## Task-scoped attendance retry
+
+Administrators can inspect a small list of attendance task IDs without placing calls:
+
+```http
+POST /api/call-service/attendance-tasks/retry-dry-run
+Content-Type: application/json
+
+{"taskIds":["<attendance-task-uuid>"]}
+```
+
+The endpoint locks and checks each task for an active session, `review` status, a latest `placement_failed` employee attempt without a provider call ID, and no pending attempt or `place_call` job. To enqueue, an administrator must make a separate request and repeat the exact task list in `confirmedTaskIds`. The server repeats the checks under lock and rejects the whole batch if any task is no longer eligible. Each accepted task gets a fresh attempt, idempotency key, and audit event in the same database transaction as the queued job. This flow never resyncs or recreates assignments.
+
 ## ChiefVoice outbound request
 
 The client sends `POST /v1/calls/outbound` with bearer API-key authentication (`calls:write`) and an idempotency key. ChiefVoice immediately returns `202 Accepted` with `session_id` and the initial status; the worker persists them and does not wait for the call to finish. The request includes:

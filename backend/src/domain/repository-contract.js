@@ -14,6 +14,8 @@ const repositoryMethods = Object.freeze([
   "createAttendanceSession(assignment)",
   "getAttendanceSession(sessionId)",
   "getAttendanceStageTask(taskId)",
+  "inspectAttendanceTaskRetries(organizationId, taskIds, client)",
+  "createAttendanceTaskRetry(input)",
   "listAttendanceSessions(organizationId, filters)",
   "countAttendanceSessions(organizationId, filters)",
   "getOperationsSummary(organizationId)",

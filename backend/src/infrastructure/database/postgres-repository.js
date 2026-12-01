@@ -950,6 +950,101 @@ class PostgresRepository {
       })),
     };
   }
+
+  async inspectAttendanceTaskRetries(organizationId, taskIds, client = this.pool) {
+    const results = [];
+    for (const taskId of taskIds) {
+      const taskResult = await client.query(
+        `SELECT t.id,t.assignment_session_id,t.stage,t.status,t.scheduled_at,
+                s.session_status
+         FROM attendance_stage_tasks t
+         JOIN attendance_sessions s ON s.id=t.assignment_session_id
+         WHERE t.id=$1 AND t.organization_id=$2 AND s.organization_id=$2
+         FOR UPDATE OF t,s`,
+        [taskId, organizationId],
+      );
+      const task = taskResult.rows[0];
+      if (!task) {
+        results.push({ taskId, eligible: false, reason: "task_not_found" });
+        continue;
+      }
+
+      const [attemptsResult, pendingJobsResult] = await Promise.all([
+        client.query(
+          `SELECT id,attempt_number,status,provider_call_id
+           FROM attendance_call_attempts
+           WHERE organization_id=$1 AND session_id=$2 AND stage=$3 AND call_target_role='employee'
+           ORDER BY attempt_number DESC,created_at DESC`,
+          [organizationId, task.assignment_session_id, task.stage],
+        ),
+        client.query(
+          `SELECT 1 FROM attendance_jobs
+           WHERE job_type='place_call' AND status IN ('queued','running')
+             AND payload->>'sessionId'=$1 AND payload->>'stage'=$2
+           LIMIT 1`,
+          [task.assignment_session_id, task.stage],
+        ),
+      ]);
+      const attempts = attemptsResult.rows;
+      const latest = attempts[0] || null;
+      const attemptWithProviderCall = attempts.find((attempt) => attempt.provider_call_id) || null;
+      const pendingAttempt = attempts.find((attempt) => ["scheduled", "placing", "calling"].includes(String(attempt.status).toLowerCase())) || null;
+      const reason = task.session_status !== "active"
+        ? "session_not_active"
+        : task.status !== "review" ? "task_not_in_review"
+          : !latest ? "no_call_attempt"
+            : latest.status !== "placement_failed" ? "latest_attempt_not_placement_failed"
+              : attemptWithProviderCall ? "provider_call_already_exists"
+                : pendingAttempt || pendingJobsResult.rowCount ? "retry_already_pending"
+                  : null;
+      results.push({
+        taskId: task.id,
+        sessionId: task.assignment_session_id,
+        stage: task.stage,
+        status: task.status,
+        latestAttemptId: latest?.id || null,
+        latestAttemptStatus: latest?.status || null,
+        latestProviderCallId: latest?.provider_call_id || null,
+        hasPendingAttempt: Boolean(pendingAttempt),
+        hasPendingJob: pendingJobsResult.rowCount > 0,
+        nextAttemptNumber: attempts.reduce((max, attempt) => Math.max(max, Number(attempt.attempt_number) || 0), 0) + 1,
+        eligible: !reason,
+        reason,
+      });
+    }
+    return results;
+  }
+  async createAttendanceTaskRetry({ organizationId, taskId, sessionId, stage, attemptNumber, actorId, client }) {
+    const attemptResult = await client.query(
+      `INSERT INTO attendance_call_attempts
+         (organization_id,session_id,stage,attempt_number,call_target_role,scheduled_at,status,consecutive_no_answer_before)
+       VALUES ($1,$2,$3,$4,'employee',NOW(),'scheduled',0)
+       RETURNING id`,
+      [organizationId, sessionId, stage, attemptNumber],
+    );
+    const attemptId = attemptResult.rows[0]?.id;
+    if (!attemptId) throw new Error("Could not create the attendance retry attempt");
+    const stageColumn = stage === "check_in" ? "check_in_status" : "check_out_status";
+    const stageKey = stage === "check_in" ? "checkIn" : "checkOut";
+    await client.query(
+      `UPDATE attendance_sessions SET ${stageColumn}='retry',
+         active_context=jsonb_set(active_context,ARRAY[$2],COALESCE(active_context-> $2,'{}'::jsonb) || $3::jsonb,true),
+         updated_at=NOW()
+       WHERE id=$1 AND organization_id=$4`,
+      [sessionId, stageKey, JSON.stringify({ status: "retry", reason: "admin_task_retry", nextCallAt: null }), organizationId],
+    );
+    await client.query(
+      `UPDATE attendance_stage_tasks SET status='retry',active_context=active_context || $2::jsonb,updated_at=NOW()
+       WHERE id=$1 AND organization_id=$3`,
+      [taskId, JSON.stringify({ status: "retry", reason: "admin_task_retry", nextCallAt: null }), organizationId],
+    );
+    await client.query(
+      `INSERT INTO attendance_audit_events (organization_id,session_id,event_type,event_data)
+       VALUES ($1,$2,'attendance.task_retry_requested',$3::jsonb)`,
+      [organizationId, sessionId, JSON.stringify({ taskId, stage, attemptNumber, callAttemptId: attemptId, requestedBy: actorId, reason: "admin_task_retry" })],
+    );
+    return { attemptId, attemptNumber };
+  }
   maskPhone(value) {
     const phone = String(value || "");
     if (!phone) return null;

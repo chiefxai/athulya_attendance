@@ -948,6 +948,56 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
     } catch (error) { fail(res, error); }
   });
 
+  const parseAttendanceRetryTaskIds = (body) => {
+    const taskIds = body?.taskIds;
+    if (!Array.isArray(taskIds) || taskIds.length < 1 || taskIds.length > 8) return null;
+    if (taskIds.some((id) => typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) return null;
+    const normalized = taskIds.map((id) => id.toLowerCase());
+    return new Set(normalized).size === normalized.length ? normalized.sort() : null;
+  };
+  router.post("/attendance-tasks/retry-dry-run", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const taskIds = parseAttendanceRetryTaskIds(req.body);
+    if (!taskIds) return res.status(400).json({ error: "Provide 1–8 unique attendance task UUIDs." });
+    try {
+      const eligibility = await queue.transaction((client) => repository.inspectAttendanceTaskRetries(org(req), taskIds, client));
+      res.set("Cache-Control", "private, no-store");
+      return res.json({ tasks: eligibility, allEligible: eligibility.every((task) => task.eligible) });
+    } catch (error) { return fail(res, error); }
+  });
+  router.post("/attendance-tasks/retry", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const taskIds = parseAttendanceRetryTaskIds(req.body);
+    const confirmedTaskIds = parseAttendanceRetryTaskIds({ taskIds: req.body?.confirmedTaskIds });
+    if (!taskIds || !confirmedTaskIds || taskIds.join(",") !== confirmedTaskIds.join(",")) {
+      return res.status(400).json({ error: "confirmedTaskIds must exactly match the unique taskIds list." });
+    }
+    try {
+      const result = await queue.transaction(async (client) => {
+        const eligibility = await repository.inspectAttendanceTaskRetries(org(req), taskIds, client);
+        if (eligibility.some((task) => !task.eligible)) return { eligibility, enqueued: [] };
+        const enqueued = [];
+        for (const task of eligibility) {
+          const retry = await repository.createAttendanceTaskRetry({
+            organizationId: org(req), taskId: task.taskId, sessionId: task.sessionId,
+            stage: task.stage, attemptNumber: task.nextAttemptNumber, actorId: req.webUser.id, client,
+          });
+          const idempotencyKey = `admin-task-retry:${task.taskId}:${crypto.randomUUID()}`;
+          const job = await queue.enqueue("place_call", {
+            sessionId: task.sessionId, taskId: task.taskId, stage: task.stage,
+            attemptNumber: retry.attemptNumber, callTargetRole: "employee", technicalFailureRetry: true,
+          }, { idempotencyKey, client });
+          enqueued.push({ taskId: task.taskId, stage: task.stage, attemptId: retry.attemptId, jobId: job?.id || null });
+        }
+        return { eligibility, enqueued };
+      });
+      if (result.eligibility.some((task) => !task.eligible)) {
+        return res.status(409).json({ error: "One or more tasks are no longer eligible; no retries were queued.", tasks: result.eligibility });
+      }
+      return res.status(202).json({ enqueued: result.enqueued });
+    } catch (error) { return fail(res, error); }
+  });
+
   router.get("/assignments/:id/recordings/:attemptId", async (req, res) => {
     try {
       const session = await repository.getAttendanceSession(req.params.id);
