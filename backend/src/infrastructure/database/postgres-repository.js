@@ -995,8 +995,8 @@ class PostgresRepository {
       const nextCallAt = task.next_call_at ? new Date(task.next_call_at).getTime() : null;
       const retryableTask = Number.isFinite(scheduledAt) && scheduledAt < Date.now()
         && !["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in_progress", "in progress"].includes(taskStatus);
-      const reason = task.session_status !== "active"
-        ? "session_not_active"
+      const reason = !["active", "exception"].includes(task.session_status)
+        ? "session_not_retryable"
         : nextCallAt != null && nextCallAt > Date.now() ? "retry_scheduled_in_future"
           : !retryableTask ? "task_not_retryable"
           : ambiguousPlacementWithProviderId ? "provider_call_already_exists"
@@ -1007,6 +1007,7 @@ class PostgresRepository {
         sessionId: task.assignment_session_id,
         stage: task.stage,
         status: task.status,
+        sessionStatus: task.session_status,
         latestAttemptId: latest?.id || null,
         latestAttemptStatus: latest?.status || null,
         latestProviderCallId: latest?.provider_call_id || null,

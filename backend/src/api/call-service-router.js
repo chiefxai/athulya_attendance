@@ -995,7 +995,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
         const rejectedTasks = result.eligibility.filter((task) => !task.eligible);
         console.warn("[attendance-api] admin_task_retry_rejected", JSON.stringify({
           actorId: req.webUser.id,
-          tasks: rejectedTasks.map((task) => ({ taskId: task.taskId, stage: task.stage, reason: task.reason })),
+          tasks: rejectedTasks.map((task) => ({ taskId: task.taskId, stage: task.stage, sessionStatus: task.sessionStatus, reason: task.reason })),
         }));
         return res.status(409).json({ error: "One or more tasks are no longer eligible; no retries were queued.", tasks: result.eligibility });
       }
