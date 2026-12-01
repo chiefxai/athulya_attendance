@@ -221,7 +221,7 @@ export function ScheduledCallsPage() {
       </Stack>
       <OperationsTable sx={{ overflow: "auto", maxHeight: { xs: "55vh", md: "65vh" } }}>
         <Table size="small" stickyHeader sx={{ minWidth: 1180 }} aria-label="Athulya schedules with check-in and check-out calls">
-          <TableHead><TableRow>{["Schedule ID", "Patient", "Caregiver", "Service", "Check-in", "Check-out"].map((label) => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableHead>
+          <TableHead><TableRow>{["Schedule ID", "Patient", "Caregiver", "Service", "Check-in", "Check-out"].map((label) => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableRow></TableHead>
           <TableBody>
             {filteredPairs.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((pair) => <TableRow key={pair.key} hover>
               <TableCell><Typography variant="body2" fontWeight={650}>{pair.schedule.athulyaScheduleId || pair.schedule.athulyaSchedulePk}</Typography></TableCell>
