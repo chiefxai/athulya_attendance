@@ -249,7 +249,7 @@ resource "google_iam_workload_identity_pool_provider" "aws_lambdas" {
 }
 
 resource "google_secret_manager_secret" "aws_api_gateway_key" {
-  project   = var.project_id
+  project    = var.project_id
   secret_id = var.aws_lambda_secret_env["API_GATEWAY_KEY"]
   replication {
     auto {}
@@ -267,17 +267,17 @@ resource "google_secret_manager_secret" "aws_schedule_manager_token" {
 }
 
 resource "google_secret_manager_secret_iam_member" "aws_worker_secrets" {
-  for_each  = toset([var.aws_lambda_secret_env["API_GATEWAY_KEY"], var.aws_lambda_secret_env["EVENTBRIDGE_SCHEDULER_TOKEN"]])
+  for_each   = toset([var.aws_lambda_secret_env["API_GATEWAY_KEY"], var.aws_lambda_secret_env["EVENTBRIDGE_SCHEDULER_TOKEN"]])
   project   = var.project_id
-  secret_id = each.value
-  role      = "roles/secretmanager.secretAccessor"
+  secret_id  = each.value
+  role       = "roles/secretmanager.secretAccessor"
   member     = "principalSet://iam.googleapis.com/projects/${data.google_project.current.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.aws_lambdas.workload_identity_pool_id}/attribute.aws_role/attendance-${var.environment}-sqs-worker-bridge"
   depends_on = [google_secret_manager_secret.aws_api_gateway_key]
 }
 
 resource "google_secret_manager_secret_iam_member" "aws_schedule_manager_secret" {
-  project   = var.project_id
-  secret_id = google_secret_manager_secret.aws_schedule_manager_token.secret_id
+  project    = var.project_id
+  secret_id  = google_secret_manager_secret.aws_schedule_manager_token.secret_id
   role      = "roles/secretmanager.secretAccessor"
   member     = "principalSet://iam.googleapis.com/projects/${data.google_project.current.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.aws_lambdas.workload_identity_pool_id}/attribute.aws_role/attendance-${var.environment}-eventbridge-schedule-manager"
   depends_on = [google_secret_manager_secret.aws_schedule_manager_token]
