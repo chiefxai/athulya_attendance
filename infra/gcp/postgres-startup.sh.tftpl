@@ -19,7 +19,7 @@ get_access_token() {
       printf '%s\n' "$token"
       return 0
     fi
-    echo "Waiting for the VM service account token from metadata (attempt ${attempt}/12)." >&2
+    echo "Waiting for the VM service account token from metadata (attempt $${attempt}/12)." >&2
     sleep 5
   done
   echo 'Could not obtain a VM service account token from the metadata server after 60 seconds.' >&2
