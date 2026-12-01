@@ -43,7 +43,7 @@ variable "environment" {
   type        = string
   description = "Isolated deployment name; use dev or prod."
   validation {
-    condition = contains(["dev", "prod"], var.environment)
+    condition     = contains(["dev", "prod"], var.environment)
     error_message = "environment must be dev or prod."
   }
 }
@@ -152,7 +152,7 @@ variable "api_gateway_region" {
   default     = "asia-northeast1"
   description = "Supported API Gateway deployment region; it can differ from the application region."
   validation {
-    condition     = contains([
+    condition = contains([
       "asia-northeast1", "australia-southeast1", "europe-west1", "europe-west2",
       "us-east1", "us-east4", "us-central1", "us-west2", "us-west3", "us-west4"
     ], var.api_gateway_region)
