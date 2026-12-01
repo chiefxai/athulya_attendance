@@ -167,8 +167,12 @@ jobs:
             fi
           fi
 
-          terraform -chdir=infra/gcp state show "$API_ADDRESS" >/dev/null
-          terraform -chdir=infra/gcp state show "$WEBHOOK_ADDRESS" >/dev/null
+          if gcloud run services describe attendance-dev-api --region "$GCP_DEV_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
+            terraform -chdir=infra/gcp state show "$API_ADDRESS" >/dev/null
+          fi
+          if gcloud functions describe attendance-dev-sarvam-webhook --gen2 --region "$GCP_DEV_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
+            terraform -chdir=infra/gcp state show "$WEBHOOK_ADDRESS" >/dev/null
+          fi
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp.tfplan" > "$RUNNER_TEMP/gcp-plan.json"
