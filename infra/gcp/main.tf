@@ -1300,7 +1300,7 @@ resource "google_cloud_run_v2_service" "frontend" {
         name  = "API_GATEWAY_URL"
         value = "https://${google_api_gateway_gateway.attendance.default_hostname}"
       }
-      resources { limits = { cpu = "1", memory = "256Mi" } }
+      resources { limits = { cpu = "1", memory = "512Mi" } }
     }
   }
   depends_on = [google_project_service.required]
