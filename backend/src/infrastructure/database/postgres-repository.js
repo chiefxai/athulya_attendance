@@ -988,20 +988,18 @@ class PostgresRepository {
       ]);
       const attempts = attemptsResult.rows;
       const latest = attempts[0] || null;
-      const pendingAttempt = attempts.find((attempt) => ["scheduled", "placing", "calling"].includes(String(attempt.status).toLowerCase())) || null;
-      const retryableAttempt = latest && ["placement_failed", "failed", "no-answer", "no_answer", "busy", "unanswered", "timeout", "missed", "completed"].includes(String(latest.status).toLowerCase());
+      const pendingAttempt = attempts.find((attempt) => ["scheduled", "placing", "calling", "ringing", "answered", "inprogress", "in progress"].includes(String(attempt.status).toLowerCase())) || null;
       const ambiguousPlacementWithProviderId = latest?.status === "placement_failed" && Boolean(latest.provider_call_id);
       const taskStatus = String(task.status).toLowerCase();
       const scheduledAt = new Date(task.scheduled_at).getTime();
       const nextCallAt = task.next_call_at ? new Date(task.next_call_at).getTime() : null;
-      const retryableTask = ["review", "retry", "follow_up", "escalated", "missed", "not_answered", "failed"].includes(taskStatus)
-        || (taskStatus === "scheduled" && Number.isFinite(scheduledAt) && scheduledAt <= Date.now());
+      const retryableTask = !["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in_progress", "in progress"].includes(taskStatus)
+        && (taskStatus !== "scheduled" || (Number.isFinite(scheduledAt) && scheduledAt <= Date.now()));
       const reason = task.session_status !== "active"
         ? "session_not_active"
         : nextCallAt != null && nextCallAt > Date.now() ? "retry_scheduled_in_future"
           : !retryableTask ? "task_not_retryable"
           : ambiguousPlacementWithProviderId ? "provider_call_already_exists"
-            : latest && !retryableAttempt ? "latest_attempt_not_retryable"
             : pendingAttempt || pendingJobsResult.rowCount ? "retry_already_pending"
               : null;
       results.push({

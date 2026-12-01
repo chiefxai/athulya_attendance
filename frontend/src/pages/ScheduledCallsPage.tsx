@@ -10,6 +10,10 @@ import { MetricCard, PageHeader, StatusChip, OperationsTable } from "../componen
 
 const ZONE = "Asia/Kolkata";
 
+function uppercaseMeridiem(value: string) {
+  return value.replace(/\b(am|pm)\b/i, (meridiem) => meridiem.toUpperCase());
+}
+
 function todayInIndia() {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
   const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
@@ -20,21 +24,21 @@ function timeLabel(value: string | null | undefined) {
   if (!value) return "—";
   if (/[T ]/.test(value)) {
     const date = new Date(value);
-    if (!Number.isNaN(date.getTime())) return new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: ZONE }).format(date);
+    if (!Number.isNaN(date.getTime())) return uppercaseMeridiem(new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: ZONE }).format(date));
   }
   const match = value.match(/^(\d{1,2}):(\d{2})/);
   if (!match) return value;
   const hour = Number(match[1]);
   const minute = Number(match[2]);
   if (hour > 23 || minute > 59) return value;
-  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour >= 12 ? "pm" : "am"}`;
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour >= 12 ? "PM" : "AM"}`;
 }
 
 function fullDateTime(value: string | null | undefined) {
   if (!value) return "No queued run";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: ZONE }).format(date);
+  return uppercaseMeridiem(new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: ZONE }).format(date));
 }
 
 function dateLabel(value: string) {
@@ -70,15 +74,14 @@ type Row = {
 
 function canRetryCall(row: Row) {
   const item = row.systemItem;
-  if (!item?.taskId || item.queueJobStatus || item.activeCallStatus) return false;
+  if (!item?.taskId || item.queueJobStatus || item.activeCallStatus || ["completed", "cancelled"].includes(row.queueStatus)) return false;
   if (item.nextCallAt && new Date(item.nextCallAt).getTime() > Date.now()) return false;
-  const latest = String(item.latestAttemptStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
-  const taskStatus = String(item.taskStatus || "").toLowerCase();
-  if (item.latestAttemptNumber) return ["placement failed", "failed", "no answer", "not answered", "busy", "unanswered", "timeout", "missed"].includes(latest)
-    || (latest === "completed" && !["confirmed", "completed", "cancelled", "canceled"].includes(taskStatus));
-  if (["missed", "failed", "not_answered", "not answered"].includes(taskStatus.replaceAll(/[_-]/g, " "))) return true;
+  const latest = String(item.latestAttemptStatus || "").toLowerCase().replaceAll(/[\s_-]/g, "");
+  if (["scheduled", "placing", "calling", "ringing", "answered", "inprogress"].includes(latest)) return false;
+  const taskStatus = String(item.taskStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
+  if (["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in progress"].includes(taskStatus)) return false;
   const scheduledAt = new Date(item.scheduledAt).getTime();
-  return Number.isFinite(scheduledAt) && scheduledAt < Date.now();
+  return taskStatus !== "scheduled" || (Number.isFinite(scheduledAt) && scheduledAt < Date.now());
 }
 
 export function ScheduledCallsPage() {
@@ -155,7 +158,7 @@ export function ScheduledCallsPage() {
   const filtered = rows.filter((row) =>
     (stageFilter === "all" || row.stageKey === stageFilter)
     && (statusFilter === "all" || row.queueStatus === statusFilter));
-  const retryableRows = filtered.filter(canRetryCall);
+  const retryableRows = rows.filter(canRetryCall);
   const queueCount = rows.filter((row) => row.queueStatus === "queued").length;
   const activeCount = rows.filter((row) => ["calling", "processing"].includes(row.queueStatus)).length;
   const attentionCount = rows.filter((row) => ["not queued", "needs attention"].includes(row.queueStatus)).length;
@@ -180,8 +183,8 @@ export function ScheduledCallsPage() {
         {retryableRows.length > 0 && <Button size="small" variant="outlined" disabled={retryMutation.isPending} title="Retries eligible incomplete calls for this date. Queued, active, and future callback calls are skipped." onClick={() => { const taskIds = retryableRows.map((row) => row.systemItem!.taskId); if (window.confirm(`Retry all ${taskIds.length} eligible incomplete calls for ${selectedDate} now? Calls already queued, active, or scheduled for later will be skipped.`)) { setRetryMessage(""); retryMutation.mutate(taskIds); } }}>Retry all incomplete calls ({retryableRows.length})</Button>}
         <Chip label={`${filtered.length} call items`} variant="outlined" sx={{ alignSelf: { xs: "flex-start", md: "center" } }} />
       </Stack>
-      <OperationsTable sx={{ overflowX: "auto" }}>
-        <Table size="small" sx={{ minWidth: 1120 }} aria-label="Athulya schedules and system call jobs">
+      <OperationsTable sx={{ overflow: "auto", maxHeight: { xs: "55vh", md: "65vh" } }}>
+        <Table size="small" stickyHeader sx={{ minWidth: 1120 }} aria-label="Athulya schedules and system call jobs">
           <TableHead><TableRow>{["Schedule ID", "Patient", "Caregiver", "Service", "Call stage", "Duty time", "System queue", "Next system call", "Actions"].map((label) => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableRow></TableHead>
           <TableBody>
             {filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((row) => <TableRow key={row.key} hover>
