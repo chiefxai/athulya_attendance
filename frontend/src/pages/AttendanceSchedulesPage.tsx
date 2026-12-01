@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded";
 import PendingActionsRoundedIcon from "@mui/icons-material/PendingActionsRounded";
 import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
@@ -502,6 +502,18 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       {schedules.isError && <Alert severity="error" sx={{ m: 2 }}>Scheduled duties could not be loaded.</Alert>}
       {attendance.isError && <Alert severity="warning" sx={{ m: 2 }}>Attendance updates could not be loaded.</Alert>}
       {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 1.5, sm: 2 }, mt: 1, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
+      {isMobile && <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap sx={{ px: 1, py: 0.75, flexShrink: 0, borderBottom: "1px solid #e8edf3", bgcolor: "#fff" }}>
+        <TextField select size="small" label="Rows/page" value={rowsPerPage} onChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} sx={{ width: 94 }}>
+          {[5, 10, 25].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+        </TextField>
+        <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+          {sortedSchedules.length ? `${page * rowsPerPage + 1}–${Math.min((page + 1) * rowsPerPage, sortedSchedules.length)} of ${sortedSchedules.length}` : "0 of 0"}
+        </Typography>
+        <Stack direction="row" spacing={0.5}>
+          <Button size="small" variant="outlined" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))} sx={{ minWidth: 56 }}>Prev</Button>
+          <Button size="small" variant="outlined" disabled={(page + 1) * rowsPerPage >= sortedSchedules.length} onClick={() => setPage((current) => current + 1)} sx={{ minWidth: 56 }}>Next</Button>
+        </Stack>
+      </Stack>}
       {isMobile && <Stack spacing={1} sx={{ p: 1.25, flex: "1 1 auto", minHeight: 0, overflowY: "auto" }}>
         {pageRows.map(({ schedule, localTasks, status }) => {
           const claimed = new Set<string>();
@@ -555,7 +567,6 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         })}
         {schedules.isSuccess && schedulesData.length === 0 && <Alert severity="info">No schedules found for {dateLabel}. Choose another date or contact your administrator.</Alert>}
       </Stack>}
-      {isMobile && <TablePagination component="div" count={sortedSchedules.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[5, 10, 25]} labelRowsPerPage="Rows" sx={{ flexShrink: 0, overflowX: "auto", borderTop: "1px solid #e8edf3", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 64, flexWrap: "wrap", justifyContent: "center", columnGap: 0.5 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12, my: 0.5 }, "& .MuiTablePagination-actions": { ml: 0.5 } }} />}
       {!isMobile && <>
       <OperationsTable sx={{ flex: 1, minHeight: { xs: 250, md: 0 }, maxHeight: { xs: "55dvh", md: "none" }, overflow: "auto" }}>
         <Table size="small" stickyHeader sx={{ minWidth: 850 }} aria-label="Attendance and schedules">
