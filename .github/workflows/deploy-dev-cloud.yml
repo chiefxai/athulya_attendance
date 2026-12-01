@@ -227,7 +227,7 @@ jobs:
           if [[ -n "$TAINTED_ADDRESSES" ]]; then
             while IFS= read -r address; do
               case "$address" in
-                google_cloud_run_v2_service.api|google_cloudfunctions2_function.sarvam_webhook)
+                google_cloud_run_v2_service.api|google_cloud_run_v2_service.worker|google_cloudfunctions2_function.sarvam_webhook)
                   terraform -chdir=infra/gcp untaint "$address"
                   ;;
                 *)
