@@ -284,11 +284,11 @@ resource "aws_cloudwatch_log_group" "schedule_manager" {
 resource "aws_lambda_function" "schedule_manager" {
   function_name    = "attendance-${var.environment}-eventbridge-schedule-manager"
   role             = aws_iam_role.schedule_manager.arn
-  runtime                        = "python3.13"
+  runtime          = "python3.13"
   handler          = "schedule_manager.handler"
   filename         = data.archive_file.schedule_manager.output_path
   source_code_hash = data.archive_file.schedule_manager.output_base64sha256
-  memory_size                    = 256
+  memory_size      = 256
   timeout          = 15
   environment {
     variables = {
