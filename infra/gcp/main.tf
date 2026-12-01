@@ -251,14 +251,18 @@ resource "google_iam_workload_identity_pool_provider" "aws_lambdas" {
 resource "google_secret_manager_secret" "aws_api_gateway_key" {
   project   = var.project_id
   secret_id = var.aws_lambda_secret_env["API_GATEWAY_KEY"]
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
 resource "google_secret_manager_secret" "aws_schedule_manager_token" {
   project   = var.project_id
   secret_id = var.aws_lambda_secret_env["EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN"]
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   depends_on = [google_project_service.required]
 }
 
