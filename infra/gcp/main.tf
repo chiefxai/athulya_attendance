@@ -70,6 +70,15 @@ variable "redis_password_secret_id" {
 variable "api_image" { type = string }
 variable "worker_image" { type = string }
 variable "frontend_image" { type = string }
+variable "frontend_domain" {
+  type        = string
+  default     = ""
+  description = "Optional custom HTTPS domain for the Dev frontend. Point its A record at the Terraform output frontend_domain_ip."
+  validation {
+    condition     = var.frontend_domain == "" || can(regex("^[a-z0-9.-]+$", lower(var.frontend_domain)))
+    error_message = "frontend_domain must be a DNS hostname or an empty string."
+  }
+}
 variable "artifact_registry_repository_id" {
   type        = string
   description = "Environment-specific Docker repository ID in Artifact Registry."
@@ -1154,6 +1163,83 @@ resource "google_cloud_run_v2_service_iam_member" "frontend_public" {
   member   = "allUsers"
 }
 
+resource "google_compute_global_address" "frontend" {
+  count        = var.frontend_domain == "" ? 0 : 1
+  name         = "attendance-${var.environment}-frontend-ip"
+  address_type = "EXTERNAL"
+  ip_version   = "IPV4"
+}
+
+resource "google_compute_region_network_endpoint_group" "frontend" {
+  count                 = var.frontend_domain == "" ? 0 : 1
+  name                  = "attendance-${var.environment}-frontend-neg"
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+  cloud_run { service = google_cloud_run_v2_service.frontend.name }
+}
+
+resource "google_compute_backend_service" "frontend" {
+  count                 = var.frontend_domain == "" ? 0 : 1
+  name                  = "attendance-${var.environment}-frontend-backend"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  protocol              = "HTTP"
+  backend { group = google_compute_region_network_endpoint_group.frontend[0].id }
+}
+
+resource "google_compute_url_map" "frontend" {
+  count           = var.frontend_domain == "" ? 0 : 1
+  name            = "attendance-${var.environment}-frontend-map"
+  default_service = google_compute_backend_service.frontend[0].id
+}
+
+resource "google_compute_managed_ssl_certificate" "frontend" {
+  count = var.frontend_domain == "" ? 0 : 1
+  name  = "attendance-${var.environment}-frontend-cert"
+  managed { domains = [var.frontend_domain] }
+}
+
+resource "google_compute_target_https_proxy" "frontend" {
+  count            = var.frontend_domain == "" ? 0 : 1
+  name             = "attendance-${var.environment}-frontend-https-proxy"
+  url_map          = google_compute_url_map.frontend[0].id
+  ssl_certificates = [google_compute_managed_ssl_certificate.frontend[0].id]
+}
+
+resource "google_compute_global_forwarding_rule" "frontend_https" {
+  count                 = var.frontend_domain == "" ? 0 : 1
+  name                  = "attendance-${var.environment}-frontend-https"
+  target                = google_compute_target_https_proxy.frontend[0].id
+  ip_address            = google_compute_global_address.frontend[0].address
+  port_range            = "443"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  network_tier          = "PREMIUM"
+}
+
+resource "google_compute_url_map" "frontend_http_redirect" {
+  count = var.frontend_domain == "" ? 0 : 1
+  name  = "attendance-${var.environment}-frontend-http-redirect"
+  default_url_redirect {
+    https_redirect = true
+    strip_query    = false
+  }
+}
+
+resource "google_compute_target_http_proxy" "frontend_redirect" {
+  count   = var.frontend_domain == "" ? 0 : 1
+  name    = "attendance-${var.environment}-frontend-http-proxy"
+  url_map = google_compute_url_map.frontend_http_redirect[0].id
+}
+
+resource "google_compute_global_forwarding_rule" "frontend_http" {
+  count                 = var.frontend_domain == "" ? 0 : 1
+  name                  = "attendance-${var.environment}-frontend-http"
+  target                = google_compute_target_http_proxy.frontend_redirect[0].id
+  ip_address            = google_compute_global_address.frontend[0].address
+  port_range            = "80"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  network_tier          = "PREMIUM"
+}
+
 resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_api" {
   name     = google_cloud_run_v2_service.api.name
   location = google_cloud_run_v2_service.api.location
@@ -1199,7 +1285,10 @@ resource "google_api_gateway_gateway" "attendance" {
 }
 
 output "api_url" { value = google_cloud_run_v2_service.api.uri }
-output "frontend_url" { value = google_cloud_run_v2_service.frontend.uri }
+output "frontend_url" { value = var.frontend_domain != "" ? "https://${var.frontend_domain}" : google_cloud_run_v2_service.frontend.uri }
+output "frontend_service_url" { value = google_cloud_run_v2_service.frontend.uri }
+output "frontend_domain" { value = var.frontend_domain }
+output "frontend_domain_ip" { value = var.frontend_domain == "" ? "" : google_compute_global_address.frontend[0].address }
 output "api_gateway_url" { value = google_api_gateway_gateway.attendance.default_hostname }
 output "postgres_private_ip" { value = local.postgres_private_ip }
 output "migration_job_name" { value = google_cloud_run_v2_job.migrate.name }

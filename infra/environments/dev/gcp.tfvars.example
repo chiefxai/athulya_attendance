@@ -11,6 +11,7 @@ api_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT
 worker_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
 artifact_registry_repository_id = "attendance-dev-images"
 frontend_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-frontend:COMMIT_SHA"
+frontend_domain = "dev.calls.elvoryx.in"
 aws_schedule_manager_url = ""
 default_organization_id = "REPLACE_WITH_TEST_ORGANIZATION_ID"
 api_secret_env = {

@@ -180,10 +180,18 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     const providerMaxCallsPerSecond = Math.max(0.001, envNumber("SARVAM_PROVIDER_MAX_CALLS_PER_SECOND", 20 / 60));
     const infrastructureMaxCallsPerSecond = Math.min(providerMaxCallsPerSecond, Math.max(0.001, envNumber("CALL_TASK_MAX_DISPATCHES_PER_SECOND", 0.25)));
     const infrastructureMaxConcurrentDispatches = Math.max(1, Math.min(5000, envNumber("CALL_TASK_MAX_CONCURRENT_DISPATCHES", 4)));
-    const activeCapacity = await repository.getProviderCallCapacity?.(`sarvam:${process.env.SARVAM_ORG_ID || "default"}`)
+    const activeCapacity = await repository.getProviderCallCapacity?.(`sarvam:${stored.sarvam?.orgId || process.env.SARVAM_ORG_ID || "default"}`)
       || { activeCalls: 0, activeDispatches: 0 };
+    const sarvamFields = [
+      ["orgId", "SARVAM_ORG_ID"], ["workspaceId", "SARVAM_WORKSPACE_ID"], ["appId", "SARVAM_APP_ID"],
+      ["appVersion", "SARVAM_APP_VERSION"], ["connectionId", "SARVAM_CONNECTION_ID"], ["agentPhoneNumber", "SARVAM_AGENT_PHONE_NUMBER"],
+    ];
+    const sarvam = {};
+    for (const [key, envName] of sarvamFields) {
+      sarvam[key] = stored.sarvam?.[key] ?? process.env[envName] ?? (key === "appVersion" ? "1" : "");
+    }
     return {
-      defaultFromNumber: stored.defaultFromNumber ?? process.env.SARVAM_AGENT_PHONE_NUMBER ?? process.env.CHIEFVOICE_CALLER_ID ?? "",
+      defaultFromNumber: stored.defaultFromNumber ?? stored.sarvam?.agentPhoneNumber ?? process.env.SARVAM_AGENT_PHONE_NUMBER ?? process.env.CHIEFVOICE_CALLER_ID ?? "",
       unansweredCallEscalation: stored.unansweredCallEscalation ?? "call_care_manager",
       lateScheduleGraceMinutes: stored.lateScheduleGraceMinutes ?? environmentGrace,
       retry: {
@@ -213,6 +221,11 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       chiefvoiceApiKeyEnvironmentConfigured: Boolean(process.env.CHIEFVOICE_API_KEY),
       chiefvoiceApiKeySource: stored.encryptedChiefVoiceApiKey ? "settings"
         : process.env.CHIEFVOICE_API_KEY ? "environment" : "missing",
+      sarvamApiKeyConfigured: Boolean(stored.encryptedSarvamApiKey || process.env.SARVAM_API_KEY),
+      sarvamApiKeyEnvironmentConfigured: Boolean(process.env.SARVAM_API_KEY),
+      sarvamApiKeySource: stored.encryptedSarvamApiKey ? "settings" : process.env.SARVAM_API_KEY ? "environment" : "missing",
+      sarvam,
+      sarvamSource: Object.fromEntries(sarvamFields.map(([key, envName]) => [key, stored.sarvam?.[key] != null ? "settings" : process.env[envName] ? "environment" : "missing"])),
       source: {
         defaultFromNumber: stored.defaultFromNumber ? "settings" : "environment",
         lateScheduleGraceMinutes: stored.lateScheduleGraceMinutes != null ? "settings" : "environment",
@@ -804,6 +817,27 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       const clearWebhookSecret = body.clearChiefVoiceWebhookSecret === true;
       const apiKeyInput = typeof body.chiefvoiceApiKey === "string" ? body.chiefvoiceApiKey.trim() : "";
       const clearApiKey = body.clearChiefVoiceApiKey === true;
+      const sarvamApiKeyInput = typeof body.sarvamApiKey === "string" ? body.sarvamApiKey.trim() : "";
+      const clearSarvamApiKey = body.clearSarvamApiKey === true;
+      if (body.sarvamApiKey != null && typeof body.sarvamApiKey !== "string") return res.status(400).json({ error: "sarvamApiKey must be a string." });
+      if (body.clearSarvamApiKey != null && typeof body.clearSarvamApiKey !== "boolean") return res.status(400).json({ error: "clearSarvamApiKey must be a boolean." });
+      if (sarvamApiKeyInput && clearSarvamApiKey) return res.status(400).json({ error: "Enter a Sarvam API key or request the environment fallback, not both." });
+      if (sarvamApiKeyInput.length > 4096 || /[\r\n]/.test(sarvamApiKeyInput)) return res.status(400).json({ error: "Sarvam API key must be a single line of at most 4096 characters." });
+      if (body.sarvam != null && (typeof body.sarvam !== "object" || Array.isArray(body.sarvam))) return res.status(400).json({ error: "sarvam must be an object." });
+      const sarvamInput = body.sarvam || {};
+      const sarvam = { ...(existingSettings.sarvam || {}) };
+      const sarvamEnvNames = { orgId: "SARVAM_ORG_ID", workspaceId: "SARVAM_WORKSPACE_ID", appId: "SARVAM_APP_ID", appVersion: "SARVAM_APP_VERSION", connectionId: "SARVAM_CONNECTION_ID", agentPhoneNumber: "SARVAM_AGENT_PHONE_NUMBER" };
+      for (const [key, envName] of Object.entries(sarvamEnvNames)) {
+        if (sarvamInput[key] === undefined) continue;
+        if (typeof sarvamInput[key] !== "string") return res.status(400).json({ error: `sarvam.${key} must be a string.` });
+        const value = sarvamInput[key].trim();
+        if (value.length > 512 || /[\r\n]/.test(value)) return res.status(400).json({ error: `sarvam.${key} must be a single line of at most 512 characters.` });
+        if (key === "agentPhoneNumber" && value && !/^\+[1-9]\d{7,14}$/.test(value)) return res.status(400).json({ error: "Sarvam agent phone number must be in E.164 format." });
+        if (value) sarvam[key] = key === "appVersion" ? String(Number(value)) : value;
+        else delete sarvam[key];
+      }
+      if (sarvam.appVersion !== undefined && (!/^\d+$/.test(String(sarvam.appVersion)) || Number(sarvam.appVersion) < 1)) return res.status(400).json({ error: "Sarvam app version must be a positive integer." });
+      const encryptedSarvamApiKey = sarvamApiKeyInput ? encryptSecret(sarvamApiKeyInput) : clearSarvamApiKey ? null : existingSettings.encryptedSarvamApiKey || null;
       if (body.clearChiefVoiceWebhookSecret != null && typeof body.clearChiefVoiceWebhookSecret !== "boolean") {
         return res.status(400).json({ error: "clearChiefVoiceWebhookSecret must be a boolean." });
       }
@@ -839,6 +873,8 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
         unansweredCallEscalation: body.unansweredCallEscalation ?? existingSettings.unansweredCallEscalation ?? "call_care_manager",
         encryptedChiefVoiceWebhookSecret,
         encryptedChiefVoiceApiKey,
+        encryptedSarvamApiKey,
+        sarvam,
       });
       res.json(await getEffectiveCallingSettings(organizationId));
     } catch (error) { fail(res, error); }
@@ -849,7 +885,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     try {
       const organizationId = org(req);
       const existingSettings = await repository.getOrganizationCallSettings(organizationId);
-      await repository.saveOrganizationCallSettings(organizationId, { ...existingSettings, defaultFromNumber: null, lateScheduleGraceMinutes: null, callRetry: null, providerLimits: null, unansweredCallEscalation: "call_care_manager", encryptedChiefVoiceWebhookSecret: null, encryptedChiefVoiceApiKey: null });
+      await repository.saveOrganizationCallSettings(organizationId, { ...existingSettings, defaultFromNumber: null, lateScheduleGraceMinutes: null, callRetry: null, providerLimits: null, unansweredCallEscalation: "call_care_manager", encryptedChiefVoiceWebhookSecret: null, encryptedChiefVoiceApiKey: null, encryptedSarvamApiKey: null, sarvam: null });
       res.json(await getEffectiveCallingSettings(organizationId));
     } catch (error) { fail(res, error); }
   });

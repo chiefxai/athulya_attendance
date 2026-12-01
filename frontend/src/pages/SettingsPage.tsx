@@ -11,8 +11,8 @@ import { ApiAccessPage } from "./ApiAccessPage";
 import { PageHeader } from "../components/OperationsUI";
 import { formatAppDateTime } from "../utils/dateTime";
 
-type CallingForm = Omit<CallingSettings, "source" | "webhookSecretConfigured" | "webhookSecretEnvironmentConfigured" | "webhookSecretSource" | "chiefvoiceApiKeyConfigured" | "chiefvoiceApiKeyEnvironmentConfigured" | "chiefvoiceApiKeySource">
-  & { chiefvoiceWebhookSecret: string; clearChiefVoiceWebhookSecret: boolean; chiefvoiceApiKey: string; clearChiefVoiceApiKey: boolean };
+type CallingForm = Omit<CallingSettings, "source" | "webhookSecretConfigured" | "webhookSecretEnvironmentConfigured" | "webhookSecretSource" | "chiefvoiceApiKeyConfigured" | "chiefvoiceApiKeyEnvironmentConfigured" | "chiefvoiceApiKeySource" | "sarvamApiKeyConfigured" | "sarvamApiKeyEnvironmentConfigured" | "sarvamApiKeySource" | "sarvamSource">
+  & { chiefvoiceWebhookSecret: string; clearChiefVoiceWebhookSecret: boolean; chiefvoiceApiKey: string; clearChiefVoiceApiKey: boolean; sarvamApiKey: string; clearSarvamApiKey: boolean };
 type SyncScope = "all" | "branch" | "care_manager";
 type IntegrationForm = Pick<AthulyaIntegrationSettings, "integrationName" | "apiBaseUrl" | "enabled" | "autoSyncEnabled" | "autoSyncScope" | "autoSyncScopeId"> & { apiKey: string };
 const emptySettings: CallingForm = {
@@ -25,6 +25,9 @@ const emptySettings: CallingForm = {
   clearChiefVoiceWebhookSecret: false,
   chiefvoiceApiKey: "",
   clearChiefVoiceApiKey: false,
+  sarvamApiKey: "",
+  clearSarvamApiKey: false,
+  sarvam: { orgId: "", workspaceId: "", appId: "", appVersion: "1", connectionId: "", agentPhoneNumber: "" },
 };
 const settingError = (error: unknown) => error instanceof AxiosError ? error.response?.data?.error || error.message : error instanceof Error ? error.message : "Request failed";
 const todayInIndia = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -42,7 +45,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
 
   useEffect(() => {
     if (!settings.data) return;
-    setForm({ defaultFromNumber: settings.data.defaultFromNumber, unansweredCallEscalation: settings.data.unansweredCallEscalation, lateScheduleGraceMinutes: settings.data.lateScheduleGraceMinutes, retry: settings.data.retry, providerLimits: settings.data.providerLimits, chiefvoiceWebhookSecret: "", clearChiefVoiceWebhookSecret: false, chiefvoiceApiKey: "", clearChiefVoiceApiKey: false });
+    setForm({ defaultFromNumber: settings.data.defaultFromNumber, unansweredCallEscalation: settings.data.unansweredCallEscalation, lateScheduleGraceMinutes: settings.data.lateScheduleGraceMinutes, retry: settings.data.retry, providerLimits: settings.data.providerLimits, sarvam: settings.data.sarvam, chiefvoiceWebhookSecret: "", clearChiefVoiceWebhookSecret: false, chiefvoiceApiKey: "", clearChiefVoiceApiKey: false, sarvamApiKey: "", clearSarvamApiKey: false });
   }, [settings.data]);
   useEffect(() => {
     if (integration.data) setIntegrationForm({ integrationName: integration.data.integrationName, apiBaseUrl: integration.data.apiBaseUrl, enabled: integration.data.enabled, autoSyncEnabled: integration.data.autoSyncEnabled, autoSyncScope: integration.data.autoSyncScope, autoSyncScopeId: integration.data.autoSyncScopeId, apiKey: "" });
@@ -53,7 +56,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
     mutationFn: saveCallingSettings,
     onSuccess: (data) => {
       queryClient.setQueryData(["calling-settings"], data);
-      setForm((current) => ({ ...current, chiefvoiceWebhookSecret: "", clearChiefVoiceWebhookSecret: false, chiefvoiceApiKey: "", clearChiefVoiceApiKey: false }));
+      setForm((current) => ({ ...current, chiefvoiceWebhookSecret: "", clearChiefVoiceWebhookSecret: false, chiefvoiceApiKey: "", clearChiefVoiceApiKey: false, sarvamApiKey: "", clearSarvamApiKey: false }));
     },
   });
   const reset = useMutation({
@@ -108,6 +111,15 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
             helperText={settings.data.source.defaultFromNumber === "settings" ? "Workspace setting override · E.164 format" : "Using .env fallback · saving here overrides it"}
             inputProps={{ inputMode: "tel" }}
           />
+          <Box><Typography variant="h6">Sarvam credentials</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>The API key is encrypted in the database. Connection settings are stored as workspace configuration. Changes take effect on the next call; blank fields use environment values.</Typography></Box>
+          <TextField fullWidth type="password" label="Sarvam API key" autoComplete="new-password" value={form.sarvamApiKey}
+            onChange={(event) => setForm((current) => ({ ...current, sarvamApiKey: event.target.value, clearSarvamApiKey: false }))}
+            placeholder={settings.data.sarvamApiKeySource === "settings" ? "Workspace override saved" : settings.data.sarvamApiKeySource === "environment" ? "Using environment API key" : "Enter Sarvam API key"}
+            helperText={form.clearSarvamApiKey ? settings.data.sarvamApiKeyEnvironmentConfigured ? "Saving will remove the workspace override and use the environment key." : "No environment fallback is configured." : settings.data.sarvamApiKeySource === "settings" ? "Workspace override active. Leave blank to keep it, or enter a replacement." : settings.data.sarvamApiKeySource === "environment" ? "Using environment fallback. Enter a key to override it for this workspace." : "No Sarvam API key configured."} />
+          {settings.data.sarvamApiKeySource === "settings" && <Button variant="text" sx={{ alignSelf: "flex-start" }} onClick={() => setForm((current) => ({ ...current, sarvamApiKey: "", clearSarvamApiKey: !current.clearSarvamApiKey }))}>{form.clearSarvamApiKey ? "Keep workspace override" : "Use environment fallback"}</Button>}
+          <Grid container spacing={2}>
+            {([ ["orgId", "Sarvam organization ID"], ["workspaceId", "Sarvam workspace ID"], ["appId", "Sarvam app ID"], ["appVersion", "Sarvam app version"], ["connectionId", "Sarvam connection ID"], ["agentPhoneNumber", "Sarvam agent phone number"] ] as const).map(([key, label]) => <Grid key={key} size={{ xs: 12, sm: 6 }}><TextField fullWidth label={label} value={form.sarvam[key]} onChange={(event) => setForm((current) => ({ ...current, sarvam: { ...current.sarvam, [key]: event.target.value } }))} helperText={settings.data.sarvamSource[key] === "settings" ? "Workspace override · blank restores environment fallback" : settings.data.sarvamSource[key] === "environment" ? "Using environment fallback · edit to override" : "Not configured · enter a value here"} /></Grid>)}
+          </Grid>
           <Box><Typography variant="h6">Legacy ChiefVoice webhook secret</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used only when CALL_PROVIDER=chiefvoice. Sarvam callbacks use per-call credentials managed by the GCP webhook function.</Typography></Box>
           <TextField
             fullWidth type="password" label="Webhook signing secret" autoComplete="new-password"
@@ -128,7 +140,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
             variant="text" sx={{ alignSelf: "flex-start" }}
             onClick={() => setForm((current) => ({ ...current, chiefvoiceWebhookSecret: "", clearChiefVoiceWebhookSecret: !current.clearChiefVoiceWebhookSecret }))}
           >{form.clearChiefVoiceWebhookSecret ? "Keep workspace override" : "Use .env fallback"}</Button>}
-          <Box><Typography variant="h6">Legacy ChiefVoice API key</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used only when CALL_PROVIDER=chiefvoice. Configure SARVAM_API_KEY in Secret Manager for production Sarvam calls.</Typography></Box>
+          <Box><Typography variant="h6">Legacy ChiefVoice API key</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Used only when CALL_PROVIDER=chiefvoice.</Typography></Box>
           <TextField
             fullWidth type="password" label="ChiefVoice API key" autoComplete="new-password"
             value={form.chiefvoiceApiKey}
@@ -145,10 +157,10 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
             onClick={() => setForm((current) => ({ ...current, chiefvoiceApiKey: "", clearChiefVoiceApiKey: !current.clearChiefVoiceApiKey }))}
           >{form.clearChiefVoiceApiKey ? "Keep workspace override" : "Use .env fallback"}</Button>}
           <TextField
-            fullWidth type="number" label="Late schedule call window (minutes)" value={form.lateScheduleGraceMinutes}
+            fullWidth type="number" label="Late schedule grace window (minutes)" value={form.lateScheduleGraceMinutes}
             onChange={(event) => setForm((current) => ({ ...current, lateScheduleGraceMinutes: Number(event.target.value) }))}
             inputProps={{ min: 0, max: 30, step: 1 }}
-            helperText={`${settings.data.source.lateScheduleGraceMinutes === "settings" ? "Workspace setting override" : "Using .env fallback"}. If sync runs after a scheduled time by this amount or less, the call starts immediately. Default is 2 minutes; 0 disables late calls.`}
+            helperText={`${settings.data.source.lateScheduleGraceMinutes === "settings" ? "Saved workspace override" : "Using environment default"}. Example: with a 2-minute grace window, a 10:01 call synced at 10:02 starts immediately; older calls are skipped. Set 0 to disable late calls.`}
           />
           <Box><Typography variant="h6">No-answer retry policy</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>The retry delay grows exponentially and stops at the configured attempt limit. {settings.data.source.retry === "settings" ? "Workspace override is active." : "Values currently come from .env."}</Typography></Box>
           <Grid container spacing={2}>

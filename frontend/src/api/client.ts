@@ -423,11 +423,16 @@ export interface CallingSettings {
   chiefvoiceApiKeyConfigured: boolean;
   chiefvoiceApiKeyEnvironmentConfigured: boolean;
   chiefvoiceApiKeySource: "settings" | "environment" | "missing";
+  sarvamApiKeyConfigured: boolean;
+  sarvamApiKeyEnvironmentConfigured: boolean;
+  sarvamApiKeySource: "settings" | "environment" | "missing";
+  sarvam: { orgId: string; workspaceId: string; appId: string; appVersion: string; connectionId: string; agentPhoneNumber: string };
+  sarvamSource: Record<"orgId" | "workspaceId" | "appId" | "appVersion" | "connectionId" | "agentPhoneNumber", "settings" | "environment" | "missing">;
   source: { defaultFromNumber: "settings" | "environment"; lateScheduleGraceMinutes: "settings" | "environment"; retry: "settings" | "environment" };
 }
 
-export type CallingSettingsUpdate = Omit<CallingSettings, "source" | "webhookSecretConfigured" | "webhookSecretEnvironmentConfigured" | "webhookSecretSource" | "chiefvoiceApiKeyConfigured" | "chiefvoiceApiKeyEnvironmentConfigured" | "chiefvoiceApiKeySource">
-  & { chiefvoiceWebhookSecret?: string; clearChiefVoiceWebhookSecret?: boolean; chiefvoiceApiKey?: string; clearChiefVoiceApiKey?: boolean };
+export type CallingSettingsUpdate = Omit<CallingSettings, "source" | "webhookSecretConfigured" | "webhookSecretEnvironmentConfigured" | "webhookSecretSource" | "chiefvoiceApiKeyConfigured" | "chiefvoiceApiKeyEnvironmentConfigured" | "chiefvoiceApiKeySource" | "sarvamApiKeyConfigured" | "sarvamApiKeyEnvironmentConfigured" | "sarvamApiKeySource" | "sarvamSource">
+  & { chiefvoiceWebhookSecret?: string; clearChiefVoiceWebhookSecret?: boolean; chiefvoiceApiKey?: string; clearChiefVoiceApiKey?: boolean; sarvamApiKey?: string; clearSarvamApiKey?: boolean };
 
 export interface CareManagerNotification {
   id: string;

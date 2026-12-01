@@ -11,7 +11,7 @@ const {
   createS3CompatibleRecordingStore,
   loadConfig,
   createAttendanceHandlers,
-  createSarvamClient,
+  createOrganizationSarvamClient,
   createChiefVoiceClient,
   createAttendanceBackendClient,
 } = require("./index");
@@ -31,7 +31,7 @@ async function main() {
   });
   const recordings = createS3CompatibleRecordingStore();
   const provider = process.env.CALL_PROVIDER || "sarvam";
-  const callProvider = provider === "sarvam" ? createSarvamClient() : createChiefVoiceClient({
+  const callProvider = provider === "sarvam" ? createOrganizationSarvamClient({ repository, organizationId }) : createChiefVoiceClient({
     apiKeyProvider: async () => {
       const settings = await repository.getOrganizationCallSettings(organizationId);
       return settings.encryptedChiefVoiceApiKey ? decryptSecret(settings.encryptedChiefVoiceApiKey) : process.env.CHIEFVOICE_API_KEY;

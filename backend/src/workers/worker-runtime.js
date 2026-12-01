@@ -5,7 +5,7 @@ const {
   createS3CompatibleRecordingStore,
   createPostgresPool,
   createChiefVoiceClient,
-  createSarvamClient,
+  createOrganizationSarvamClient,
   loadConfig,
   PostgresJobQueue,
   PostgresRepository,
@@ -27,7 +27,7 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
     retry: config.worker.retry,
   });
   const provider = process.env.CALL_PROVIDER || "sarvam";
-  const chiefvoice = provider === "sarvam" ? createSarvamClient() : createChiefVoiceClient({
+  const chiefvoice = provider === "sarvam" ? createOrganizationSarvamClient({ repository, organizationId: config.organizationId || process.env.DEFAULT_ORGANIZATION_ID }) : createChiefVoiceClient({
     apiKeyProvider: async () => {
       const settings = await repository.getOrganizationCallSettings(config.organizationId || process.env.DEFAULT_ORGANIZATION_ID);
       return settings.encryptedChiefVoiceApiKey

@@ -41,6 +41,8 @@ def check(args, run=subprocess.check_output):
         fail("Artifact Registry repository name does not match environment")
     if gcp.get("api_gateway_api_id") != f"attendance-{env}-call-api":
         fail("API Gateway identifier does not match environment")
+    if env == "dev" and gcp.get("frontend_domain") != "dev.calls.elvoryx.in":
+        fail("Dev frontend_domain must be dev.calls.elvoryx.in")
     for mapping_name in ("api_secret_env", "worker_secret_env"):
         mapping = gcp.get(mapping_name, {})
         if not mapping or any(not isinstance(v, str) or not v.startswith(f"attendance-{env}-") for v in mapping.values()):
@@ -79,7 +81,7 @@ def check(args, run=subprocess.check_output):
     if active_project != args.gcp_project_id:
         fail(f"active GCP project {active_project!r} does not match configured project")
     caller = json.loads(run(["aws", "sts", "get-caller-identity", "--output", "json"], text=True))
-    if caller.get("Account") != account:
+    if caller.get("Account") != args.aws_account_id:
         fail("AWS STS account does not match configured environment account")
     print(f"Environment isolation verified: {env}")
 

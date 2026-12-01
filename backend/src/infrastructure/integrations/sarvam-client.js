@@ -1,6 +1,7 @@
 "use strict";
 
 const { withCircuitBreaker } = require("./resilient-request");
+const { decryptSecret } = require("./athulya-platform");
 
 function createSarvamClient({
   apiKey = process.env.SARVAM_API_KEY,
@@ -104,4 +105,27 @@ function createSarvamClient({
   return { createOutboundCall, getTranscript, getRecording };
 }
 
-module.exports = { createSarvamClient };
+function createOrganizationSarvamClient({ repository, organizationId }) {
+  if (!repository?.getOrganizationCallSettings || !organizationId) throw new Error("A repository and organization ID are required for workspace Sarvam settings");
+  const invoke = async (method, args) => {
+    const settings = await repository.getOrganizationCallSettings(organizationId);
+    const credentials = settings.sarvam || {};
+    const client = createSarvamClient({
+      apiKey: settings.encryptedSarvamApiKey ? decryptSecret(settings.encryptedSarvamApiKey) : process.env.SARVAM_API_KEY,
+      orgId: credentials.orgId || process.env.SARVAM_ORG_ID,
+      workspaceId: credentials.workspaceId || process.env.SARVAM_WORKSPACE_ID,
+      appId: credentials.appId || process.env.SARVAM_APP_ID,
+      appVersion: Number(credentials.appVersion || process.env.SARVAM_APP_VERSION || 1),
+      connectionId: credentials.connectionId || process.env.SARVAM_CONNECTION_ID,
+      agentPhoneNumber: credentials.agentPhoneNumber || process.env.SARVAM_AGENT_PHONE_NUMBER,
+    });
+    return client[method](...args);
+  };
+  return {
+    createOutboundCall: (...args) => invoke("createOutboundCall", args),
+    getTranscript: (...args) => invoke("getTranscript", args),
+    getRecording: (...args) => invoke("getRecording", args),
+  };
+}
+
+module.exports = { createSarvamClient, createOrganizationSarvamClient };
