@@ -214,11 +214,19 @@ resource "google_storage_bucket_iam_member" "function_build_source_reader" {
   member = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
 }
 
-resource "google_artifact_registry_repository_iam_member" "function_build_cache_reader" {
+resource "google_artifact_registry_repository" "function_images" {
+  location      = var.region
+  repository_id = "attendance-${var.environment}-function-images"
+  description   = "Function build images for the ${var.environment} Attendance Call Service environment."
+  format        = "DOCKER"
+  depends_on    = [google_project_service.required]
+}
+
+resource "google_artifact_registry_repository_iam_member" "function_build_image_writer" {
   project    = var.project_id
-  location   = var.region
-  repository = "gcf-artifacts"
-  role       = "roles/artifactregistry.reader"
+  location   = google_artifact_registry_repository.function_images.location
+  repository = google_artifact_registry_repository.function_images.repository_id
+  role       = "roles/artifactregistry.writer"
   member     = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
 }
 
@@ -662,6 +670,7 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
   build_config {
     runtime     = "nodejs22"
     entry_point = "sarvamWebhook"
+    docker_repository = google_artifact_registry_repository.function_images.id
     source {
       storage_source {
         bucket = google_storage_bucket.function_source.name
@@ -707,7 +716,7 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
   depends_on = [
     google_project_service.required,
     google_storage_bucket_iam_member.function_build_source_reader,
-    google_artifact_registry_repository_iam_member.function_build_cache_reader,
+    google_artifact_registry_repository_iam_member.function_build_image_writer,
     google_storage_bucket_object.sarvam_webhook_source,
     google_secret_manager_secret_iam_member.sarvam_webhook_secrets,
     google_compute_instance.postgres,
@@ -729,6 +738,7 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
   build_config {
     runtime     = "nodejs22"
     entry_point = "athulyaScheduleSync"
+    docker_repository = google_artifact_registry_repository.function_images.id
     source {
       storage_source {
         bucket = google_storage_bucket.function_source.name
@@ -772,6 +782,7 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
   depends_on = [
     google_project_service.required,
     google_storage_bucket_iam_member.function_build_source_reader,
+    google_artifact_registry_repository_iam_member.function_build_image_writer,
     google_storage_bucket_object.sarvam_webhook_source,
     google_secret_manager_secret_iam_member.athulya_sync_secrets,
     google_compute_instance.postgres,
