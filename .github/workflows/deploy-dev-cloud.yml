@@ -152,27 +152,40 @@ jobs:
         run: |
           set -euo pipefail
           API_ADDRESS="google_cloud_run_v2_service.api"
-          if ! terraform -chdir=infra/gcp state show "$API_ADDRESS" >/dev/null 2>&1; then
+          WEBHOOK_ADDRESS="google_cloudfunctions2_function.sarvam_webhook"
+          refresh_gcp_state_addresses() {
+            terraform -chdir=infra/gcp state list > "$RUNNER_TEMP/gcp-state-addresses.txt"
+          }
+          gcp_state_contains() {
+            grep -Fx "$1" "$RUNNER_TEMP/gcp-state-addresses.txt" >/dev/null
+          }
+
+          refresh_gcp_state_addresses
+          if ! gcp_state_contains "$API_ADDRESS"; then
             if gcloud run services describe attendance-dev-api --region "$GCP_DEV_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
               terraform -chdir=infra/gcp import -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" \
                 "$API_ADDRESS" "projects/$GCP_PROJECT_ID/locations/$GCP_DEV_REGION/services/attendance-dev-api"
+              refresh_gcp_state_addresses
             fi
           fi
 
-          WEBHOOK_ADDRESS="google_cloudfunctions2_function.sarvam_webhook"
-          if ! terraform -chdir=infra/gcp state show "$WEBHOOK_ADDRESS" >/dev/null 2>&1; then
+          if ! gcp_state_contains "$WEBHOOK_ADDRESS"; then
             if gcloud functions describe attendance-dev-sarvam-webhook --gen2 --region "$GCP_DEV_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
               terraform -chdir=infra/gcp import -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" \
                 "$WEBHOOK_ADDRESS" "projects/$GCP_PROJECT_ID/locations/$GCP_DEV_REGION/functions/attendance-dev-sarvam-webhook"
+              refresh_gcp_state_addresses
             fi
           fi
 
-          if gcloud run services describe attendance-dev-api --region "$GCP_DEV_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
-            terraform -chdir=infra/gcp state show "$API_ADDRESS" >/dev/null
+          if gcloud run services describe attendance-dev-api --region "$GCP_DEV_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1 && ! gcp_state_contains "$API_ADDRESS"; then
+            echo "Existing Cloud Run API is missing from Terraform state after adoption." >&2
+            exit 1
           fi
-          if gcloud functions describe attendance-dev-sarvam-webhook --gen2 --region "$GCP_DEV_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1; then
-            terraform -chdir=infra/gcp state show "$WEBHOOK_ADDRESS" >/dev/null
+          if gcloud functions describe attendance-dev-sarvam-webhook --gen2 --region "$GCP_DEV_REGION" --project "$GCP_PROJECT_ID" >/dev/null 2>&1 && ! gcp_state_contains "$WEBHOOK_ADDRESS"; then
+            echo "Existing Sarvam webhook is missing from Terraform state after adoption." >&2
+            exit 1
           fi
+
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp.tfplan" > "$RUNNER_TEMP/gcp-plan.json"
