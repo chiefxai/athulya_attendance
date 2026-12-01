@@ -10,10 +10,20 @@ DATABASE_NAME='${database_name}'
 DATABASE_USER='${database_user}'
 
 get_access_token() {
-  curl --fail --silent --show-error \
-    -H 'Metadata-Flavor: Google' \
-    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
+  local response token attempt
+  for attempt in $(seq 1 12); do
+    if response="$(curl --fail --silent \
+      -H 'Metadata-Flavor: Google' \
+      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' 2>/dev/null)" \
+      && token="$(printf '%s' "$response" | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])' 2>/dev/null)"; then
+      printf '%s\n' "$token"
+      return 0
+    fi
+    echo "Waiting for the VM service account token from metadata (attempt ${attempt}/12)." >&2
+    sleep 5
+  done
+  echo 'Could not obtain a VM service account token from the metadata server after 60 seconds.' >&2
+  return 1
 }
 
 ACCESS_TOKEN="$(get_access_token)"
