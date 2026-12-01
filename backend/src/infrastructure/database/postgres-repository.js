@@ -993,8 +993,8 @@ class PostgresRepository {
       const taskStatus = String(task.status).toLowerCase();
       const scheduledAt = new Date(task.scheduled_at).getTime();
       const nextCallAt = task.next_call_at ? new Date(task.next_call_at).getTime() : null;
-      const retryableTask = !["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in_progress", "in progress"].includes(taskStatus)
-        && (taskStatus !== "scheduled" || (Number.isFinite(scheduledAt) && scheduledAt <= Date.now()));
+      const retryableTask = Number.isFinite(scheduledAt) && scheduledAt < Date.now()
+        && !["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in_progress", "in progress"].includes(taskStatus);
       const reason = task.session_status !== "active"
         ? "session_not_active"
         : nextCallAt != null && nextCallAt > Date.now() ? "retry_scheduled_in_future"
