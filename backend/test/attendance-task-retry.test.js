@@ -51,5 +51,5 @@ test("task retry dry run rejects closed sessions", async () => {
   const repository = makeRepository({ task: { session_status: "cancelled" }, attempts: [failedAttempt] });
   const [result] = await repository.inspectAttendanceTaskRetries("org-1", ["task-1"]);
   assert.equal(result.eligible, false);
-  assert.equal(result.reason, "session_not_active");
+  assert.equal(result.reason, "session_not_retryable");
 });
