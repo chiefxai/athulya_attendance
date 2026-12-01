@@ -19,6 +19,7 @@ module.exports = {
   ...require("./infrastructure/queue/cloud-tasks-dispatcher"),
   ...require("./infrastructure/queue/eventbridge-schedule-client"),
   ...require("./infrastructure/storage/s3-recordings"),
+  ...require("./infrastructure/storage/gcs-recordings"),
   ...require("./infrastructure/integrations/attendance-backend-client"),
   ...require("./infrastructure/integrations/athulya-platform"),
   ...require("./infrastructure/integrations/athulya-attendance-client"),

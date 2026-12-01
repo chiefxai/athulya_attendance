@@ -8,7 +8,7 @@ const {
   createPostgresPool,
   PostgresRepository,
   PostgresJobQueue,
-  createS3CompatibleRecordingStore,
+  createRecordingStore,
   loadConfig,
   createAttendanceHandlers,
   createOrganizationSarvamClient,
@@ -29,7 +29,7 @@ async function main() {
     defaultMaxAttempts: config.worker.maxAttempts,
     retry: config.worker.retry,
   });
-  const recordings = createS3CompatibleRecordingStore();
+  const recordings = createRecordingStore();
   const provider = process.env.CALL_PROVIDER || "sarvam";
   const callProvider = provider === "sarvam" ? createOrganizationSarvamClient({ repository, organizationId }) : createChiefVoiceClient({
     apiKeyProvider: async () => {

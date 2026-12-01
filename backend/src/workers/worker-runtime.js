@@ -2,7 +2,7 @@
 
 const {
   createAttendanceHandlers,
-  createS3CompatibleRecordingStore,
+  createRecordingStore,
   createPostgresPool,
   createChiefVoiceClient,
   createOrganizationSarvamClient,
@@ -35,7 +35,7 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
         : process.env.CHIEFVOICE_API_KEY;
     },
   });
-  const recordings = createS3CompatibleRecordingStore();
+  const recordings = createRecordingStore();
   const eventBridge = process.env.AWS_SCHEDULE_MANAGER_URL
     ? createEventBridgeScheduleClient()
     : null;

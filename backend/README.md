@@ -10,7 +10,7 @@ The backend schedules attendance calls and applies attendance business rules. Ch
 - ChiefVoice outbound API client.
 - Signed ChiefVoice webhook receiver.
 - Durable ChiefVoice call-status and post-call-result polling fallback.
-- Private Google Cloud Storage bucket accessed through its S3-compatible XML API for call recordings.
+- Private GCS recordings bucket accessed with the Cloud Run service identity in cloud deployments.
 
 There is no Vobiz media bridge, local Gemini/Vertex runtime, local speech transcription, or local post-call LLM extraction.
 
@@ -64,7 +64,7 @@ No-answer can be reported as a call status or, when a device's voicemail/live-sc
 
 For `not_arrived` or `still_on_duty`, return `callback_at` as an absolute ISO 8601 timestamp with timezone offset only when the caregiver agrees to a specific follow-up time. The platform schedules the existing follow-up template at that time. If the result is `unclear`, required identity checks fail, or a requested callback has no valid time, the platform sends the stage to review rather than confirming attendance.
 
-The legacy ChiefVoice webhook updates the attempt, stores the post-call result, and queues deterministic attendance validation and artifact retrieval. Recordings are downloaded from the provider and stored in the private GCS bucket through its S3-compatible endpoint under the owning organization/session/attempt; the UI streams them through its authenticated recording route. Transcript text is saved when returned in the call status, post-call result, or webhook envelope. Missing artifacts are retried for a bounded period without logging their contents. Set `CHIEFVOICE_RECORDING_ALLOWED=true` for new calls only when recording is enabled for the ChiefVoice API/account; the default remains off.
+The legacy ChiefVoice webhook updates the attempt, stores the post-call result, and queues deterministic attendance validation and artifact retrieval. Recordings are downloaded from the provider and stored in the private GCS bucket through the Cloud Storage JSON API using the Cloud Run service identity under the owning organization/session/attempt; the UI streams them through its authenticated recording route. Transcript text is saved when returned in the call status, post-call result, or webhook envelope. Missing artifacts are retried for a bounded period without logging their contents. Set `CHIEFVOICE_RECORDING_ALLOWED=true` for new calls only when recording is enabled for the ChiefVoice API/account; the default remains off.
 
 ## Environment
 

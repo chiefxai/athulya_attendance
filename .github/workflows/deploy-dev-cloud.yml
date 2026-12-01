@@ -100,7 +100,7 @@ jobs:
           test -n "$GCP_TFVARS_JSON" && test -n "$AWS_TFVARS_JSON"
           echo "$GCP_TFVARS_JSON" > "$RUNNER_TEMP/gcp.auto.tfvars.json"
           echo "$AWS_TFVARS_JSON" > "$RUNNER_TEMP/aws.auto.tfvars.json"
-          jq --arg environment "dev" '.environment=$environment' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          jq --arg environment "dev" '.environment=$environment | .object_storage_mode="gcs"' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           jq --arg environment "dev" '.environment=$environment' "$RUNNER_TEMP/aws.auto.tfvars.json" > "$RUNNER_TEMP/aws.tfvars.json"
           mv "$RUNNER_TEMP/aws.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
@@ -292,7 +292,6 @@ jobs:
             echo "GCP_DEV_API_GATEWAY_URL=https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
             echo "GCP_DEV_ARTIFACT_REGISTRY_REPOSITORY=$(terraform -chdir=infra/gcp output -raw artifact_registry_repository)"
             echo "GCP_DEV_RECORDINGS_BUCKET=$(terraform -chdir=infra/gcp output -raw recordings_bucket)"
-            echo "GCP_DEV_RECORDINGS_S3_SERVICE_ACCOUNT_EMAIL=$(terraform -chdir=infra/gcp output -raw recordings_s3_service_account_email)"
             echo "AWS_DEV_SCHEDULE_MANAGER_URL=$(terraform -chdir=infra/aws output -raw schedule_manager_url)"
             echo "AWS_DEV_WORKER_QUEUE_URL=$(terraform -chdir=infra/aws output -raw worker_queue_url)"
             echo "AWS_DEV_WORKER_DLQ_URL=$(terraform -chdir=infra/aws output -raw worker_dlq_url)"
@@ -309,7 +308,7 @@ jobs:
               "GCP_DEV_API_URL", "GCP_DEV_FRONTEND_URL", "GCP_DEV_FRONTEND_SERVICE_URL",
               "GCP_DEV_FRONTEND_DOMAIN", "GCP_DEV_FRONTEND_DOMAIN_IP", "GCP_DEV_API_GATEWAY_URL",
               "GCP_DEV_ARTIFACT_REGISTRY_REPOSITORY", "GCP_DEV_RECORDINGS_BUCKET",
-              "GCP_DEV_RECORDINGS_S3_SERVICE_ACCOUNT_EMAIL", "AWS_DEV_SCHEDULE_MANAGER_URL",
+              "AWS_DEV_SCHEDULE_MANAGER_URL",
               "AWS_DEV_WORKER_QUEUE_URL", "AWS_DEV_WORKER_DLQ_URL",
               "AWS_DEV_SCHEDULER_DELIVERY_DLQ_URL", "AWS_DEV_SCHEDULE_DELIVERY_DLQ_URL",
               "AWS_DEV_EVENT_RULE_ARN",

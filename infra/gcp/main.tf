@@ -95,7 +95,7 @@ variable "aws_schedule_manager_url" {
 variable "default_organization_id" { type = string }
 variable "api_secret_env" {
   type        = map(string)
-  description = "Environment variable name to Secret Manager secret ID. Include DATABASE_URL, API_KEY_ADMIN_TOKEN, ATHULYA_CREDENTIALS_ENCRYPTION_KEY, SARVAM_API_KEY, SARVAM_CONTEXT_TOKEN, CALL_TASK_SHARED_SECRET, EVENTBRIDGE_SCHEDULER_TOKEN, OBJECT_STORAGE_ACCESS_KEY, and OBJECT_STORAGE_SECRET_KEY."
+  description = "Environment variable name to Secret Manager secret ID. Include DATABASE_URL, API_KEY_ADMIN_TOKEN, ATHULYA_CREDENTIALS_ENCRYPTION_KEY, SARVAM_API_KEY, SARVAM_CONTEXT_TOKEN, CALL_TASK_SHARED_SECRET, EVENTBRIDGE_SCHEDULER_TOKEN, and optional storage credentials for S3-compatible mode."
 }
 variable "worker_secret_env" {
   type        = map(string)
@@ -111,6 +111,15 @@ variable "sarvam_app_version" {
 variable "sarvam_connection_id" { type = string }
 variable "sarvam_agent_phone_number" { type = string }
 variable "bucket_name" { type = string }
+variable "object_storage_mode" {
+  type        = string
+  default     = "s3_compatible"
+  description = "Use IAM-authenticated native GCS for recordings or the S3-compatible XML API."
+  validation {
+    condition     = contains(["gcs", "s3_compatible"], var.object_storage_mode)
+    error_message = "object_storage_mode must be gcs or s3_compatible."
+  }
+}
 variable "recording_retention_days" {
   type        = number
   default     = 90
@@ -192,6 +201,14 @@ variable "sarvam_webhook_min_instances" {
 locals {
   postgres_private_ip = google_compute_address.postgres.address
   api_gateway_host    = "${var.api_gateway_api_id}.apigateway.${var.project_id}.cloud.goog"
+  api_runtime_secret_env = {
+    for name, secret_id in var.api_secret_env : name => secret_id
+    if var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name)
+  }
+  worker_runtime_secret_env = {
+    for name, secret_id in var.worker_secret_env : name => secret_id
+    if var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name)
+  }
   api_gateway_spec = templatefile("${path.module}/openapi.yaml.template", {
     api_gateway_host    = local.api_gateway_host
     api_backend_url     = coalesce(google_cloud_run_v2_service.api.uri, "https://pending.invalid")
@@ -531,6 +548,7 @@ resource "google_service_account" "worker" {
 }
 
 resource "google_service_account" "recordings_s3" {
+  count        = var.object_storage_mode == "s3_compatible" ? 1 : 0
   account_id   = "attendance-${var.environment}-recordings-s3"
   display_name = "Attendance recordings S3-compatible storage"
 }
@@ -580,21 +598,35 @@ resource "google_service_account_iam_member" "cloud_tasks_token_creator" {
 }
 
 resource "google_storage_bucket_iam_member" "recordings_hmac" {
+  count  = var.object_storage_mode == "s3_compatible" ? 1 : 0
   bucket = google_storage_bucket.recordings.name
   role   = "roles/storage.objectAdmin"
-  member = "serviceAccount:${google_service_account.recordings_s3.email}"
+  member = "serviceAccount:${google_service_account.recordings_s3[0].email}"
 }
 
-# Create a real Cloud Storage S3-compatible HMAC credential for this environment.
-# The HMAC secret is stored in Terraform state as well as Secret Manager.
+# Cloud Run uses its attached service identity and OAuth tokens for native GCS.
+resource "google_storage_bucket_iam_member" "recordings_gcs_runtime" {
+  for_each = var.object_storage_mode == "gcs" ? {
+    api    = google_service_account.api.email
+    worker = google_service_account.worker.email
+  } : {}
+
+  bucket = google_storage_bucket.recordings.name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${each.value}"
+}
+
+# Keep S3-compatible HMAC credentials only for environments using that storage mode.
 resource "google_storage_hmac_key" "recordings" {
-  service_account_email = google_service_account.recordings_s3.email
+  count                 = var.object_storage_mode == "s3_compatible" ? 1 : 0
+  service_account_email = google_service_account.recordings_s3[0].email
   deletion_policy       = "PREVENT"
 }
 
 resource "google_secret_manager_secret_version" "recordings_access_key" {
+  count       = var.object_storage_mode == "s3_compatible" ? 1 : 0
   secret      = var.api_secret_env["OBJECT_STORAGE_ACCESS_KEY"]
-  secret_data = google_storage_hmac_key.recordings.access_id
+  secret_data = google_storage_hmac_key.recordings[0].access_id
 
   lifecycle {
     prevent_destroy = true
@@ -602,8 +634,9 @@ resource "google_secret_manager_secret_version" "recordings_access_key" {
 }
 
 resource "google_secret_manager_secret_version" "recordings_secret_key" {
+  count       = var.object_storage_mode == "s3_compatible" ? 1 : 0
   secret      = var.api_secret_env["OBJECT_STORAGE_SECRET_KEY"]
-  secret_data = google_storage_hmac_key.recordings.secret
+  secret_data = google_storage_hmac_key.recordings[0].secret
 
   lifecycle {
     prevent_destroy = true
@@ -611,7 +644,7 @@ resource "google_secret_manager_secret_version" "recordings_secret_key" {
 }
 
 resource "google_secret_manager_secret_iam_member" "api_secrets" {
-  for_each  = toset(values(var.api_secret_env))
+  for_each  = toset(values(local.api_runtime_secret_env))
   project   = var.project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -619,7 +652,7 @@ resource "google_secret_manager_secret_iam_member" "api_secrets" {
 }
 
 resource "google_secret_manager_secret_iam_member" "worker_secrets" {
-  for_each  = toset(values(var.worker_secret_env))
+  for_each  = toset(values(local.worker_runtime_secret_env))
   project   = var.project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -911,6 +944,10 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.default_organization_id
       }
       env {
+        name  = "OBJECT_STORAGE_MODE"
+        value = var.object_storage_mode
+      }
+      env {
         name  = "OBJECT_STORAGE_ENDPOINT"
         value = "https://storage.googleapis.com"
       }
@@ -995,7 +1032,7 @@ resource "google_cloud_run_v2_service" "api" {
         value = google_service_account.worker.email
       }
       dynamic "env" {
-        for_each = var.api_secret_env
+        for_each = local.api_runtime_secret_env
         content {
           name = env.key
           value_source {
@@ -1020,6 +1057,9 @@ resource "google_cloud_run_v2_service" "api" {
   depends_on = [
     google_project_service.required,
     google_compute_instance.postgres,
+    google_storage_bucket_iam_member.recordings_gcs_runtime,
+    google_secret_manager_secret_iam_member.api_secrets,
+    google_secret_manager_secret_iam_member.worker_secrets,
     google_secret_manager_secret_version.recordings_access_key,
     google_secret_manager_secret_version.recordings_secret_key,
   ]
@@ -1069,6 +1109,10 @@ resource "google_cloud_run_v2_service" "worker" {
       env {
         name  = "AWS_SCHEDULE_MANAGER_URL"
         value = var.aws_schedule_manager_url
+      }
+      env {
+        name  = "OBJECT_STORAGE_MODE"
+        value = var.object_storage_mode
       }
       env {
         name  = "OBJECT_STORAGE_ENDPOINT"
@@ -1163,7 +1207,7 @@ resource "google_cloud_run_v2_service" "worker" {
         value = local.call_task_url
       }
       dynamic "env" {
-        for_each = var.worker_secret_env
+        for_each = local.worker_runtime_secret_env
         content {
           name = env.key
           value_source {
@@ -1188,6 +1232,9 @@ resource "google_cloud_run_v2_service" "worker" {
   depends_on = [
     google_project_service.required,
     google_compute_instance.postgres,
+    google_storage_bucket_iam_member.recordings_gcs_runtime,
+    google_secret_manager_secret_iam_member.api_secrets,
+    google_secret_manager_secret_iam_member.worker_secrets,
     google_secret_manager_secret_version.recordings_access_key,
     google_secret_manager_secret_version.recordings_secret_key,
   ]
@@ -1385,4 +1432,4 @@ output "postgres_private_ip" { value = local.postgres_private_ip }
 output "migration_job_name" { value = google_cloud_run_v2_job.migrate.name }
 output "artifact_registry_repository" { value = google_artifact_registry_repository.images.repository_id }
 output "recordings_bucket" { value = google_storage_bucket.recordings.name }
-output "recordings_s3_service_account_email" { value = google_service_account.recordings_s3.email }
+output "recordings_s3_service_account_email" { value = try(google_service_account.recordings_s3[0].email, "") }

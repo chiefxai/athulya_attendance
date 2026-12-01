@@ -11,6 +11,7 @@
   "worker_image": "asia-south1-docker.pkg.dev/PROJECT/attendance-dev-images/attendance-api:COMMIT_SHA",
   "frontend_image": "asia-south1-docker.pkg.dev/PROJECT/attendance-dev-images/attendance-frontend:COMMIT_SHA",
   "artifact_registry_repository_id": "attendance-dev-images",
+  "object_storage_mode": "gcs",
   "frontend_domain": "dev.calls.elvoryx.in",
   "aws_schedule_manager_url": "",
   "default_organization_id": "attendance-dev",
@@ -21,9 +22,7 @@
     "SARVAM_API_KEY": "attendance-dev-sarvam-api-key",
     "SARVAM_CONTEXT_TOKEN": "attendance-dev-sarvam-context-token",
     "CALL_TASK_SHARED_SECRET": "attendance-dev-call-task-secret",
-    "EVENTBRIDGE_SCHEDULER_TOKEN": "attendance-dev-eventbridge-scheduler-token",
-    "OBJECT_STORAGE_ACCESS_KEY": "attendance-dev-object-storage-access-key",
-    "OBJECT_STORAGE_SECRET_KEY": "attendance-dev-object-storage-secret-key"
+    "EVENTBRIDGE_SCHEDULER_TOKEN": "attendance-dev-eventbridge-scheduler-token"
   },
   "aws_lambda_secret_env": {
     "API_GATEWAY_KEY": "attendance-dev-api-gateway-key",
@@ -37,9 +36,7 @@
     "ATHULYA_CREDENTIALS_ENCRYPTION_KEY": "attendance-dev-athulya-encryption-key",
     "SARVAM_API_KEY": "attendance-dev-sarvam-api-key",
     "SARVAM_CONTEXT_TOKEN": "attendance-dev-sarvam-context-token",
-    "CALL_TASK_SHARED_SECRET": "attendance-dev-call-task-secret",
-    "OBJECT_STORAGE_ACCESS_KEY": "attendance-dev-object-storage-access-key",
-    "OBJECT_STORAGE_SECRET_KEY": "attendance-dev-object-storage-secret-key"
+    "CALL_TASK_SHARED_SECRET": "attendance-dev-call-task-secret"
   },
   "sarvam_org_id": "",
   "sarvam_workspace_id": "",

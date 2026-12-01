@@ -10,6 +10,7 @@ redis_password_secret_id = "attendance-dev-redis-password"
 api_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
 worker_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
 artifact_registry_repository_id = "attendance-dev-images"
+object_storage_mode = "gcs"
 frontend_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-frontend:COMMIT_SHA"
 frontend_domain = "dev.calls.elvoryx.in"
 aws_schedule_manager_url = ""
@@ -22,8 +23,6 @@ api_secret_env = {
   SARVAM_CONTEXT_TOKEN = "attendance-dev-sarvam-context-token"
   CALL_TASK_SHARED_SECRET = "attendance-dev-call-task-secret"
   EVENTBRIDGE_SCHEDULER_TOKEN = "attendance-dev-eventbridge-scheduler-token"
-  OBJECT_STORAGE_ACCESS_KEY = "attendance-dev-object-storage-access-key"
-  OBJECT_STORAGE_SECRET_KEY = "attendance-dev-object-storage-secret-key"
 }
 aws_lambda_secret_env = {
   API_GATEWAY_KEY = "attendance-dev-api-gateway-key"
@@ -38,8 +37,6 @@ worker_secret_env = {
   SARVAM_API_KEY = "attendance-dev-sarvam-api-key"
   SARVAM_CONTEXT_TOKEN = "attendance-dev-sarvam-context-token"
   CALL_TASK_SHARED_SECRET = "attendance-dev-call-task-secret"
-  OBJECT_STORAGE_ACCESS_KEY = "attendance-dev-object-storage-access-key"
-  OBJECT_STORAGE_SECRET_KEY = "attendance-dev-object-storage-secret-key"
 }
 sarvam_org_id = "REPLACE_WITH_DEV_SARVAM_ORG_ID"
 sarvam_workspace_id = "REPLACE_WITH_DEV_SARVAM_WORKSPACE_ID"
