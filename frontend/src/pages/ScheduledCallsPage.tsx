@@ -180,7 +180,7 @@ export function ScheduledCallsPage() {
       </Stack>
       <OperationsTable sx={{ overflowX: "auto" }}>
         <Table size="small" sx={{ minWidth: 1120 }} aria-label="Athulya schedules and system call jobs">
-          <TableHead><TableRow>{["Schedule ID", "Patient", "Caregiver", "Service", "Call stage", "Duty time", "System queue", "Next system call", "Details"].map((label) => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableRow></TableHead>
+          <TableHead><TableRow>{["Schedule ID", "Patient", "Caregiver", "Service", "Call stage", "Duty time", "System queue", "Next system call", "Actions"].map((label) => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableRow></TableHead>
           <TableBody>
             {filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((row) => <TableRow key={row.key} hover>
               <TableCell><Typography variant="body2" fontWeight={650}>{row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk}</Typography></TableCell>
@@ -191,7 +191,12 @@ export function ScheduledCallsPage() {
               <TableCell><Typography variant="body2">{row.dutyTime}</Typography>{row.schedule.date && <Typography variant="caption" color="text.secondary">{dateLabel(row.schedule.date)}</Typography>}</TableCell>
               <TableCell><StatusChip status={row.queueStatus} />{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}</Typography> : null}</TableCell>
               <TableCell><Typography variant="body2">{row.callTime}</Typography></TableCell>
-              <TableCell><Button size="small" onClick={() => setSelectedRow(row)}>View details</Button></TableCell>
+              <TableCell>
+                <Stack direction="row" spacing={.5}>
+                  {canRetryCall(row) && <Button size="small" variant="contained" disabled={retryMutation.isPending} onClick={() => { if (window.confirm(`Start this ${row.stage.toLowerCase()} call now for ${row.caregiverName}?`)) { setRetryMessage(""); retryMutation.mutate([row.systemItem!.taskId]); } }}>Retry now</Button>}
+                  <Button size="small" onClick={() => { setRetryMessage(""); setSelectedRow(row); }}>Details</Button>
+                </Stack>
+              </TableCell>
             </TableRow>)}
             {schedulesQuery.isSuccess && schedules.length === 0 && <TableRow><TableCell colSpan={9} align="center" sx={{ py: 5 }}>No Athulya schedules were imported for {dateText}. Run a manual sync for this date in Settings.</TableCell></TableRow>}
             {schedulesQuery.isSuccess && schedules.length > 0 && filtered.length === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 5 }}>No call items match these filters.</TableCell></TableRow>}
@@ -200,6 +205,7 @@ export function ScheduledCallsPage() {
       </OperationsTable>
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, next) => setPage(next)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Call items per page" />
     </Card>
+    {!selectedRow && retryMessage && <Alert severity={retryMutation.isError ? "error" : "success"} onClose={() => setRetryMessage("")}>{retryMessage}</Alert>}
 
     <Dialog open={Boolean(selectedRow)} onClose={() => setSelectedRow(null)} fullWidth maxWidth="md">
       {selectedRow && <>
