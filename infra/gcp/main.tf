@@ -577,6 +577,31 @@ resource "google_storage_bucket_iam_member" "recordings_hmac" {
   member = "serviceAccount:${google_service_account.recordings_s3.email}"
 }
 
+# Create a real Cloud Storage S3-compatible HMAC credential for this environment.
+# The HMAC secret is stored in Terraform state as well as Secret Manager.
+resource "google_storage_hmac_key" "recordings" {
+  service_account_email = google_service_account.recordings_s3.email
+  deletion_policy       = "PREVENT"
+}
+
+resource "google_secret_manager_secret_version" "recordings_access_key" {
+  secret      = var.api_secret_env["OBJECT_STORAGE_ACCESS_KEY"]
+  secret_data = google_storage_hmac_key.recordings.access_id
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "google_secret_manager_secret_version" "recordings_secret_key" {
+  secret      = var.api_secret_env["OBJECT_STORAGE_SECRET_KEY"]
+  secret_data = google_storage_hmac_key.recordings.secret
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "google_secret_manager_secret_iam_member" "api_secrets" {
   for_each  = toset(values(var.api_secret_env))
   project   = var.project_id
@@ -981,7 +1006,12 @@ resource "google_cloud_run_v2_service" "api" {
       }
     }
   }
-  depends_on = [google_project_service.required, google_compute_instance.postgres]
+  depends_on = [
+    google_project_service.required,
+    google_compute_instance.postgres,
+    google_secret_manager_secret_version.recordings_access_key,
+    google_secret_manager_secret_version.recordings_secret_key,
+  ]
 }
 
 resource "google_cloud_run_v2_service" "worker" {
@@ -1144,7 +1174,12 @@ resource "google_cloud_run_v2_service" "worker" {
       }
     }
   }
-  depends_on = [google_project_service.required, google_compute_instance.postgres]
+  depends_on = [
+    google_project_service.required,
+    google_compute_instance.postgres,
+    google_secret_manager_secret_version.recordings_access_key,
+    google_secret_manager_secret_version.recordings_secret_key,
+  ]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker" {
