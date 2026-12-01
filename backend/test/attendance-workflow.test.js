@@ -10,6 +10,7 @@ const {
 } = require("../src/domain/attendance/workflow");
 const { createChiefVoiceClient } = require("../src/infrastructure/integrations/chiefvoice-client");
 
+test("selects the correct live and follow-up template scenario", () => {
   assert.equal(chiefVoiceTemplateScenario({ stage: "check_in", attemptNumber: 1 }), "CHECK_IN");
   assert.equal(chiefVoiceTemplateScenario({ stage: "check_out", attemptNumber: 1 }), "CHECK_OUT");
   assert.equal(chiefVoiceTemplateScenario({ stage: "check_in", attemptNumber: 2, consecutiveNoAnswer: 1 }), "CHECK_IN_RETRY");
