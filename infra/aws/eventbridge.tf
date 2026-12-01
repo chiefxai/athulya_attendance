@@ -294,12 +294,12 @@ resource "aws_lambda_function" "schedule_manager" {
   reserved_concurrent_executions = 5
   environment {
     variables = {
-      GCP_PROJECT_ID                     = var.gcp_project_id
-      GCP_WIF_AUDIENCE                    = local.wif_audience
+      GCP_PROJECT_ID                   = var.gcp_project_id
+      GCP_WIF_AUDIENCE                 = local.wif_audience
       SCHEDULE_MANAGER_TOKEN_SECRET_ID = var.schedule_manager_token_secret_id
       SCHEDULE_GROUP                   = aws_scheduler_schedule_group.call_jobs.name
-      WAKE_QUEUE_ARN                    = aws_sqs_queue.worker_wake.arn
-      SCHEDULE_DELIVERY_DLQ_ARN         = aws_sqs_queue.schedule_delivery_dlq.arn
+      WAKE_QUEUE_ARN                   = aws_sqs_queue.worker_wake.arn
+      SCHEDULE_DELIVERY_DLQ_ARN        = aws_sqs_queue.schedule_delivery_dlq.arn
       SCHEDULER_TARGET_ROLE_ARN        = aws_iam_role.scheduler_target.arn
     }
   }
