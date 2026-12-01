@@ -10,7 +10,7 @@ function makeRepository({ task = {}, attempts = [], pendingJob = false } = {}) {
       if (sql.includes("FROM attendance_stage_tasks t") && sql.includes("FOR UPDATE OF t,s")) {
         return { rows: task.missing ? [] : [{
           id: values[0], assignment_session_id: "session-1", stage: "check_in",
-          status: "review", session_status: "active", ...task,
+          status: "review", session_status: "active", scheduled_at: "2000-01-01T00:00:00.000Z", ...task,
         }] };
       }
       if (sql.includes("FROM attendance_call_attempts")) return { rows: attempts };
