@@ -118,7 +118,10 @@ jobs:
           set -euo pipefail
           terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/gcp.backend.hcl"
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
-          terraform -chdir=infra/gcp plan -input=false -target=google_artifact_registry_repository.images \
+          terraform -chdir=infra/gcp plan -input=false \
+            -target=google_artifact_registry_repository.images \
+            -target=google_service_account.recordings_s3 \
+            -target=google_storage_bucket_iam_member.recordings_hmac \
             -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp-gar.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp-gar.tfplan" > "$RUNNER_TEMP/gcp-gar-plan.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-gar-plan.json" --provider gcp --environment dev
