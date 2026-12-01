@@ -261,7 +261,6 @@ function caregiverMatchesAttendance(record: AttendanceRecord, caregiver: Athulya
 function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDate = scheduleDate, scheduledTime, emptyLabel, canAssessCall, retryLimit, compact = false, onReviewClick }: { records: AttendanceRecord[]; caregivers: AthulyaSchedule["caregivers"]; stage: "checkIn" | "checkOut"; scheduleDate: string | null; referenceDate?: string | null; scheduledTime: string | null | undefined; emptyLabel: string; canAssessCall: boolean; retryLimit?: number; compact?: boolean; onReviewClick?: (sessionId: string, stage: "check_in" | "check_out") => void }) {
   const dueAt = scheduledInstant(scheduleDate, scheduledTime);
   const overdue = Boolean(dueAt && dueAt.getTime() <= Date.now());
-  const stageName = stage === "checkIn" ? "Checked In" : "Completed";
   const missingCaregivers = caregivers.filter((caregiver) => !records.some((record) => caregiverMatchesAttendance(record, caregiver)));
   const scheduledTimeLabel = scheduleClock(scheduledTime) === "—" ? emptyLabel : scheduleClock(scheduledTime);
   const scheduledDayHint = scheduleDayHint(scheduledTime, referenceDate, true);
@@ -269,7 +268,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDa
     <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
       {scheduledTimeLabel}
     </Typography>
-    {canAssessCall && <StatusChip compact status={overdue ? "call not placed" : "upcoming"} />}
+    {canAssessCall && <StatusChip compact attendanceStatus status={overdue ? "call not placed" : "upcoming"} />}
   </Stack>;
 
   return <Stack spacing={compact ? 0.35 : 0.65}>
@@ -285,14 +284,14 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDa
       const retryScheduled = stageStatus.status === "retry" || (stageStatus.status === "follow_up" && !employeeRequestedDelay);
       const wasNotPlaced = recordOverdue && attemptCount === 0 && stageStatus.status === "scheduled";
       let displayStatus = stageStatus.status;
-      if (stageStatus.status === "confirmed") displayStatus = stageName;
-      else if (stageStatus.status === "scheduled") displayStatus = wasNotPlaced ? "call not placed" : "upcoming";
-      else if (employeeRequestedDelay) displayStatus = "delayed";
-      else if (stageStatus.status === "retry") displayStatus = "retry";
+      if (stageStatus.status === "confirmed") displayStatus = "verified";
+      else if (stageStatus.status === "scheduled") displayStatus = wasNotPlaced ? "call not placed" : "scheduled";
+      else if (employeeRequestedDelay) displayStatus = "callback";
+      else if (stageStatus.status === "retry") displayStatus = "retrying";
       else if (stageStatus.status === "escalated") displayStatus = "escalated";
       else if (stageStatus.status === "unresolved") displayStatus = "unresolved";
       else if (retryScheduled && reason === "not_answered") displayStatus = "not answered";
-      else if (retryScheduled) displayStatus = "retry scheduled";
+      else if (retryScheduled) displayStatus = "retrying";
       else if (stageStatus.status === "review") displayStatus = "needs review";
       const displayTime = stageStatus.status === "confirmed"
         ? stageStatus.reportedAt || stageScheduledTime
@@ -309,9 +308,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDa
             {displayTime ? scheduleClock(displayTime) : emptyLabel}
           </Typography>
           {displayDayHint && <Typography variant="caption" color="text.secondary" fontWeight={650}>{displayDayHint}</Typography>}
-          {["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
-            ? <Chip size="small" color={stageStatus.status === "escalated" ? "warning" : "error"} label={stageStatus.status === "escalated" ? "Escalation" : "Review"} clickable onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
-            : <StatusChip compact status={displayStatus} />}
+          <StatusChip compact attendanceStatus status={displayStatus} reason={reason} onClick={["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status) ? () => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out") : undefined} />
         </Stack>
         {hint && <Typography variant="caption" color={hint.startsWith("Retry") ? "error.main" : hint.startsWith("Care manager") ? "warning.dark" : hint.includes("follow-up") ? "error.main" : "text.secondary"} sx={{ fontSize: 11, lineHeight: 1.2 }}>{hint}</Typography>}
       </Stack>;
@@ -322,7 +319,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDa
       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
         <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>{scheduledTimeLabel}</Typography>
         {scheduledDayHint && <Typography variant="caption" color="text.secondary" fontWeight={650}>{scheduledDayHint}</Typography>}
-        {canAssessCall && <StatusChip compact status={overdue ? "call not placed" : "upcoming"} />}
+        {canAssessCall && <StatusChip compact attendanceStatus status={overdue ? "call not placed" : "upcoming"} />}
       </Stack>
     </Stack>)}
   </Stack>;
@@ -803,7 +800,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 return <Box key={record.sessionId} sx={{ mt: index ? 2 : 0, pt: index ? 2 : 0, borderTop: index ? "1px solid" : undefined, borderColor: "divider" }}>
                   <Stack direction={{ xs: "column", sm: "row" }} alignItems={{ sm: "center" }} justifyContent="space-between" spacing={0.5} sx={{ mb: 1 }}>
                     <Box><Typography variant="body2" fontWeight={750}>{record.employee.name || "Caregiver"}</Typography><Typography variant="caption" color="text.secondary">Call session</Typography></Box>
-                    <StatusChip compact status={record.sessionStatus} />
+                    <StatusChip compact attendanceStatus status={record.sessionStatus} />
                   </Stack>
                   {query?.isLoading && <LinearProgress sx={{ mb: 1.25 }} />}
                   {query?.isError && <Alert severity="error" sx={{ mb: 1.25 }}>Could not load this session’s call details.</Alert>}
@@ -821,7 +818,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                               <Typography variant="caption" color="text.secondary">{attempts.length} {attempts.length === 1 ? "attempt" : "attempts"}{latestAttempt?.scheduledAt ? ` · Latest ${dateTimeLabel(latestAttempt.scheduledAt)}` : ""}</Typography>
                             </Box>
                             <Stack direction="row" spacing={0.75} alignItems="center" flexShrink={0}>
-                              <StatusChip compact status={latestAttempt?.status || stageAttendance.status} />
+                              <StatusChip compact attendanceStatus status={latestAttempt?.status || stageAttendance.status} reason={stage === "check_in" ? record.stageReasons.checkIn : record.stageReasons.checkOut} />
                               {stageAttendance.nextCallAt && <Chip size="small" variant="outlined" color="warning" label={`${stageAttendance.status === "escalated" ? "Care manager" : "Next retry"} · ${compactScheduleTime(stageAttendance.nextCallAt, selectedSchedule.date)}`} />}
                             </Stack>
                           </Stack>
@@ -843,7 +840,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                                       <Typography variant="body2" fontWeight={700}>{attempt.callTargetRole === "care_manager" ? "Care manager" : "Caregiver"}</Typography>
                                       <Typography variant="caption" color="text.secondary">{attempt.scheduledAt ? dateTimeLabel(attempt.scheduledAt) : "Call time unavailable"}</Typography>
                                     </Stack>
-                                    <Stack direction="row" spacing={0.75} alignItems="center" flexShrink={0}><StatusChip compact status={attempt.status} />{attempt.durationSeconds != null && <Typography variant="caption" color="text.secondary" fontWeight={650}>{attempt.durationSeconds}s</Typography>}</Stack>
+                                    <Stack direction="row" spacing={0.75} alignItems="center" flexShrink={0}><StatusChip compact attendanceStatus status={attempt.status} />{attempt.durationSeconds != null && <Typography variant="caption" color="text.secondary" fontWeight={650}>{attempt.durationSeconds}s</Typography>}</Stack>
                                   </Stack>
                                 </AccordionSummary>
                                 <AccordionDetails sx={{ px: 1.25, pt: 0, pb: 1.5 }}>

@@ -70,28 +70,34 @@ export function MetricCard({ label, value, detail, icon, tint = "#e9efff", accen
   </Card>;
 }
 
-export function StatusChip({ status, compact = false }: { status: string; compact?: boolean }) {
+export function StatusChip({ status, compact = false, attendanceStatus = false, reason, onClick }: { status: string; compact?: boolean; attendanceStatus?: boolean; reason?: string | null; onClick?: () => void }) {
   const normalized = String(status || "unknown").toLowerCase().trim().replaceAll(/[_-]+/g, " ").replaceAll(/\s+/g, " ");
+  const normalizedReason = String(reason || "").toLowerCase().trim().replaceAll(/[_-]+/g, " ").replaceAll(/\s+/g, " ");
+  if (attendanceStatus) {
+    let label = "";
+    if (normalizedReason.includes("wrong") || normalizedReason.includes("mismatch") || normalizedReason.includes("incorrect") || normalized.includes("mismatched")) label = "Mismatched";
+    else if (normalizedReason.includes("placement rejected") || normalized === "rejected") label = "Rejected";
+    else if (normalizedReason.includes("requested callback") || normalized === "callback" || normalized === "delayed") label = "Callback";
+    else if (normalizedReason.includes("placement unknown") || normalizedReason.includes("failed") || normalizedReason.includes("phone unavailable") || normalizedReason.includes("reconciliation required") || ["failed", "placement failed", "call not placed", "not placed"].includes(normalized)) label = "Failed";
+    else if (["scheduled", "upcoming", "pending", "queued", "pending check in"].includes(normalized)) label = "Scheduled";
+    else if (["calling", "processing", "in progress", "placing", "ringing", "answered", "active"].includes(normalized)) label = "Calling";
+    else if (["retry", "retrying", "retry scheduled", "follow up"].includes(normalized)) label = "Retrying";
+    else if (["confirmed", "completed", "verified", "checked in", "check in", "check out"].includes(normalized)) label = "Verified";
+    else if (["escalated", "escalation"].includes(normalized)) label = "Escalated";
+    else if (["cancelled", "canceled"].includes(normalized)) label = "Cancelled";
+    else label = "Review";
+    const color = label === "Verified" ? "success"
+      : ["Scheduled", "Calling", "Retrying", "Callback", "Escalated"].includes(label) ? "warning"
+        : ["Mismatched", "Review", "Rejected", "Failed"].includes(label) ? "error" : "default";
+    return <Chip size="small" color={color} variant={color === "default" ? "outlined" : "filled"} label={label} onClick={onClick} clickable={Boolean(onClick)} sx={{ fontWeight: 650, ...(label === "Escalated" ? { bgcolor: "#F59E0B", color: "#1f2937" } : {}), ...(compact ? { height: 22, fontSize: "0.72rem", "& .MuiChip-label": { px: 0.8 } } : {}) }} />;
+  }
   const compactLabels: Record<string, string> = {
-    "attention required": "Review",
-    "needs review": "Review",
-    "call not placed": "Not placed",
-    "not placed": "Not placed",
-    "not answered": "No answer",
-    "no answer": "No answer",
-    "retry scheduled": "Retry",
-    retry: "Retry",
-    escalated: "Escalated",
-    unresolved: "Follow-up",
-    delayed: "Callback",
-    completed: "Done",
-    confirmed: "Done",
-    "checked in": "Done",
-    "check in": "Check-in",
-    "check out": "Check-out",
-    "in progress": "In progress",
-    "pending check in": "Pending check-in",
-    "missing check out": "Missing check-out",
+    "attention required": "Review", "needs review": "Review", "call not placed": "Not placed",
+    "not placed": "Not placed", "not answered": "No answer", "no answer": "No answer",
+    "retry scheduled": "Retry", retry: "Retry", escalated: "Escalated", unresolved: "Follow-up",
+    delayed: "Callback", completed: "Done", confirmed: "Done", "checked in": "Done",
+    "check in": "Check-in", "check out": "Check-out", "in progress": "In progress",
+    "pending check in": "Pending check-in", "missing check out": "Missing check-out",
   };
   const label = compact ? compactLabels[normalized] || normalized : ["not placed", "call not placed"].includes(normalized) ? "Call Not Placed" : normalized === "not answered" ? "Not Answered" : normalized === "unresolved" ? "Needs manual follow-up" : normalized === "check in" ? "Check-in" : normalized === "check out" ? "Check-out" : normalized;
   const color = ["verified", "confirmed", "completed", "checked in", "active", "synced", "delivered", "check in", "check out"].includes(normalized) ? "success"
@@ -100,9 +106,8 @@ export function StatusChip({ status, compact = false }: { status: string; compac
   const escalationColors = normalized === "retry" || normalized === "retry scheduled" || normalized === "unresolved"
     ? { bgcolor: "#DC2626", color: "#fff", "&.MuiChip-filled": { bgcolor: "#DC2626" } }
     : normalized === "escalated" ? { bgcolor: "#F59E0B", color: "#1f2937", "&.MuiChip-filled": { bgcolor: "#F59E0B" } } : {};
-  return <Chip size="small" color={color} variant={color === "default" ? "outlined" : "filled"} label={label} sx={{ textTransform: "capitalize", fontWeight: 650, ...escalationColors, ...(compact ? { height: 22, fontSize: "0.72rem", "& .MuiChip-label": { px: 0.8 } } : {}) }} />;
+  return <Chip size="small" color={color} variant={color === "default" ? "outlined" : "filled"} label={label} onClick={onClick} clickable={Boolean(onClick)} sx={{ textTransform: "capitalize", fontWeight: 650, ...escalationColors, ...(compact ? { height: 22, fontSize: "0.72rem", "& .MuiChip-label": { px: 0.8 } } : {}) }} />;
 }
-
 export function SectionCard({ title, subtitle, action, children }: { title: string; subtitle?: string; action?: ReactNode; children: ReactNode }) {
   return <Card sx={{ height: "100%", minWidth: 0 }}><CardContent sx={{ p: { xs: 2, sm: 2.75 }, minWidth: 0 }}><Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems="flex-start" spacing={1.5} sx={{ mb: 2.25, minWidth: 0 }}><Box sx={{ minWidth: 0, flex: 1 }}><Typography variant="h6" sx={{ fontSize: 17 }}>{title}</Typography>{subtitle && <Typography variant="body2" color="text.secondary" sx={{ mt: .4 }}>{subtitle}</Typography>}</Box>{action}</Stack>{children}</CardContent></Card>;
 }

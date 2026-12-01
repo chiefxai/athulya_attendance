@@ -187,7 +187,7 @@ export function ScheduledCallsPage() {
     <Stack spacing={.75}>
       <Stack direction="row" justifyContent="space-between" spacing={1} alignItems="center">
         <Typography variant="body2" fontWeight={700}>{row.dutyTime}{row.schedule.date ? ` · ${dateLabel(row.schedule.date)}` : ""}</Typography>
-        <StatusChip status={row.queueStatus} />
+        <StatusChip attendanceStatus status={row.queueStatus} />
       </Stack>
       <Typography variant="caption" color="text.secondary">{row.callTime}{row.attemptNumber ? ` · Attempt ${row.attemptNumber}` : ""}</Typography>
       <Stack direction="row" spacing={.5}>
@@ -251,7 +251,7 @@ export function ScheduledCallsPage() {
             <Box>
               <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Our call scheduling</Typography>
               <Grid container spacing={1.5}>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Queue status</Typography><Box><StatusChip status={selectedRow.queueStatus} /></Box></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Queue status</Typography><Box><StatusChip attendanceStatus status={selectedRow.queueStatus} /></Box></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Next system call</Typography><Typography>{selectedRow.callTime}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Queue job ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.queueJobId || "No active queue job"}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Internal session ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.sessionId || "No internal session found"}</Typography></Grid>
@@ -283,7 +283,7 @@ export function ScheduledCallsPage() {
                       <Stack spacing={1.25}>
                         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                           <Typography variant="body2" fontWeight={700}>Attempt {attempt.attemptNumber}</Typography>
-                          <StatusChip status={attempt.status} />
+                          <StatusChip attendanceStatus status={attempt.status} />
                           {attempt.durationSeconds != null && <Typography variant="caption" color="text.secondary">{attempt.durationSeconds}s</Typography>}
                           {attempt.answeredAt && <Typography variant="caption" color="text.secondary">Answered {fullDateTime(attempt.answeredAt)}</Typography>}
                         </Stack>

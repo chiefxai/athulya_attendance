@@ -13,13 +13,6 @@ import { useNavigate } from "react-router-dom";
 import { PageHeader, StatusChip } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
 
-function statusColor(status: string): "success" | "error" | "warning" | "default" {
-  if (status === "confirmed" || status === "completed") return "success";
-  if (status === "not_answered" || status === "unresolved" || status === "retry" || status === "review" || status === "exception") return "error";
-  if (status === "calling" || status === "processing" || status === "follow_up" || status === "escalated") return "warning";
-  return "default";
-}
-
 function formatSessionTime(value: string | null | undefined, timeZone?: string) {
   if (!value) return "Not confirmed";
   const date = new Date(value);
@@ -66,7 +59,7 @@ export function AssignmentStatusPage() {
         <Stack direction="row" justifyContent="flex-end"><Typography variant="caption" color="text.secondary">Times shown in {query.data.timeZone || "Asia/Kolkata"}</Typography></Stack>
         <Grid container spacing={2.5}>
           {[{ label: "Check-in", value: query.data.checkIn }, { label: "Check-out", value: query.data.checkOut }].map((stage) => <Grid key={stage.label} size={{ xs: 12, md: 6 }}><Card><CardContent sx={{ p: 3 }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="h6">{stage.label}</Typography><StatusChip status={stage.value.flag || stage.value.status} /></Stack>
+            <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="h6">{stage.label}</Typography><StatusChip attendanceStatus status={stage.value.flag || stage.value.status} reason={stage.value.nextCallReason} /></Stack>
             <Box sx={{ minHeight: 100, display: "grid", placeItems: "center", py: 2 }}>{stage.value.status === "confirmed" ? <CheckCircleRoundedIcon color="success" sx={{ fontSize: 42 }} /> : stage.value.flag ? <ErrorOutlineRoundedIcon color="error" sx={{ fontSize: 42 }} /> : <ScheduleRoundedIcon color="disabled" sx={{ fontSize: 42 }} />}</Box>
             {stage.value.status === "processing" && <Alert severity="info" sx={{ mb: 2 }}>Call ended. Recording and attendance details are being processed.</Alert>}
             {stage.value.status === "calling" && <Alert severity="warning" sx={{ mb: 2 }}>The outbound call is in progress.</Alert>}
@@ -122,7 +115,7 @@ export function AssignmentStatusPage() {
                         <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ xs: "flex-start", sm: "center" }} spacing={1}>
                           <Typography fontWeight={700}>Attempt {attempt.attemptNumber}</Typography>
                           <Stack direction="row" spacing={1} alignItems="center">
-                            <Chip size="small" color={statusColor(attempt.status)} label={attempt.status.replaceAll("_", " ")} sx={{ textTransform: "capitalize" }} />
+                            <StatusChip attendanceStatus status={attempt.status} />
                             {attempt.durationSeconds != null && <Typography variant="caption" color="text.secondary">{attempt.durationSeconds}s</Typography>}
                           </Stack>
                         </Stack>
