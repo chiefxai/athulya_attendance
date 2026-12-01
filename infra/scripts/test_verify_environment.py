@@ -15,7 +15,7 @@ class EnvironmentCheckTests(unittest.TestCase):
         self.aws_path = root / "aws.json"
         self.gcp_path.write_text(json.dumps({
             "environment": "dev", "project_id": "dev-project", "aws_account_id": "111122223333", "bucket_name": "attendance-dev-recordings-unique",
-            "artifact_registry_repository_id": "attendance-dev-images", "api_gateway_api_id": "attendance-dev-call-api",
+            "artifact_registry_repository_id": "attendance-dev-images", "api_gateway_api_id": "attendance-dev-call-api",\n            "frontend_domain": "dev.calls.elvoryx.in",
             "api_secret_env": {"DATABASE_URL": "attendance-dev-database"},
             "worker_secret_env": {"DATABASE_URL": "attendance-dev-database"},
             "aws_lambda_secret_env": {
