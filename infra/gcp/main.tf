@@ -194,11 +194,11 @@ locals {
   api_gateway_host    = "${var.api_gateway_api_id}.apigateway.${var.project_id}.cloud.goog"
   api_gateway_spec = templatefile("${path.module}/openapi.yaml.template", {
     api_gateway_host    = local.api_gateway_host
-    api_backend_url     = google_cloud_run_v2_service.api.uri
-    worker_backend_url  = google_cloud_run_v2_service.worker.uri
-    sarvam_function_url = google_cloudfunctions2_function.sarvam_webhook.service_config[0].uri
+    api_backend_url     = coalesce(google_cloud_run_v2_service.api.uri, "https://pending.invalid")
+    worker_backend_url  = coalesce(google_cloud_run_v2_service.worker.uri, "https://pending.invalid")
+    sarvam_function_url = coalesce(try(google_cloudfunctions2_function.sarvam_webhook.service_config[0].uri, null), "https://pending.invalid")
   })
-  call_task_url = "${google_cloud_run_v2_service.api.uri}/api/call-service/internal/tasks/place-call"
+  call_task_url = "${coalesce(google_cloud_run_v2_service.api.uri, "https://pending.invalid")}/api/call-service/internal/tasks/place-call"
 }
 
 data "google_project" "current" {
