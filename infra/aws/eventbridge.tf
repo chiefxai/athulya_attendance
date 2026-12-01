@@ -170,7 +170,6 @@ resource "aws_lambda_function" "worker_bridge" {
   source_code_hash               = data.archive_file.worker_bridge.output_base64sha256
   memory_size                    = 256
   timeout                        = 120
-  reserved_concurrent_executions = 5
   environment {
     variables = {
       WORKER_API_URL                        = local.worker_api_url
@@ -291,7 +290,6 @@ resource "aws_lambda_function" "schedule_manager" {
   source_code_hash               = data.archive_file.schedule_manager.output_base64sha256
   memory_size                    = 256
   timeout                        = 15
-  reserved_concurrent_executions = 5
   environment {
     variables = {
       GCP_PROJECT_ID                   = var.gcp_project_id
