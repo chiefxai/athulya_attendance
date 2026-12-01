@@ -205,6 +205,33 @@ data "google_project" "current" {
   project_id = var.project_id
 }
 
+# Cloud Run functions use the default Compute Engine service account for builds
+# in new projects. Grant only the roles needed to read function sources, build
+# and publish images, and write build logs.
+resource "google_project_iam_member" "function_build_builder" {
+  project = var.project_id
+  role    = "roles/cloudbuild.builds.builder"
+  member  = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
+}
+
+resource "google_project_iam_member" "function_build_artifact_writer" {
+  project = var.project_id
+  role    = "roles/artifactregistry.writer"
+  member  = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
+}
+
+resource "google_project_iam_member" "function_build_logs_writer" {
+  project = var.project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
+}
+
+resource "google_storage_bucket_iam_member" "function_build_source_reader" {
+  bucket = "gcf-v2-sources-${data.google_project.current.number}-${var.region}"
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
+}
+
 resource "google_project_service" "required" {
   for_each = toset([
     "sts.googleapis.com", "apigateway.googleapis.com", "artifactregistry.googleapis.com", "cloudresourcemanager.googleapis.com",
@@ -219,7 +246,7 @@ resource "google_project_service" "required" {
 resource "google_iam_workload_identity_pool" "aws_lambdas" {
   project                   = var.project_id
   workload_identity_pool_id = "attendance-${var.environment}-aws"
-  display_name              = "Attendance ${var.environment} AWS Lambda identities"
+  display_name              = "Attendance ${var.environment} AWS"
   description               = "Short-lived federation for EventBridge Lambda access to GCP Secret Manager."
   depends_on                = [google_project_service.required]
 }
@@ -640,6 +667,10 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
   }
   depends_on = [
     google_project_service.required,
+    google_project_iam_member.function_build_builder,
+    google_project_iam_member.function_build_artifact_writer,
+    google_project_iam_member.function_build_logs_writer,
+    google_storage_bucket_iam_member.function_build_source_reader,
     google_storage_bucket_object.sarvam_webhook_source,
     google_secret_manager_secret_iam_member.sarvam_webhook_secrets,
     google_compute_instance.postgres,
@@ -703,9 +734,14 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
   }
   depends_on = [
     google_project_service.required,
+    google_project_iam_member.function_build_builder,
+    google_project_iam_member.function_build_artifact_writer,
+    google_project_iam_member.function_build_logs_writer,
+    google_storage_bucket_iam_member.function_build_source_reader,
     google_storage_bucket_object.sarvam_webhook_source,
     google_secret_manager_secret_iam_member.athulya_sync_secrets,
     google_compute_instance.postgres,
+    google_cloudfunctions2_function.sarvam_webhook,
   ]
 }
 
