@@ -271,7 +271,7 @@ resource "google_secret_manager_secret_iam_member" "aws_worker_secrets" {
   project   = var.project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
-  member    = "principalSet://iam.googleapis.com/projects/${data.google_project.current.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.aws_lambdas.workload_identity_pool_id}/attribute.aws_role/attendance-${var.environment}-sqs-worker-bridge"
+  member     = "principalSet://iam.googleapis.com/projects/${data.google_project.current.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.aws_lambdas.workload_identity_pool_id}/attribute.aws_role/attendance-${var.environment}-sqs-worker-bridge"
   depends_on = [google_secret_manager_secret.aws_api_gateway_key]
 }
 
@@ -279,7 +279,7 @@ resource "google_secret_manager_secret_iam_member" "aws_schedule_manager_secret"
   project   = var.project_id
   secret_id = google_secret_manager_secret.aws_schedule_manager_token.secret_id
   role      = "roles/secretmanager.secretAccessor"
-  member    = "principalSet://iam.googleapis.com/projects/${data.google_project.current.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.aws_lambdas.workload_identity_pool_id}/attribute.aws_role/attendance-${var.environment}-eventbridge-schedule-manager"
+  member     = "principalSet://iam.googleapis.com/projects/${data.google_project.current.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.aws_lambdas.workload_identity_pool_id}/attribute.aws_role/attendance-${var.environment}-eventbridge-schedule-manager"
   depends_on = [google_secret_manager_secret.aws_schedule_manager_token]
 }
 
