@@ -358,19 +358,21 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
             patientUhid: String(source.patient_uhid || "").trim(), branch: String(source.branch || "").trim() };
         const caregivers = Array.isArray(item.caregivers) ? item.caregivers : [];
         let scheduledForRecord = 0;
-        for (const caregiver of caregivers) {
-          const caregiverId = String(caregiver.id || "").trim();
-          if (!caregiverId) continue;
-          const staff = await repository.getActiveStaffDirectoryRecord(organizationId, caregiverId);
-          if (!staff?.phoneNumber) continue;
-          const language = String(staff.language || "ta").trim().toLowerCase();
+        const manager = {
+          id: String(source.care_manager_id || "").trim(),
+          name: String(source.care_manager_name || "").trim(),
+          phone: String(source.care_manager_phone || "").trim(),
+        };
+        const createSessionFor = async ({ caregiverId, staff, noCaregiverAssigned = false }) => {
+          const language = String(staff.language || patient.language || "ta").trim().toLowerCase();
           const result = await repository.createAthulyaAttendanceSession({
             organizationId, scheduleId, schedulePk, caregiverId, staff, patient, fromNumber,
             scheduledStartAt, scheduledEndAt, language, sourceStatus: status,
             metadata: {
-              careManagerId: String(source.care_manager_id || "").trim(),
-              careManagerName: String(source.care_manager_name || "").trim(),
-              careManagerPhone: String(source.care_manager_phone || "").trim(),
+              careManagerId: manager.id,
+              careManagerName: manager.name,
+              careManagerPhone: manager.phone,
+              noCaregiverAssigned,
               branch: String(source.branch || "").trim(),
               serviceName: String(source.service_name || "").trim(),
               vendorCompany: String(source.vendor_company || "ATHULYA").trim() || "ATHULYA",
@@ -414,10 +416,68 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
             }
           }
           scheduledForRecord += 1;
+        };
+        for (const caregiver of caregivers) {
+          const caregiverId = String(caregiver.id || "").trim();
+          if (!caregiverId) continue;
+          const staff = await repository.getActiveStaffDirectoryRecord(organizationId, caregiverId);
+          if (!staff?.phoneNumber) continue;
+          await createSessionFor({ caregiverId, staff });
         }
         if (scheduledForRecord === 0) {
+          const missingCaregiverId = "__no_caregiver_assigned__";
+          const staff = {
+            id: missingCaregiverId,
+            name: "Caregiver not assigned",
+            phoneNumber: "",
+            language: String(patient.language || "ta").trim().toLowerCase(),
+          };
+          const result = await createSessionFor({
+            caregiverId: missingCaregiverId,
+            staff,
+            noCaregiverAssigned: true,
+          });
+          if (!result.session) {
+            skippedSchedules += 1;
+            console.warn(`[athulya-sync] no-caregiver escalation session could not be created; manual review required schedule=${scheduleId}`);
+            continue;
+          }
+          for (const stage of ["check_in", "check_out"]) {
+            const stageTask = stage === "check_in" ? result.session.checkInTask : result.session.checkOutTask;
+            if (!stageTask || stageTask.status !== "scheduled") continue;
+            const runAt = new Date(stage === "check_in" ? result.session.scheduledStartAt : result.session.scheduledEndAt);
+            const now = new Date();
+            const lateByMs = now.getTime() - runAt.getTime();
+            const withinLateGrace = lateByMs > 0 && lateByMs <= lateScheduleGraceMinutes * 60_000;
+            if (lateByMs > lateScheduleGraceMinutes * 60_000) {
+              await repository.setStageStatus(result.session.id, stage, "review", {
+                reason: "no_caregiver_assigned_schedule_imported_late",
+                importedAt: now.toISOString(),
+                lateBySeconds: Math.floor(lateByMs / 1000),
+                graceMinutes: lateScheduleGraceMinutes,
+              });
+              continue;
+            }
+            const queueRunAt = withinLateGrace ? now : runAt;
+            const job = await queue.enqueue("place_call", {
+              sessionId: result.session.id,
+              taskId: stageTask.id,
+              stage,
+              attemptNumber: 1,
+              callTargetRole: "care_manager",
+            }, {
+              idempotencyKey: `call:${result.session.id}:${stage}:care_manager:1`,
+              runAt: queueRunAt,
+              skipIfPast: !withinLateGrace,
+            });
+            if (job?.status === "queued" || job?.status === "running") {
+              scheduledCalls += 1;
+              console.info(`[athulya-sync] no caregiver assigned; care-manager call queued schedule=${scheduleId} stage=${stage}`);
+            }
+          }
+          scheduledForRecord += 1;
           skippedSchedules += 1;
-          console.warn(`[athulya-sync] no active caregiver with a registered phone; calls skipped schedule=${scheduleId}`);
+          console.warn(`[athulya-sync] no active caregiver with a registered phone; care-manager escalation queued schedule=${scheduleId}`);
         }
       }
       await repository.finishAthulyaSyncRun(runId, { status: "succeeded", recordsReceived: records.length, recordsUpserted: upserted });
