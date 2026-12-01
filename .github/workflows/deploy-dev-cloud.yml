@@ -189,6 +189,27 @@ jobs:
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp.tfplan" > "$RUNNER_TEMP/gcp-plan.json"
+          TAINTED_ADDRESSES="$(jq -r '.resource_changes[]? | select(.action_reason == "replace_because_tainted") | .address' "$RUNNER_TEMP/gcp-plan.json")"
+          if [[ -n "$TAINTED_ADDRESSES" ]]; then
+            while IFS= read -r address; do
+              case "$address" in
+                google_cloud_run_v2_service.api|google_cloudfunctions2_function.sarvam_webhook)
+                  terraform -chdir=infra/gcp untaint "$address"
+                  ;;
+                *)
+                  echo "Unexpected tainted Dev resource; refusing automatic replacement: $address" >&2
+                  exit 1
+                  ;;
+              esac
+            done <<< "$TAINTED_ADDRESSES"
+            terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
+            terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp.tfplan" > "$RUNNER_TEMP/gcp-plan.json"
+            REMAINING_TAINTS="$(jq -r '.resource_changes[]? | select(.action_reason == "replace_because_tainted") | .address' "$RUNNER_TEMP/gcp-plan.json")"
+            if [[ -n "$REMAINING_TAINTS" ]]; then
+              echo "Tainted Dev resources remain after untaint: $REMAINING_TAINTS" >&2
+              exit 1
+            fi
+          fi
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-plan.json" --provider gcp --environment dev
           terraform -chdir=infra/gcp show -no-color "$RUNNER_TEMP/gcp.tfplan" > "$RUNNER_TEMP/gcp-plan.txt"
           cat "$RUNNER_TEMP/gcp-plan.txt"
