@@ -181,6 +181,22 @@ jobs:
           test -n "$DATABASE_PASSWORD_SECRET" && test "$DATABASE_PASSWORD_SECRET" != null
           test -n "$REDIS_PASSWORD_SECRET" && test "$REDIS_PASSWORD_SECRET" != null
           ensure_secret_version "$DATABASE_PASSWORD_SECRET"
+                              DATABASE_URL_SECRET="$(jq -r '.api_secret_env.DATABASE_URL' "$RUNNER_TEMP/gcp.auto.tfvars.json")"
+          test -n "$DATABASE_URL_SECRET" && test "$DATABASE_URL_SECRET" != null
+          DATABASE_URL_VALUE="$(gcloud secrets versions access latest --secret="$DATABASE_URL_SECRET" --project "$GCP_PROJECT_ID")"
+          echo "::add-mask::$DATABASE_URL_VALUE"
+          URL_DATABASE_PASSWORD="$(DATABASE_URL="$DATABASE_URL_VALUE" python3 -c 'import os; from urllib.parse import unquote, urlsplit; url = urlsplit(os.environ["DATABASE_URL"]); assert url.scheme in ("postgres", "postgresql") and url.password is not None, "DATABASE_URL must be a PostgreSQL URL with a password"; print(unquote(url.password))')"
+          echo "::add-mask::$URL_DATABASE_PASSWORD"
+          CURRENT_DATABASE_PASSWORD="$(gcloud secrets versions access latest --secret="$DATABASE_PASSWORD_SECRET" --project "$GCP_PROJECT_ID")"
+          if [[ "$CURRENT_DATABASE_PASSWORD" != "$URL_DATABASE_PASSWORD" ]]; then
+            printf '%s' "$URL_DATABASE_PASSWORD" | gcloud secrets versions add "$DATABASE_PASSWORD_SECRET" --project "$GCP_PROJECT_ID" --data-file=- >/dev/null
+            echo "DATABASE_PASSWORD_SECRET_VERSION_CREATED=true" >> "$GITHUB_ENV"
+            echo 'Synchronized PostgreSQL VM password to DATABASE_URL secret.'
+          else
+            echo 'PostgreSQL VM password already matches DATABASE_URL secret.'
+          fi
+          unset DATABASE_URL_VALUE URL_DATABASE_PASSWORD CURRENT_DATABASE_PASSWORD
+
           if [[ "$SECRET_VERSION_CREATED" == true ]]; then echo "DATABASE_PASSWORD_SECRET_VERSION_CREATED=true" >> "$GITHUB_ENV"; fi
           ensure_secret_version "$REDIS_PASSWORD_SECRET"
           if [[ "$SECRET_VERSION_CREATED" == true ]]; then echo "REDIS_PASSWORD_SECRET_VERSION_CREATED=true" >> "$GITHUB_ENV"; fi
