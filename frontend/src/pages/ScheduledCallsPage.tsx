@@ -108,6 +108,7 @@ export function ScheduledCallsPage() {
       setRetryMessage(`${result.enqueued.length} call${result.enqueued.length === 1 ? "" : "s"} queued to start as soon as a call slot is available.`);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["admin-scheduled-calls", "system-queue", selectedDate] }),
+        queryClient.invalidateQueries({ queryKey: ["attendance"] }),
         queryClient.invalidateQueries({ queryKey: ["session-artifacts"] }),
       ]);
     },
