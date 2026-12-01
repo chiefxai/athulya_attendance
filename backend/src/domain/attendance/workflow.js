@@ -165,8 +165,12 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         organizationId: session.organizationId, assignmentId: session.assignmentId,
         patientId: session.patient?.id, patientUhid: session.patient?.patientUhid || session.patient?.uhid,
         careManagerExternalId: stageContextForRole.careManagerId || session.metadata?.careManagerId,
-        title: `Unanswered ${stage === "check_out" ? "check-out" : "check-in"} calls`,
-        message: `${session.employee?.name || "Assigned staff"} did not answer repeated attendance calls. Please follow up.`,
+        title: session.metadata?.noCaregiverAssigned === true
+          ? "Caregiver assignment missing"
+          : `Unanswered ${stage === "check_out" ? "check-out" : "check-in"} calls`,
+        message: session.metadata?.noCaregiverAssigned === true
+          ? `No active caregiver is assigned to this patient's schedule. Please arrange coverage for the ${stage === "check_out" ? "check-out" : "check-in"} stage and contact operations.`
+          : `${session.employee?.name || "Assigned staff"} did not answer repeated attendance calls. Please follow up.`,
         referenceType: "attendance_stage", referenceId: `${session.id}:${stage}`, type: "care_manager_call_log",
       });
       const manager = managers.find((candidate) => candidate.id === stageContextForRole.careManagerId)
@@ -208,12 +212,20 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         callContext.care_manager_name = person.name || "Care Manager";
         callContext.organization_id = session.organizationId;
         callContext.expected_staff_name = session.employee?.name || session.employee?.fullName || "";
-        callContext.message = `Athulya attendance alert. ${session.employee?.name || "Assigned caregiver"} did not answer the configured ${stageLabel} call attempts for the assigned schedule. Please contact operations.`;
-        callContext.escalation_message = `Repeated ${stageLabel} calls were unanswered. Please contact operations.`;
-        callContext.care_manager_attendance_confirmation_instructions = stage === "check_in"
-          ? "Speak natural Chennai Thunglish from the first word. On the first call, say the caregiver's name, explain they missed check-in calls, ask whether they reached the patient's place, and ask the manager to check. If the manager agrees to check or follow up, ask when Athulya should call back, repeat the requested time, and confirm it. If the manager says the caregiver already arrived, ask the actual arrival time, repeat it, and confirm. On ordinary retries, the alert is already known: briefly mention caregiver name and check-in issue, then ask current status without repeating the full explanation. On a scheduled callback (care_manager_callback=true), ask only the current status; do not ask them to check again. If still pending or unclear, ask when to call back, repeat and confirm that time, and return it as callback_at. Each manager-requested callback is a follow-up and can be scheduled repeatedly without consuming the unanswered-call retry limit. If the manager answers but gives no confirmed status and requests no callback, return unconfirmed for manual review; do not trigger an automatic retry. Never disclose patient name or address."
-          : "Speak natural Chennai Thunglish from the first word. On the first call, say the caregiver's name, explain they missed check-out calls, ask whether they completed duty and left the patient's place, and ask the manager to check. If the manager agrees to check or follow up, ask when Athulya should call back, repeat the requested time, and confirm it. If the manager says the caregiver already checked out, ask the actual departure time, repeat it, and confirm. On ordinary retries, the alert is already known: briefly mention caregiver name and check-out issue, then ask current status without repeating the full explanation. On a scheduled callback (care_manager_callback=true), ask only the current status; do not ask them to check again. If still pending or unclear, ask when to call back, repeat and confirm that time, and return it as callback_at. Each manager-requested callback is a follow-up and can be scheduled repeatedly without consuming the unanswered-call retry limit. If the manager answers but gives no confirmed status and requests no callback, return unconfirmed for manual review; do not trigger an automatic retry. Never disclose patient name or address.";
-        callContext.care_manager_callback_instructions = "When the care manager agrees to check/follow up and requests a callback time, capture the requested time as an absolute ISO 8601 callback_at using current_local_time and time_zone. A requested callback is a scheduled follow-up. On the scheduled callback, ask for the current attendance update only. If the manager confirms completion, return attendance_confirmed=true and the actual reported_at time. If still pending or unclear and the manager requests another call, capture the new callback_at; repeated manager-requested callbacks are allowed and do not consume the unanswered-call retry limit. If no new callback is requested, return attendance_confirmed=false with an accurate summary for manual review.";
+        callContext.message = session.metadata?.noCaregiverAssigned === true
+          ? `Athulya schedule alert. No active caregiver is assigned for this patient's ${stageLabel} schedule. Please identify the assigned caregiver or arrange coverage and contact operations.`
+          : `Athulya attendance alert. ${session.employee?.name || "Assigned caregiver"} did not answer the configured ${stageLabel} call attempts for the assigned schedule. Please contact operations.`;
+        callContext.escalation_message = session.metadata?.noCaregiverAssigned === true
+          ? `No caregiver is assigned for the ${stageLabel} schedule. Please arrange coverage and contact operations.`
+          : `Repeated ${stageLabel} calls were unanswered. Please contact operations.`;
+        callContext.care_manager_attendance_confirmation_instructions = session.metadata?.noCaregiverAssigned === true
+          ? "Speak natural Chennai Thunglish from the first word. Explain that no active caregiver is assigned to the patient's schedule for this check-in time. Ask the care manager to identify the caregiver or arrange coverage and give the operations team the update. Do not ask whether a caregiver arrived and do not claim attendance is confirmed. Never disclose patient name or address."
+          : stage === "check_in"
+            ? "Speak natural Chennai Thunglish from the first word. On the first call, say the caregiver's name, explain they missed check-in calls, ask whether they reached the patient's place, and ask the manager to check. If the manager agrees to check or follow up, ask when Athulya should call back, repeat the requested time, and confirm it. If the manager says the caregiver already arrived, ask the actual arrival time, repeat it, and confirm. On ordinary retries, the alert is already known: briefly mention caregiver name and check-in issue, then ask current status without repeating the full explanation. On a scheduled callback (care_manager_callback=true), ask only the current status; do not ask them to check again. If still pending or unclear, ask when to call back, repeat and confirm that time, and return it as callback_at. Each manager-requested callback is a follow-up and can be scheduled repeatedly without consuming the unanswered-call retry limit. If the manager answers but gives no confirmed status and requests no callback, return unconfirmed for manual review; do not trigger an automatic retry. Never disclose patient name or address."
+            : "Speak natural Chennai Thunglish from the first word. On the first call, say the caregiver's name, explain they missed check-out calls, ask whether they completed duty and left the patient's place, and ask the manager to check. If the manager agrees to check or follow up, ask when Athulya should call back, repeat the requested time, and confirm it. If the manager says the caregiver already checked out, ask the actual departure time, repeat it, and confirm. On ordinary retries, the alert is already known: briefly mention caregiver name and check-out issue, then ask current status without repeating the full explanation. On a scheduled callback (care_manager_callback=true), ask only the current status; do not ask them to check again. If still pending or unclear, ask when to call back, repeat and confirm that time, and return it as callback_at. Each manager-requested callback is a follow-up and can be scheduled repeatedly without consuming the unanswered-call retry limit. If the manager answers but gives no confirmed status and requests no callback, return unconfirmed for manual review; do not trigger an automatic retry. Never disclose patient name or address.";
+        callContext.care_manager_callback_instructions = session.metadata?.noCaregiverAssigned === true
+          ? "Do not return attendance_confirmed=true for a schedule without an assigned caregiver. Return attendance_confirmed=false and summarize the caregiver or coverage action the manager reports. Never state that check-in or check-out happened based only on this manager call."
+          : "When the care manager agrees to check/follow up and requests a callback time, capture the requested time as an absolute ISO 8601 callback_at using current_local_time and time_zone. A requested callback is a scheduled follow-up. On the scheduled callback, ask for the current attendance update only. If the manager confirms completion, return attendance_confirmed=true and the actual reported_at time. If still pending or unclear and the manager requests another call, capture the new callback_at; repeated manager-requested callbacks are allowed and do not consume the unanswered-call retry limit. If no new callback is requested, return attendance_confirmed=false with an accurate summary for manual review.";
         callContext.care_manager_callback = stageContext.reason === "care_manager_requested_callback";
       }
       const postCallContext = {
@@ -461,6 +473,19 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       const stageKey = attempt.stage === "check_in" ? "checkIn" : "checkOut";
       const stageContext = session.activeContext?.[stageKey] || {};
       if (callDisposition === "answered") {
+        if (session.metadata?.noCaregiverAssigned === true) {
+          await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
+            reason: "no_caregiver_assigned_manager_contacted",
+            careManagerAttendanceConfirmed: false,
+            careManagerSummary: attempt.outcome?.summary || null,
+            careManagerAttemptNumber: attempt.attemptNumber,
+            callAttemptId,
+          });
+          await queue.enqueue("evaluate_session", { sessionId: attempt.sessionId, stage: attempt.stage }, {
+            idempotencyKey: `evaluate:no-caregiver-manager-contacted:${attempt.sessionId}:${attempt.stage}:${callAttemptId}`,
+          });
+          return;
+        }
         if (attempt.outcome?.careManagerAttendanceConfirmed === true) {
           const parsedEndedAt = new Date(attempt.endedAt || Date.now());
           const endedAt = Number.isFinite(parsedEndedAt.getTime()) ? parsedEndedAt : new Date();
