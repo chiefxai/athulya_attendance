@@ -164,6 +164,7 @@ jobs:
 
           ensure_secret_version() {
             local secret_name="$1"
+            SECRET_VERSION_CREATED=false
             if gcloud secrets versions list "$secret_name" --project "$GCP_PROJECT_ID" \
               --filter="state=ENABLED" --format="value(name)" --limit=1 | grep -q .; then
               echo "Enabled Secret Manager version already exists for $secret_name."
@@ -171,8 +172,18 @@ jobs:
             fi
             openssl rand -hex 32 | gcloud secrets versions add "$secret_name" \
               --project "$GCP_PROJECT_ID" --data-file=- >/dev/null
+            SECRET_VERSION_CREATED=true
             echo "Created the initial Secret Manager version for $secret_name."
           }
+
+          DATABASE_PASSWORD_SECRET="$(jq -r '.database_password_secret_id' "$RUNNER_TEMP/gcp.auto.tfvars.json")"
+          REDIS_PASSWORD_SECRET="$(jq -r '.redis_password_secret_id' "$RUNNER_TEMP/gcp.auto.tfvars.json")"
+          test -n "$DATABASE_PASSWORD_SECRET" && test "$DATABASE_PASSWORD_SECRET" != null
+          test -n "$REDIS_PASSWORD_SECRET" && test "$REDIS_PASSWORD_SECRET" != null
+          ensure_secret_version "$DATABASE_PASSWORD_SECRET"
+          if [[ "$SECRET_VERSION_CREATED" == true ]]; then echo "DATABASE_PASSWORD_SECRET_VERSION_CREATED=true" >> "$GITHUB_ENV"; fi
+          ensure_secret_version "$REDIS_PASSWORD_SECRET"
+          if [[ "$SECRET_VERSION_CREATED" == true ]]; then echo "REDIS_PASSWORD_SECRET_VERSION_CREATED=true" >> "$GITHUB_ENV"; fi
 
           API_GATEWAY_KEY_SECRET="$(jq -r '.aws_lambda_secret_env.API_GATEWAY_KEY' "$RUNNER_TEMP/gcp.auto.tfvars.json")"
           SCHEDULE_MANAGER_TOKEN_SECRET="$(jq -r '.aws_lambda_secret_env.EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN' "$RUNNER_TEMP/gcp.auto.tfvars.json")"
@@ -185,6 +196,13 @@ jobs:
           GCP_DEV_REGION: ${{ vars.GCP_DEV_REGION }}
         run: |
           set -euo pipefail
+          POSTGRES_VM="attendance-dev-postgres"
+          POSTGRES_ZONE="${GCP_DEV_REGION}-a"
+          POSTGRES_VM_PREEXISTED=false
+          if gcloud compute instances describe "$POSTGRES_VM" --project "$GCP_PROJECT_ID" --zone "$POSTGRES_ZONE" >/dev/null 2>&1; then
+            POSTGRES_VM_PREEXISTED=true
+          fi
+
           API_ADDRESS="google_cloud_run_v2_service.api"
           WEBHOOK_ADDRESS="google_cloudfunctions2_function.sarvam_webhook"
           refresh_gcp_state_addresses() {
@@ -254,6 +272,10 @@ jobs:
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-plan.json" --provider gcp --environment dev
           terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/gcp.tfplan"
+          if [[ "$POSTGRES_VM_PREEXISTED" == true && ( "${DATABASE_PASSWORD_SECRET_VERSION_CREATED:-false}" == true || "${REDIS_PASSWORD_SECRET_VERSION_CREATED:-false}" == true ) ]]; then
+            echo 'A database credential secret version was added; rebooting the existing Dev database VM to rerun its bootstrap script.'
+            gcloud compute instances reset "$POSTGRES_VM" --project "$GCP_PROJECT_ID" --zone "$POSTGRES_ZONE" --quiet
+          fi
       - name: Run database migrations once
         env:
           GCP_DEV_REGION: ${{ vars.GCP_DEV_REGION }}
