@@ -72,6 +72,14 @@ type Row = {
   systemItem: ScheduledAthulyaCallItem | undefined;
 };
 
+type PairedRow = {
+  key: string;
+  schedule: AthulyaSchedule;
+  caregiverName: string;
+  checkIn: Row;
+  checkOut: Row;
+};
+
 function canRetryCall(row: Row) {
   const item = row.systemItem;
   if (!item?.taskId || item.queueJobStatus || item.activeCallStatus || ["completed", "cancelled"].includes(row.queueStatus)) return false;
@@ -155,14 +163,42 @@ export function ScheduledCallsPage() {
     })));
   }), [schedules, systemCalls]);
 
-  const filtered = rows.filter((row) =>
+  const pairedRows = useMemo<PairedRow[]>(() => {
+    const grouped = new Map<string, { schedule: AthulyaSchedule; caregiverName: string; checkIn?: Row; checkOut?: Row }>();
+    for (const row of rows) {
+      const suffix = `:${row.stageKey}`;
+      const key = row.key.endsWith(suffix) ? row.key.slice(0, -suffix.length) : row.key;
+      const pair = grouped.get(key) || { schedule: row.schedule, caregiverName: row.caregiverName };
+      if (row.stageKey === "check_in") pair.checkIn = row;
+      else pair.checkOut = row;
+      grouped.set(key, pair);
+    }
+    return [...grouped.entries()].flatMap(([key, pair]) => pair.checkIn && pair.checkOut
+      ? [{ key, schedule: pair.schedule, caregiverName: pair.caregiverName, checkIn: pair.checkIn, checkOut: pair.checkOut }]
+      : []);
+  }, [rows]);
+
+  const filteredPairs = pairedRows.filter((pair) => [pair.checkIn, pair.checkOut].some((row) =>
     (stageFilter === "all" || row.stageKey === stageFilter)
-    && (statusFilter === "all" || row.queueStatus === statusFilter));
+    && (statusFilter === "all" || row.queueStatus === statusFilter)));
   const retryableRows = rows.filter(canRetryCall);
   const queueCount = rows.filter((row) => row.queueStatus === "queued").length;
   const activeCount = rows.filter((row) => ["calling", "processing"].includes(row.queueStatus)).length;
   const attentionCount = rows.filter((row) => ["not queued", "needs attention"].includes(row.queueStatus)).length;
   const dateText = dateLabel(selectedDate);
+  const renderStageCell = (row: Row) => <TableCell key={row.stageKey} sx={{ minWidth: 280, verticalAlign: "top" }}>
+    <Stack spacing={.75}>
+      <Stack direction="row" justifyContent="space-between" spacing={1} alignItems="center">
+        <Typography variant="body2" fontWeight={700}>{row.dutyTime}{row.schedule.date ? ` · ${dateLabel(row.schedule.date)}` : ""}</Typography>
+        <StatusChip status={row.queueStatus} />
+      </Stack>
+      <Typography variant="caption" color="text.secondary">{row.callTime}{row.attemptNumber ? ` · Attempt ${row.attemptNumber}` : ""}</Typography>
+      <Stack direction="row" spacing={.5}>
+        {canRetryCall(row) && <Button size="small" variant="contained" disabled={retryMutation.isPending} onClick={() => { if (window.confirm(`Start this ${row.stage.toLowerCase()} call now for ${row.caregiverName}?`)) { setRetryMessage(""); retryMutation.mutate([row.systemItem!.taskId]); } }}>Retry now</Button>}
+        <Button size="small" onClick={() => { setRetryMessage(""); setSelectedRow(row); }}>Details</Button>
+      </Stack>
+    </Stack>
+  </TableCell>;
 
   return <Stack spacing={2.5}>
     <PageHeader eyebrow="ATTENDANCE / CALL OPERATIONS" title="Scheduled calls" description="Review the check-in and check-out call jobs planned for the selected day." actions={<Chip icon={<EventNoteRoundedIcon />} label={dateText} variant="outlined" />} />
@@ -181,34 +217,26 @@ export function ScheduledCallsPage() {
         <FormControl size="small" sx={{ minWidth: 160 }}><InputLabel id="scheduled-stage-label">Call stage</InputLabel><Select labelId="scheduled-stage-label" value={stageFilter} label="Call stage" onChange={(event) => { setStageFilter(event.target.value); setPage(0); }}><MenuItem value="all">All stages</MenuItem><MenuItem value="check_in">Check-in</MenuItem><MenuItem value="check_out">Check-out</MenuItem></Select></FormControl>
         <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel id="scheduled-status-label">System queue status</InputLabel><Select labelId="scheduled-status-label" value={statusFilter} label="System queue status" onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }}><MenuItem value="all">All statuses</MenuItem>{["queued", "processing", "calling", "completed", "not queued", "needs attention", "cancelled"].map((status) => <MenuItem key={status} value={status} sx={{ textTransform: "capitalize" }}>{status}</MenuItem>)}</Select></FormControl>
         {retryableRows.length > 0 && <Button size="small" variant="outlined" disabled={retryMutation.isPending} title="Retries eligible incomplete calls for this date. Queued, active, and future callback calls are skipped." onClick={() => { const taskIds = retryableRows.map((row) => row.systemItem!.taskId); if (window.confirm(`Retry all ${taskIds.length} eligible incomplete calls for ${selectedDate} now? Calls already queued, active, or scheduled for later will be skipped.`)) { setRetryMessage(""); retryMutation.mutate(taskIds); } }}>Retry all incomplete calls ({retryableRows.length})</Button>}
-        <Chip label={`${filtered.length} call items`} variant="outlined" sx={{ alignSelf: { xs: "flex-start", md: "center" } }} />
+        <Chip label={`${filteredPairs.length} schedule entries`} variant="outlined" sx={{ alignSelf: { xs: "flex-start", md: "center" } }} />
       </Stack>
       <OperationsTable sx={{ overflow: "auto", maxHeight: { xs: "55vh", md: "65vh" } }}>
-        <Table size="small" stickyHeader sx={{ minWidth: 1120 }} aria-label="Athulya schedules and system call jobs">
-          <TableHead><TableRow>{["Schedule ID", "Patient", "Caregiver", "Service", "Call stage", "Duty time", "System queue", "Next system call", "Actions"].map((label) => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableRow></TableHead>
+        <Table size="small" stickyHeader sx={{ minWidth: 1180 }} aria-label="Athulya schedules with check-in and check-out calls">
+          <TableHead><TableRow>{["Schedule ID", "Patient", "Caregiver", "Service", "Check-in", "Check-out"].map((label) => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableHead>
           <TableBody>
-            {filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((row) => <TableRow key={row.key} hover>
-              <TableCell><Typography variant="body2" fontWeight={650}>{row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk}</Typography></TableCell>
-              <TableCell><Typography variant="body2" fontWeight={650}>{row.schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary">{row.schedule.patient.uhid || row.schedule.patient.id || ""}</Typography></TableCell>
-              <TableCell>{row.caregiverName}</TableCell>
-              <TableCell>{row.schedule.service || "—"}</TableCell>
-              <TableCell>{row.stage}</TableCell>
-              <TableCell><Typography variant="body2">{row.dutyTime}</Typography>{row.schedule.date && <Typography variant="caption" color="text.secondary">{dateLabel(row.schedule.date)}</Typography>}</TableCell>
-              <TableCell><StatusChip status={row.queueStatus} />{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}</Typography> : null}</TableCell>
-              <TableCell><Typography variant="body2">{row.callTime}</Typography></TableCell>
-              <TableCell>
-                <Stack direction="row" spacing={.5}>
-                  {canRetryCall(row) && <Button size="small" variant="contained" disabled={retryMutation.isPending} onClick={() => { if (window.confirm(`Start this ${row.stage.toLowerCase()} call now for ${row.caregiverName}?`)) { setRetryMessage(""); retryMutation.mutate([row.systemItem!.taskId]); } }}>Retry now</Button>}
-                  <Button size="small" onClick={() => { setRetryMessage(""); setSelectedRow(row); }}>Details</Button>
-                </Stack>
-              </TableCell>
+            {filteredPairs.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((pair) => <TableRow key={pair.key} hover>
+              <TableCell><Typography variant="body2" fontWeight={650}>{pair.schedule.athulyaScheduleId || pair.schedule.athulyaSchedulePk}</Typography></TableCell>
+              <TableCell><Typography variant="body2" fontWeight={650}>{pair.schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary">{pair.schedule.patient.uhid || pair.schedule.patient.id || ""}</Typography></TableCell>
+              <TableCell>{pair.caregiverName}</TableCell>
+              <TableCell>{pair.schedule.service || "—"}</TableCell>
+              {renderStageCell(pair.checkIn)}
+              {renderStageCell(pair.checkOut)}
             </TableRow>)}
-            {schedulesQuery.isSuccess && schedules.length === 0 && <TableRow><TableCell colSpan={9} align="center" sx={{ py: 5 }}>No Athulya schedules were imported for {dateText}. Run a manual sync for this date in Settings.</TableCell></TableRow>}
-            {schedulesQuery.isSuccess && schedules.length > 0 && filtered.length === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 5 }}>No call items match these filters.</TableCell></TableRow>}
+            {schedulesQuery.isSuccess && schedules.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No Athulya schedules were imported for {dateText}. Run a manual sync for this date in Settings.</TableCell></TableRow>}
+            {schedulesQuery.isSuccess && schedules.length > 0 && filteredPairs.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No schedule entries match these filters.</TableCell></TableRow>}
           </TableBody>
         </Table>
       </OperationsTable>
-      <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, next) => setPage(next)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Call items per page" />
+      <TablePagination component="div" count={filteredPairs.length} page={page} onPageChange={(_, next) => setPage(next)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Schedule entries per page" />
     </Card>
     {!selectedRow && retryMessage && <Alert severity={retryMutation.isError ? "error" : "success"} onClose={() => setRetryMessage("")}>{retryMessage}</Alert>}
 
