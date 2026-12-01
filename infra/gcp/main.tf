@@ -214,6 +214,14 @@ resource "google_storage_bucket_iam_member" "function_build_source_reader" {
   member = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
 }
 
+resource "google_artifact_registry_repository_iam_member" "function_build_cache_reader" {
+  project    = var.project_id
+  location   = var.region
+  repository = "gcf-artifacts"
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
+}
+
 resource "google_project_service" "required" {
   for_each = toset([
     "sts.googleapis.com", "apigateway.googleapis.com", "artifactregistry.googleapis.com", "cloudresourcemanager.googleapis.com",
@@ -674,6 +682,7 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
   depends_on = [
     google_project_service.required,
     google_storage_bucket_iam_member.function_build_source_reader,
+    google_artifact_registry_repository_iam_member.function_build_cache_reader,
     google_storage_bucket_object.sarvam_webhook_source,
     google_secret_manager_secret_iam_member.sarvam_webhook_secrets,
     google_compute_instance.postgres,
