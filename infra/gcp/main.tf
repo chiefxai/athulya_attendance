@@ -668,8 +668,8 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
   location    = var.region
   description = "Validates Sarvam callbacks and persists call outcomes to PostgreSQL."
   build_config {
-    runtime     = "nodejs22"
-    entry_point = "sarvamWebhook"
+    runtime           = "nodejs22"
+    entry_point       = "sarvamWebhook"
     docker_repository = google_artifact_registry_repository.function_images.id
     source {
       storage_source {
@@ -736,8 +736,8 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
   location    = var.region
   description = "Fetches Athulya schedules twice daily, upserts them, and atomically writes call jobs to the Postgres scheduling outbox."
   build_config {
-    runtime     = "nodejs22"
-    entry_point = "athulyaScheduleSync"
+    runtime           = "nodejs22"
+    entry_point       = "athulyaScheduleSync"
     docker_repository = google_artifact_registry_repository.function_images.id
     source {
       storage_source {
