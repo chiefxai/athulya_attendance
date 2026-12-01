@@ -131,7 +131,7 @@ jobs:
         env:
           GCP_PROJECT_ID: ${{ vars.GCP_DEV_PROJECT_ID }}
           GCP_REGION: ${{ vars.GCP_DEV_REGION }}
-          IMAGE_TAG: ${{ github.sha }}
+          IMAGE_TAG: ${{ github.sha }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
