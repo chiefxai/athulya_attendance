@@ -220,6 +220,7 @@ export async function fetchAthulyaSyncRuns() {
 
 export interface ScheduledAthulyaCallItem {
   sessionId: string;
+  taskId: string;
   assignmentId: string;
   schedulePk: string;
   caregiverId: string;
@@ -244,6 +245,16 @@ export interface ScheduledAthulyaCallItem {
 
 export async function fetchScheduledAthulyaCalls(date: string) {
   const response = await api.get<{ date: string; timeZone: string; items: ScheduledAthulyaCallItem[] }>("/scheduled-calls", { params: { date } });
+  return response.data;
+}
+
+export async function retryAttendanceTasksNow(taskIds: string[]) {
+  const uniqueTaskIds = [...new Set(taskIds)];
+  if (!uniqueTaskIds.length || uniqueTaskIds.length > 100) throw new Error("Select between 1 and 100 calls to retry.");
+  const response = await api.post<{ enqueued: Array<{ taskId: string; stage: string; attemptId: string; jobId: string | null }> }>("/attendance-tasks/retry", {
+    taskIds: uniqueTaskIds,
+    confirmedTaskIds: uniqueTaskIds,
+  });
   return response.data;
 }
 

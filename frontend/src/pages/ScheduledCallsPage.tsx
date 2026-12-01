@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
 import EventNoteRoundedIcon from "@mui/icons-material/EventNoteRounded";
 import PhoneInTalkRoundedIcon from "@mui/icons-material/PhoneInTalkRounded";
 import ReportProblemOutlinedIcon from "@mui/icons-material/ReportProblemOutlined";
-import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
+import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
 import { MetricCard, PageHeader, StatusChip, OperationsTable } from "../components/OperationsUI";
 
@@ -68,13 +68,37 @@ type Row = {
   systemItem: ScheduledAthulyaCallItem | undefined;
 };
 
+function canRetryCall(row: Row) {
+  const item = row.systemItem;
+  if (!item?.taskId || item.queueJobStatus || item.activeCallStatus) return false;
+  if (item.nextCallAt && new Date(item.nextCallAt).getTime() > Date.now()) return false;
+  const latest = String(item.latestAttemptStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
+  if (item.latestAttemptNumber) return ["placement failed", "failed", "no answer", "not answered", "busy", "unanswered", "timeout", "missed"].includes(latest);
+  if (["missed", "failed", "not answered"].includes(String(item.taskStatus || "").toLowerCase().replaceAll(/[_-]/g, " "))) return true;
+  const scheduledAt = new Date(item.scheduledAt).getTime();
+  return Number.isFinite(scheduledAt) && scheduledAt < Date.now();
+}
+
 export function ScheduledCallsPage() {
+  const queryClient = useQueryClient();
   const [selectedDate, setSelectedDate] = useState(todayInIndia);
   const [statusFilter, setStatusFilter] = useState("all");
   const [stageFilter, setStageFilter] = useState("all");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
   const [selectedRow, setSelectedRow] = useState<Row | null>(null);
+  const [retryMessage, setRetryMessage] = useState("");
+  const retryMutation = useMutation({
+    mutationFn: (taskIds: string[]) => retryAttendanceTasksNow(taskIds),
+    onSuccess: async (result) => {
+      setRetryMessage(`${result.enqueued.length} call${result.enqueued.length === 1 ? "" : "s"} queued to start as soon as a call slot is available.`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-scheduled-calls", "system-queue", selectedDate] }),
+        queryClient.invalidateQueries({ queryKey: ["session-artifacts"] }),
+      ]);
+    },
+    onError: (error) => setRetryMessage(error instanceof Error ? error.message : "Could not queue the selected calls."),
+  });
   const schedulesQuery = useQuery({
     queryKey: ["admin-scheduled-calls", "athulya", selectedDate],
     queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate }),
@@ -129,6 +153,7 @@ export function ScheduledCallsPage() {
   const filtered = rows.filter((row) =>
     (stageFilter === "all" || row.stageKey === stageFilter)
     && (statusFilter === "all" || row.queueStatus === statusFilter));
+  const retryableRows = filtered.filter(canRetryCall);
   const queueCount = rows.filter((row) => row.queueStatus === "queued").length;
   const activeCount = rows.filter((row) => ["calling", "processing"].includes(row.queueStatus)).length;
   const attentionCount = rows.filter((row) => ["not queued", "needs attention"].includes(row.queueStatus)).length;
@@ -150,6 +175,7 @@ export function ScheduledCallsPage() {
         <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value || todayInIndia()); setPage(0); }} InputLabelProps={{ shrink: true }} sx={{ minWidth: { md: 210 } }} />
         <FormControl size="small" sx={{ minWidth: 160 }}><InputLabel id="scheduled-stage-label">Call stage</InputLabel><Select labelId="scheduled-stage-label" value={stageFilter} label="Call stage" onChange={(event) => { setStageFilter(event.target.value); setPage(0); }}><MenuItem value="all">All stages</MenuItem><MenuItem value="check_in">Check-in</MenuItem><MenuItem value="check_out">Check-out</MenuItem></Select></FormControl>
         <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel id="scheduled-status-label">System queue status</InputLabel><Select labelId="scheduled-status-label" value={statusFilter} label="System queue status" onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }}><MenuItem value="all">All statuses</MenuItem>{["queued", "processing", "calling", "completed", "not queued", "needs attention", "cancelled"].map((status) => <MenuItem key={status} value={status} sx={{ textTransform: "capitalize" }}>{status}</MenuItem>)}</Select></FormControl>
+        {retryableRows.length > 0 && <Button size="small" variant="outlined" disabled={retryMutation.isPending || retryableRows.length > 100} title={retryableRows.length > 100 ? "Bulk retry is limited to 100 calls at a time. Apply a date, stage, or status filter." : undefined} onClick={() => { const taskIds = retryableRows.map((row) => row.systemItem!.taskId); if (window.confirm(`Start ${taskIds.length} missed or failed calls now?`)) { setRetryMessage(""); retryMutation.mutate(taskIds); } }}>Retry missed/failed calls ({retryableRows.length})</Button>}
         <Chip label={`${filtered.length} call items`} variant="outlined" sx={{ alignSelf: { xs: "flex-start", md: "center" } }} />
       </Stack>
       <OperationsTable sx={{ overflowX: "auto" }}>
@@ -253,7 +279,11 @@ export function ScheduledCallsPage() {
 
           </Stack>
         </DialogContent>
-        <DialogActions><Button onClick={() => setSelectedRow(null)}>Close</Button></DialogActions>
+        <DialogActions>
+          {retryMessage && <Typography variant="caption" color={retryMutation.isError ? "error" : "success.main"} sx={{ mr: "auto" }}>{retryMessage}</Typography>}
+          {canRetryCall(selectedRow) && <Button variant="contained" disabled={retryMutation.isPending} onClick={() => { if (window.confirm(`Start this ${selectedRow.stage.toLowerCase()} call now?`)) { setRetryMessage(""); retryMutation.mutate([selectedRow.systemItem!.taskId]); } }}>{retryMutation.isPending ? "Queueing…" : "Retry call now"}</Button>}
+          <Button onClick={() => { setSelectedRow(null); setRetryMessage(""); }}>Close</Button>
+        </DialogActions>
       </>}
     </Dialog>
     <Alert severity="info">This view compares each Athulya duty with the actual job in our queue. “Queued” confirms our system has scheduled the call; “Next system call” shows the queue run time. The queue status refreshes every 10 seconds.</Alert>
