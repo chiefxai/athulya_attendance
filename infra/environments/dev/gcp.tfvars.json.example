@@ -3,6 +3,7 @@
   "project_id": "chief-voice-515315",
   "aws_account_id": "894648910801",
   "region": "asia-south1",
+  "api_gateway_region": "asia-northeast1",
   "database_name": "attendance_calls_dev",
   "database_user": "attendance_dev",
   "database_password_secret_id": "attendance-dev-postgres-password",

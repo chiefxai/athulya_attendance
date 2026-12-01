@@ -14,7 +14,7 @@ Dev defaults use a two-call live cap, lower Cloud Run maximum instances, zero mi
 
 ## Cost controls and estimate
 
-This is a planning estimate for a low-volume Dev environment in `asia-south1` / AWS `ap-south-1`, in USD per 730-hour month. It excludes Sarvam minutes, taxes, negotiated discounts, internet egress, large recordings, and any provider/organization licensing. Validate with the Google and AWS calculators after setting expected usage; regional rates and free tiers can change.
+This is a planning estimate for a low-volume Dev environment with application resources in `asia-south1`, API Gateway in `asia-northeast1`, and AWS in `ap-south-1`, in USD per 730-hour month. It excludes Sarvam minutes, taxes, negotiated discounts, internet egress, large recordings, and any provider/organization licensing. Validate with the Google and AWS calculators after setting expected usage; regional rates and free tiers can change.
 
 | Resource | Approximate monthly cost / behavior |
 | --- | --- |

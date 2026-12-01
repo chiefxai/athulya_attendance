@@ -147,6 +147,18 @@ variable "api_gateway_api_id" {
   type        = string
   description = "Unique environment-specific API Gateway ID (for example attendance-dev-call-api)."
 }
+variable "api_gateway_region" {
+  type        = string
+  default     = "asia-northeast1"
+  description = "Supported API Gateway deployment region; it can differ from the application region."
+  validation {
+    condition     = contains([
+      "asia-northeast1", "australia-southeast1", "europe-west1", "europe-west2",
+      "us-east1", "us-east4", "us-central1", "us-west2", "us-west3", "us-west4"
+    ], var.api_gateway_region)
+    error_message = "api_gateway_region must be a supported API Gateway region."
+  }
+}
 variable "sarvam_max_active_calls" {
   type        = number
   default     = 3
@@ -1418,7 +1430,7 @@ resource "google_api_gateway_gateway" "attendance" {
   provider   = google-beta
   api_config = google_api_gateway_api_config.attendance.id
   gateway_id = "attendance-${var.environment}-gateway"
-  region     = var.region
+  region     = var.api_gateway_region
   project    = var.project_id
 }
 
