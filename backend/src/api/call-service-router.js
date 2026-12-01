@@ -950,7 +950,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
 
   const parseAttendanceRetryTaskIds = (body) => {
     const taskIds = body?.taskIds;
-    if (!Array.isArray(taskIds) || taskIds.length < 1 || taskIds.length > 8) return null;
+    if (!Array.isArray(taskIds) || taskIds.length < 1 || taskIds.length > 100) return null;
     if (taskIds.some((id) => typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) return null;
     const normalized = taskIds.map((id) => id.toLowerCase());
     return new Set(normalized).size === normalized.length ? normalized.sort() : null;
@@ -958,7 +958,7 @@ function createCallServiceRouter({ express, repository, queue, recordings }) {
   router.post("/attendance-tasks/retry-dry-run", async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const taskIds = parseAttendanceRetryTaskIds(req.body);
-    if (!taskIds) return res.status(400).json({ error: "Provide 1–8 unique attendance task UUIDs." });
+    if (!taskIds) return res.status(400).json({ error: "Provide 1–100 unique attendance task UUIDs." });
     try {
       const eligibility = await queue.transaction((client) => repository.inspectAttendanceTaskRetries(org(req), taskIds, client));
       res.set("Cache-Control", "private, no-store");

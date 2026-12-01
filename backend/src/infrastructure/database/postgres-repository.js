@@ -989,7 +989,7 @@ class PostgresRepository {
       const attempts = attemptsResult.rows;
       const latest = attempts[0] || null;
       const pendingAttempt = attempts.find((attempt) => ["scheduled", "placing", "calling"].includes(String(attempt.status).toLowerCase())) || null;
-      const retryableAttempt = latest && ["placement_failed", "failed", "no-answer", "no_answer", "busy", "unanswered", "timeout", "missed"].includes(String(latest.status).toLowerCase());
+      const retryableAttempt = latest && ["placement_failed", "failed", "no-answer", "no_answer", "busy", "unanswered", "timeout", "missed", "completed"].includes(String(latest.status).toLowerCase());
       const ambiguousPlacementWithProviderId = latest?.status === "placement_failed" && Boolean(latest.provider_call_id);
       const taskStatus = String(task.status).toLowerCase();
       const scheduledAt = new Date(task.scheduled_at).getTime();

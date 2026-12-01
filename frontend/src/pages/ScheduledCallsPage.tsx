@@ -73,8 +73,10 @@ function canRetryCall(row: Row) {
   if (!item?.taskId || item.queueJobStatus || item.activeCallStatus) return false;
   if (item.nextCallAt && new Date(item.nextCallAt).getTime() > Date.now()) return false;
   const latest = String(item.latestAttemptStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
-  if (item.latestAttemptNumber) return ["placement failed", "failed", "no answer", "not answered", "busy", "unanswered", "timeout", "missed"].includes(latest);
-  if (["missed", "failed", "not answered"].includes(String(item.taskStatus || "").toLowerCase().replaceAll(/[_-]/g, " "))) return true;
+  const taskStatus = String(item.taskStatus || "").toLowerCase();
+  if (item.latestAttemptNumber) return ["placement failed", "failed", "no answer", "not answered", "busy", "unanswered", "timeout", "missed"].includes(latest)
+    || (latest === "completed" && !["confirmed", "completed", "cancelled", "canceled"].includes(taskStatus));
+  if (["missed", "failed", "not_answered", "not answered"].includes(taskStatus.replaceAll(/[_-]/g, " "))) return true;
   const scheduledAt = new Date(item.scheduledAt).getTime();
   return Number.isFinite(scheduledAt) && scheduledAt < Date.now();
 }
@@ -175,7 +177,7 @@ export function ScheduledCallsPage() {
         <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value || todayInIndia()); setPage(0); }} InputLabelProps={{ shrink: true }} sx={{ minWidth: { md: 210 } }} />
         <FormControl size="small" sx={{ minWidth: 160 }}><InputLabel id="scheduled-stage-label">Call stage</InputLabel><Select labelId="scheduled-stage-label" value={stageFilter} label="Call stage" onChange={(event) => { setStageFilter(event.target.value); setPage(0); }}><MenuItem value="all">All stages</MenuItem><MenuItem value="check_in">Check-in</MenuItem><MenuItem value="check_out">Check-out</MenuItem></Select></FormControl>
         <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel id="scheduled-status-label">System queue status</InputLabel><Select labelId="scheduled-status-label" value={statusFilter} label="System queue status" onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }}><MenuItem value="all">All statuses</MenuItem>{["queued", "processing", "calling", "completed", "not queued", "needs attention", "cancelled"].map((status) => <MenuItem key={status} value={status} sx={{ textTransform: "capitalize" }}>{status}</MenuItem>)}</Select></FormControl>
-        {retryableRows.length > 0 && <Button size="small" variant="outlined" disabled={retryMutation.isPending || retryableRows.length > 100} title={retryableRows.length > 100 ? "Bulk retry is limited to 100 calls at a time. Apply a date, stage, or status filter." : undefined} onClick={() => { const taskIds = retryableRows.map((row) => row.systemItem!.taskId); if (window.confirm(`Start ${taskIds.length} missed or failed calls now?`)) { setRetryMessage(""); retryMutation.mutate(taskIds); } }}>Retry missed/failed calls ({retryableRows.length})</Button>}
+        {retryableRows.length > 0 && <Button size="small" variant="outlined" disabled={retryMutation.isPending} title="Retries eligible incomplete calls for this date. Queued, active, and future callback calls are skipped." onClick={() => { const taskIds = retryableRows.map((row) => row.systemItem!.taskId); if (window.confirm(`Retry all ${taskIds.length} eligible incomplete calls for ${selectedDate} now? Calls already queued, active, or scheduled for later will be skipped.`)) { setRetryMessage(""); retryMutation.mutate(taskIds); } }}>Retry all incomplete calls ({retryableRows.length})</Button>}
         <Chip label={`${filtered.length} call items`} variant="outlined" sx={{ alignSelf: { xs: "flex-start", md: "center" } }} />
       </Stack>
       <OperationsTable sx={{ overflowX: "auto" }}>
