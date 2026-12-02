@@ -40,7 +40,9 @@ resource "google_secret_manager_secret" "mock_platform_api_key" {
   count     = var.environment == "dev" ? 1 : 0
   project   = var.project_id
   secret_id = "attendance-dev-mock-platform-api-key"
-  replication { auto {} }
+  replication {
+    auto {}
+  }
   labels = { environment = "dev", purpose = "mock-platform" }
 }
 
