@@ -5,7 +5,6 @@ on:
     branches: [dev]
     paths:
       - "infra/**"
-      - ".github/workflows/deploy-dev-infra.yml"
   workflow_dispatch:
 
 permissions:
