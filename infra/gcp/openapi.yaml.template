@@ -22,10 +22,6 @@ paths:
   /healthz:
     get:
       operationId: apiHealthCheck
-      x-google-backend:
-        address: ${api_backend_url}/healthz
-        path_translation: CONSTANT_ADDRESS
-        jwt_audience: ${api_backend_url}
       responses:
         '200':
           description: API health
