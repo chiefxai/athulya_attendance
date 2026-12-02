@@ -341,8 +341,13 @@ jobs:
           FRONTEND_PUBLIC_URL="$(terraform -chdir=infra/gcp output -raw frontend_url)"
           FRONTEND_DOMAIN_IP="$(terraform -chdir=infra/gcp output -raw frontend_domain_ip)"
           API_GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+          API_SERVICE="$(terraform -chdir=infra/gcp output -raw api_url)"
           curl --fail --silent --show-error --retry 8 --retry-delay 10 "$FRONTEND/" >/dev/null
-          curl --fail --silent --show-error --retry 8 --retry-delay 10 "$API_GATEWAY/healthz" >/dev/null
+          curl --fail --silent --show-error --retry 8 --retry-delay 10 "$API_SERVICE/healthz" >/dev/null
+          GATEWAY_STATUS="$(curl --silent --show-error --retry 8 --retry-delay 10 --output "$RUNNER_TEMP/api-gateway-health.txt" --write-out "%{http_code}" "$API_GATEWAY/healthz")"
+          cat "$RUNNER_TEMP/api-gateway-health.txt"
+          echo "API Gateway /healthz HTTP status: $GATEWAY_STATUS"
+          test "$GATEWAY_STATUS" = "200"
           {
             echo '### Dev cloud deployment'
             echo "- Commit: \`${GITHUB_SHA}\`"
