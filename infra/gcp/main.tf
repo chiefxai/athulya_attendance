@@ -13,6 +13,10 @@ terraform {
       source  = "hashicorp/archive"
       version = "~> 2.7"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
   }
 }
 
@@ -24,6 +28,34 @@ provider "google" {
 provider "google-beta" {
   project = var.project_id
   region  = var.region
+}
+
+resource "random_password" "mock_platform_api_key" {
+  count   = var.environment == "dev" ? 1 : 0
+  length  = 48
+  special = false
+}
+
+resource "google_secret_manager_secret" "mock_platform_api_key" {
+  count     = var.environment == "dev" ? 1 : 0
+  project   = var.project_id
+  secret_id = "attendance-dev-mock-platform-api-key"
+  replication { auto {} }
+  labels = { environment = "dev", purpose = "mock-platform" }
+}
+
+resource "google_secret_manager_secret_version" "mock_platform_api_key" {
+  count       = var.environment == "dev" ? 1 : 0
+  secret      = google_secret_manager_secret.mock_platform_api_key[0].id
+  secret_data = random_password.mock_platform_api_key[0].result
+}
+
+resource "google_secret_manager_secret_iam_member" "mock_platform_api_key" {
+  count     = var.environment == "dev" ? 1 : 0
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.api.email}"
 }
 
 variable "project_id" { type = string }
@@ -979,6 +1011,25 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "CALL_PROVIDER"
         value = "sarvam"
       }
+      dynamic "env" {
+        for_each = var.environment == "dev" ? [1] : []
+        content {
+          name  = "MOCK_PLATFORM_UPSTREAM_URL"
+          value = "http://localhost:4000"
+        }
+      }
+      dynamic "env" {
+        for_each = var.environment == "dev" ? [1] : []
+        content {
+          name = "ATHULYA_MOCK_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
       env {
         name  = "DATA_RETENTION_DAYS"
         value = tostring(var.data_retention_days)
@@ -1057,6 +1108,35 @@ resource "google_cloud_run_v2_service" "api" {
       }
       resources { limits = { cpu = "1", memory = "1Gi" } }
     }
+    dynamic "containers" {
+      for_each = var.environment == "dev" ? [1] : []
+      content {
+        name    = "mock-athulya"
+        image   = var.api_image
+        command = ["node", "src/mock-platform/server.js"]
+        ports { container_port = 4000 }
+        env {
+          name  = "PORT"
+          value = "4000"
+        }
+        env {
+          name = "ATHULYA_MOCK_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+              version = "latest"
+            }
+          }
+        }
+        startup_probe {
+          tcp_socket { port = 4000 }
+          period_seconds    = 5
+          timeout_seconds   = 2
+          failure_threshold = 12
+        }
+        resources { limits = { cpu = "0.5", memory = "256Mi" } }
+      }
+    }
     vpc_access {
       egress = "PRIVATE_RANGES_ONLY"
       network_interfaces {
@@ -1074,6 +1154,8 @@ resource "google_cloud_run_v2_service" "api" {
     google_secret_manager_secret_iam_member.worker_secrets,
     google_secret_manager_secret_version.recordings_access_key,
     google_secret_manager_secret_version.recordings_secret_key,
+    google_secret_manager_secret_iam_member.mock_platform_api_key,
+    google_secret_manager_secret_version.mock_platform_api_key,
   ]
 }
 
