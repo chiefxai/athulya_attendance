@@ -1116,7 +1116,6 @@ resource "google_cloud_run_v2_service" "api" {
         name    = "mock-athulya"
         image   = var.api_image
         command = ["node", "src/mock-platform/server.js"]
-        ports { container_port = 4000 }
         env {
           name  = "PORT"
           value = "4000"
