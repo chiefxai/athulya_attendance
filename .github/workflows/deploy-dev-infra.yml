@@ -99,11 +99,16 @@ jobs:
       - name: Keep running application image versions
         run: |
           set -euo pipefail
-          API_IMAGE="$(gcloud run services describe attendance-dev-api --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format='value(spec.template.spec.containers[0].image)')"
-          WORKER_IMAGE="$(gcloud run services describe attendance-dev-worker --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format='value(spec.template.spec.containers[0].image)')"
+          API_IMAGE="$(gcloud run services describe attendance-dev-api --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format=json | jq -r '.template.containers[0].image // .spec.template.spec.containers[0].image // empty')"
+          WORKER_IMAGE="$(gcloud run services describe attendance-dev-worker --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format=json | jq -r '.template.containers[0].image // .spec.template.spec.containers[0].image // empty')"
           test -n "$API_IMAGE" && test -n "$WORKER_IMAGE" || { echo "Could not read the live API and worker images; refusing an infrastructure apply that might roll back application code." >&2; exit 1; }
           jq --arg api "$API_IMAGE" --arg worker "$WORKER_IMAGE" '.api_image=$api | .worker_image=$worker' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+          FRONTEND_IMAGE="$(gcloud run services describe attendance-dev-frontend --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format=json 2>/dev/null | jq -r '.template.containers[0].image // .spec.template.spec.containers[0].image // empty' || true)"
+          if [[ -n "$FRONTEND_IMAGE" ]]; then
+            jq --arg frontend "$FRONTEND_IMAGE" '.frontend_image=$frontend' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+            mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+          fi
       - name: Apply AWS infrastructure
         run: |
           set -euo pipefail
