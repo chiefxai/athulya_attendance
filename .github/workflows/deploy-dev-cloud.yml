@@ -389,10 +389,12 @@ jobs:
               "AWS_DEV_SCHEDULER_DELIVERY_DLQ_URL", "AWS_DEV_SCHEDULE_DELIVERY_DLQ_URL",
               "AWS_DEV_EVENT_RULE_ARN",
             ];
+            const repository_id = context.payload.repository?.id;
+            if (!repository_id) throw new Error("GitHub event did not include the repository ID");
             for (const name of names) {
               const value = process.env[name];
               if (!value) throw new Error(`Terraform did not produce ${name}`);
-              const params = { owner: context.repo.owner, repo: context.repo.repo, environment_name: "dev", name, value };
+              const params = { repository_id, environment_name: "dev", name, value };
               try {
                 await github.rest.actions.getEnvironmentVariable(params);
                 await github.rest.actions.updateEnvironmentVariable(params);
