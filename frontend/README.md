@@ -27,6 +27,14 @@ The UI reads `/dashboard/summary`, `/assignments`, `/staff`, `/patients`,
 `/supervision-queue`, and `/attendance/ledger`, and posts or
 patches assignments through the same API.
 
+## Vercel Dev preview
+
+Dev previews are deployed by the `Deploy Dev frontend to Vercel` GitHub Actions
+workflow. It writes the API Gateway rewrite from the protected
+`GCP_DEV_API_GATEWAY_URL` variable before building. Vercel's direct Git
+deployment is skipped for the `dev` branch so previews cannot ship without
+that rewrite.
+
 ## Current pages
 
 - Operations overview: live attendance metrics, call pipeline, and recent assignments
