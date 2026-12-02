@@ -76,13 +76,10 @@ jobs:
           PREVIEW_DEPLOYMENT_URL: ${{ steps.candidate.outputs.deployment_url }}
         run: |
           set -euo pipefail
-          encoded_deployment_url="$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$PREVIEW_DEPLOYMENT_URL")"
-          deployment_json="$(curl --fail-with-body --silent --show-error \
-            --header "Authorization: Bearer $VERCEL_TOKEN" \
-            --get --data-urlencode "teamId=$VERCEL_ORG_ID" \
-            "https://api.vercel.com/v13/deployments/$encoded_deployment_url")"
-          deployment_id="$(jq -r '.id // empty' <<< "$deployment_json")"
-          test -n "$deployment_id" || { echo "Could not resolve the candidate Vercel deployment ID." >&2; exit 1; }
+          inspect_url="$(grep -Eo 'https://vercel.com/[^[:space:]]+' "$RUNNER_TEMP/vercel-preview-deploy.log" | head -n 1)"
+          inspect_id="${inspect_url##*/}"
+          deployment_id="dpl_$inspect_id"
+          test "$deployment_id" != "dpl_" || { echo "Could not read the candidate Vercel deployment ID." >&2; exit 1; }
           curl --fail-with-body --silent --show-error \
             --request POST \
             --url "https://api.vercel.com/v2/deployments/$deployment_id/aliases?teamId=$VERCEL_ORG_ID" \
