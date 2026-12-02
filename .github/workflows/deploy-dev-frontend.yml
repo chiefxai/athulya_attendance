@@ -74,7 +74,7 @@ jobs:
       - name: Assign preview hostname
         env:
           PREVIEW_DEPLOYMENT_URL: ${{ steps.candidate.outputs.deployment_url }}
-        run: npx vercel@68.1.0 alias set "$PREVIEW_DEPLOYMENT_URL" preview.athulya.elvoryx.in --token="$VERCEL_TOKEN"
+        run: npx vercel@68.1.0 alias set "$PREVIEW_DEPLOYMENT_URL" preview.athulya.elvoryx.in --scope "$VERCEL_ORG_ID" --token="$VERCEL_TOKEN"
       - name: Publish preview link
         run: |
           echo "Preview candidate: https://preview.athulya.elvoryx.in" >> "$GITHUB_STEP_SUMMARY"
