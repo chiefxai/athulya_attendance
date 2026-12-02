@@ -1,0 +1,110 @@
+name: Deploy Dev backend to GCP
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "backend/**"
+      - ".github/workflows/deploy-dev-backend.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: attendance-dev-backend
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Test backend
+        working-directory: backend
+        run: npm ci && npm test
+      - name: Audit backend dependencies
+        working-directory: backend
+        run: npm audit --audit-level=high
+
+  approve:
+    if: github.ref == 'refs/heads/dev'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: dev-approval
+    steps:
+      - run: echo "Dev backend deployment approved for ${GITHUB_SHA}"
+
+  deploy:
+    if: github.ref == 'refs/heads/dev'
+    needs: approve
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_DEV_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_DEV_REGION }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.GCP_DEV_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEV_DEPLOYER_SERVICE_ACCOUNT }}
+          create_credentials_file: true
+          export_environment_variables: true
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_DEV_PROJECT_ID }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - name: Prepare targeted GCP deployment
+        env:
+          GCP_TFVARS_JSON: ${{ secrets.GCP_DEV_TFVARS_JSON }}
+          GCP_STATE_BUCKET: ${{ vars.GCP_DEV_TF_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          test -n "$GCP_PROJECT_ID" && test -n "$GCP_REGION"
+          test -n "$GCP_TFVARS_JSON" || { echo "Set GCP_DEV_TFVARS_JSON in the dev environment." >&2; exit 1; }
+          test -n "$GCP_STATE_BUCKET" || { echo "Set GCP_DEV_TF_STATE_BUCKET in the dev environment." >&2; exit 1; }
+          echo "$GCP_TFVARS_JSON" > "$RUNNER_TEMP/gcp.auto.tfvars.json"
+          jq --arg environment dev '.environment=$environment | .object_storage_mode="gcs"' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+          printf 'bucket = "%s"\nprefix = "attendance/dev/gcp"\n' "$GCP_STATE_BUCKET" > "$RUNNER_TEMP/gcp.backend.hcl"
+          terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/gcp.backend.hcl"
+          infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json"
+      - name: Build and publish backend image
+        env:
+          IMAGE_TAG: ${{ github.sha }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          GAR_REPOSITORY="$(terraform -chdir=infra/gcp output -raw artifact_registry_repository)"
+          gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+          API_IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${GAR_REPOSITORY}/attendance-api:${IMAGE_TAG}"
+          docker build -t "$API_IMAGE" backend
+          docker push "$API_IMAGE"
+          jq --arg image "$API_IMAGE" '.api_image=$image | .worker_image=$image' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+      - name: Plan and apply only backend services
+        run: |
+          set -euo pipefail
+          terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" \
+            -target=google_cloud_run_v2_service.api \
+            -target=google_cloud_run_v2_service.worker \
+            -target=google_cloud_run_v2_job.migrate \
+            -target=google_cloudfunctions2_function.sarvam_webhook \
+            -out="$RUNNER_TEMP/backend.tfplan"
+          terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/backend.tfplan" > "$RUNNER_TEMP/backend-plan.json"
+          python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/backend-plan.json" --provider gcp --environment dev
+          terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/backend.tfplan"
+      - name: Run database migrations
+        run: |
+          set -euo pipefail
+          JOB="$(terraform -chdir=infra/gcp output -raw migration_job_name)"
+          gcloud run jobs execute "$JOB" --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --wait
