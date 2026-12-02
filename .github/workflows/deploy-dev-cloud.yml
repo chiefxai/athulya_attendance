@@ -343,8 +343,8 @@ jobs:
           API_GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
           API_SERVICE="$(terraform -chdir=infra/gcp output -raw api_url)"
           curl --fail --silent --show-error --retry 8 --retry-delay 10 "$FRONTEND/" >/dev/null
-          GATEWAY_STATUS="$(curl --silent --show-error --retry 8 --retry-delay 10 --output "$RUNNER_TEMP/api-gateway-health.txt" --write-out "%{http_code}" "$API_GATEWAY/healthz")"
-          echo "API Gateway /healthz HTTP status: $GATEWAY_STATUS"
+          GATEWAY_STATUS="$(curl --silent --show-error --retry 8 --retry-delay 10 --output "$RUNNER_TEMP/api-gateway-health.txt" --write-out "%{http_code}" "$API_GATEWAY/health-check")"
+          echo "API Gateway /health-check HTTP status: $GATEWAY_STATUS"
           cat "$RUNNER_TEMP/api-gateway-health.txt"
           test "$GATEWAY_STATUS" = "200"
           {

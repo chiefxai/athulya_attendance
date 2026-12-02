@@ -19,7 +19,7 @@ x-google-backend:
   path_translation: APPEND_PATH_TO_ADDRESS
   jwt_audience: ${api_backend_url}
 paths:
-  /healthz:
+  /health-check:
     get:
       operationId: apiHealthCheck
       responses:

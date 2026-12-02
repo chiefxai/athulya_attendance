@@ -11,7 +11,7 @@ async function main() {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "32kb" }));
-  app.get("/healthz", (_req, res) => res.json({ status: "ok" }));
+  app.get(["/healthz", "/health-check"], (_req, res) => res.json({ status: "ok" }));
 
   app.post("/api/call-service/internal/worker/tick", async (req, res) => {
     const expected = Buffer.from(String(process.env.EVENTBRIDGE_SCHEDULER_TOKEN || ""));
