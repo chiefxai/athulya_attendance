@@ -65,8 +65,8 @@ jobs:
           jq -n --arg api "$API_GATEWAY_URL" '{"rewrites":[{"source":"/api/:path*","destination":($api + "/api/:path*")}]}' > vercel.json
       - run: npm ci
       - name: Pull Dev preview settings
-        run: npx vercel pull --yes --environment=preview --token="$VERCEL_TOKEN"
+        run: npx vercel@68.1.0 pull --yes --environment=preview --token="$VERCEL_TOKEN"
       - name: Build Vercel preview
-        run: npx vercel build --token="$VERCEL_TOKEN"
+        run: npx vercel@68.1.0 build --token="$VERCEL_TOKEN"
       - name: Deploy Vercel preview
-        run: npx vercel deploy --prebuilt --token="$VERCEL_TOKEN"
+        run: npx vercel@68.1.0 deploy --prebuilt --yes --token="$VERCEL_TOKEN"
