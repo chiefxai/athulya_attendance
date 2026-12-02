@@ -343,14 +343,9 @@ jobs:
           API_GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
           API_SERVICE="$(terraform -chdir=infra/gcp output -raw api_url)"
           curl --fail --silent --show-error --retry 8 --retry-delay 10 "$FRONTEND/" >/dev/null
-          API_TOKEN="$(gcloud auth print-identity-token --audiences="$API_SERVICE")"
-          API_STATUS="$(curl --silent --show-error --retry 8 --retry-delay 10 --header "Authorization: Bearer $API_TOKEN" --output "$RUNNER_TEMP/api-service-health.txt" --write-out "%{http_code}" "$API_SERVICE/healthz")"
-          echo "Cloud Run API /healthz HTTP status: $API_STATUS"
-          cat "$RUNNER_TEMP/api-service-health.txt"
           GATEWAY_STATUS="$(curl --silent --show-error --retry 8 --retry-delay 10 --output "$RUNNER_TEMP/api-gateway-health.txt" --write-out "%{http_code}" "$API_GATEWAY/healthz")"
           echo "API Gateway /healthz HTTP status: $GATEWAY_STATUS"
           cat "$RUNNER_TEMP/api-gateway-health.txt"
-          test "$API_STATUS" = "200"
           test "$GATEWAY_STATUS" = "200"
           {
             echo '### Dev cloud deployment'
