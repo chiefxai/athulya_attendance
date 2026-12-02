@@ -70,7 +70,6 @@ jobs:
       - name: Prepare targeted GCP deployment
         env:
           GCP_TFVARS_JSON: ${{ secrets.GCP_DEV_TFVARS_JSON }}
-          GCP_TFVARS_JSON: ${{ secrets.GCP_DEV_TFVARS_JSON }}
           AWS_TFVARS_JSON: ${{ secrets.AWS_DEV_TFVARS_JSON }}
         run: |
           set -euo pipefail
