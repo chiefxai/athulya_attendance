@@ -1,0 +1,175 @@
+name: Apply Dev infrastructure
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "infra/**"
+      - ".github/workflows/deploy-dev-infra.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: attendance-dev-infrastructure
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - name: Validate Terraform configurations
+        run: |
+          set -euo pipefail
+          terraform fmt -check -diff -recursive infra
+          for dir in infra/gcp infra/aws; do
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate -no-color
+          done
+
+  approve:
+    if: github.ref == 'refs/heads/dev'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: dev-approval
+    steps:
+      - run: echo "Dev infrastructure apply approved for ${GITHUB_SHA}"
+
+  apply:
+    if: github.ref == 'refs/heads/dev'
+    needs: approve
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_DEV_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_DEV_REGION }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_DEV_ACCOUNT_ID }}
+      AWS_REGION: ${{ vars.AWS_DEV_REGION }}
+      GCP_STATE_BUCKET: ${{ vars.GCP_DEV_TF_STATE_BUCKET }}
+      AWS_STATE_BUCKET: ${{ vars.AWS_DEV_TF_STATE_BUCKET }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require output publication token
+        env:
+          GH_ENVIRONMENT_VARIABLES_TOKEN: ${{ secrets.GH_ENVIRONMENT_VARIABLES_TOKEN }}
+        run: test -n "$GH_ENVIRONMENT_VARIABLES_TOKEN" || { echo "Set GH_ENVIRONMENT_VARIABLES_TOKEN in the dev environment." >&2; exit 1; }
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.GCP_DEV_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEV_DEPLOYER_SERVICE_ACCOUNT }}
+          create_credentials_file: true
+          export_environment_variables: true
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_DEV_PROJECT_ID }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEV_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_DEV_REGION }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - name: Prepare Dev Terraform state and inputs
+        env:
+          GCP_TFVARS_JSON: ${{ secrets.GCP_DEV_TFVARS_JSON }}
+          AWS_TFVARS_JSON: ${{ secrets.AWS_DEV_TFVARS_JSON }}
+        run: |
+          set -euo pipefail
+          for value in "$GCP_PROJECT_ID" "$GCP_REGION" "$AWS_ACCOUNT_ID" "$AWS_REGION" "$GCP_STATE_BUCKET" "$AWS_STATE_BUCKET"; do
+            test -n "$value" || { echo "A required Dev project, region, account, or state bucket variable is missing." >&2; exit 1; }
+          done
+          test -n "$GCP_TFVARS_JSON" && test -n "$AWS_TFVARS_JSON" || { echo "Set GCP_DEV_TFVARS_JSON and AWS_DEV_TFVARS_JSON in the dev environment." >&2; exit 1; }
+          echo "$GCP_TFVARS_JSON" > "$RUNNER_TEMP/gcp.auto.tfvars.json"
+          echo "$AWS_TFVARS_JSON" > "$RUNNER_TEMP/aws.auto.tfvars.json"
+          jq --arg environment dev '.environment=$environment | .object_storage_mode="gcs"' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+          jq --arg environment dev '.environment=$environment' "$RUNNER_TEMP/aws.auto.tfvars.json" > "$RUNNER_TEMP/aws.tfvars.json"
+          mv "$RUNNER_TEMP/aws.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
+          printf 'bucket = "%s"\nprefix = "attendance/dev/gcp"\n' "$GCP_STATE_BUCKET" > "$RUNNER_TEMP/gcp.backend.hcl"
+          printf 'bucket = "%s"\nkey = "attendance/dev/aws-eventbridge.tfstate"\nregion = "%s"\nencrypt = true\nuse_lockfile = true\n' "$AWS_STATE_BUCKET" "$AWS_REGION" > "$RUNNER_TEMP/aws.backend.hcl"
+          terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/gcp.backend.hcl"
+          terraform -chdir=infra/aws init -input=false -backend-config="$RUNNER_TEMP/aws.backend.hcl"
+          infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
+      - name: Keep running application image versions
+        run: |
+          set -euo pipefail
+          API_IMAGE="$(gcloud run services describe attendance-dev-api --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format='value(spec.template.spec.containers[0].image)')"
+          WORKER_IMAGE="$(gcloud run services describe attendance-dev-worker --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format='value(spec.template.spec.containers[0].image)')"
+          test -n "$API_IMAGE" && test -n "$WORKER_IMAGE" || { echo "Could not read the live API and worker images; refusing an infrastructure apply that might roll back application code." >&2; exit 1; }
+          jq --arg api "$API_IMAGE" --arg worker "$WORKER_IMAGE" '.api_image=$api | .worker_image=$worker' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+      - name: Apply AWS infrastructure
+        run: |
+          set -euo pipefail
+          API_GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+          jq --arg url "$API_GATEWAY" '.api_gateway_url=$url' "$RUNNER_TEMP/aws.auto.tfvars.json" > "$RUNNER_TEMP/aws.tfvars.json"
+          mv "$RUNNER_TEMP/aws.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
+          infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
+          terraform -chdir=infra/aws plan -input=false -var-file="$RUNNER_TEMP/aws.auto.tfvars.json" -out="$RUNNER_TEMP/aws.tfplan"
+          terraform -chdir=infra/aws show -json "$RUNNER_TEMP/aws.tfplan" > "$RUNNER_TEMP/aws-plan.json"
+          python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/aws-plan.json" --provider aws --environment dev
+          terraform -chdir=infra/aws apply -input=false -auto-approve "$RUNNER_TEMP/aws.tfplan"
+      - name: Apply GCP infrastructure
+        run: |
+          set -euo pipefail
+          SCHEDULE_MANAGER_URL="$(terraform -chdir=infra/aws output -raw schedule_manager_url)"
+          jq --arg url "$SCHEDULE_MANAGER_URL" '.aws_schedule_manager_url=$url' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+          infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
+          terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
+          terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp.tfplan" > "$RUNNER_TEMP/gcp-plan.json"
+          python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-plan.json" --provider gcp --environment dev
+          terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/gcp.tfplan"
+      - name: Capture Dev Terraform outputs
+        run: |
+          set -euo pipefail
+          {
+            echo "GCP_DEV_API_URL=$(terraform -chdir=infra/gcp output -raw api_url)"
+            echo "GCP_DEV_API_GATEWAY_URL=https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+            echo "GCP_DEV_ARTIFACT_REGISTRY_REPOSITORY=$(terraform -chdir=infra/gcp output -raw artifact_registry_repository)"
+            echo "GCP_DEV_RECORDINGS_BUCKET=$(terraform -chdir=infra/gcp output -raw recordings_bucket)"
+            echo "AWS_DEV_SCHEDULE_MANAGER_URL=$(terraform -chdir=infra/aws output -raw schedule_manager_url)"
+            echo "AWS_DEV_WORKER_QUEUE_URL=$(terraform -chdir=infra/aws output -raw worker_queue_url)"
+            echo "AWS_DEV_WORKER_DLQ_URL=$(terraform -chdir=infra/aws output -raw worker_dlq_url)"
+            echo "AWS_DEV_SCHEDULER_DELIVERY_DLQ_URL=$(terraform -chdir=infra/aws output -raw scheduler_delivery_dlq_url)"
+            echo "AWS_DEV_SCHEDULE_DELIVERY_DLQ_URL=$(terraform -chdir=infra/aws output -raw schedule_delivery_dlq_url)"
+            echo "AWS_DEV_EVENT_RULE_ARN=$(terraform -chdir=infra/aws output -raw event_rule_arn)"
+          } >> "$GITHUB_ENV"
+      - name: Publish Terraform outputs to Dev environment
+        uses: actions/github-script@v7
+        env:
+          GH_ENVIRONMENT_VARIABLES_TOKEN: ${{ secrets.GH_ENVIRONMENT_VARIABLES_TOKEN }}
+        with:
+          github-token: ${{ secrets.GH_ENVIRONMENT_VARIABLES_TOKEN }}
+          script: |
+            const names = [
+              "GCP_DEV_API_URL", "GCP_DEV_API_GATEWAY_URL",
+              "GCP_DEV_ARTIFACT_REGISTRY_REPOSITORY", "GCP_DEV_RECORDINGS_BUCKET",
+              "AWS_DEV_SCHEDULE_MANAGER_URL", "AWS_DEV_WORKER_QUEUE_URL",
+              "AWS_DEV_WORKER_DLQ_URL", "AWS_DEV_SCHEDULER_DELIVERY_DLQ_URL",
+              "AWS_DEV_SCHEDULE_DELIVERY_DLQ_URL", "AWS_DEV_EVENT_RULE_ARN",
+            ];
+            const repository_id = context.payload.repository?.id;
+            if (!repository_id) throw new Error("GitHub event did not include the repository ID");
+            for (const name of names) {
+              const value = process.env[name];
+              if (!value) throw new Error(`Terraform did not produce ${name}`);
+              const params = { repository_id, environment_name: "dev", name, value };
+              try {
+                await github.rest.actions.getEnvironmentVariable(params);
+                await github.rest.actions.updateEnvironmentVariable(params);
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                await github.rest.actions.createEnvironmentVariable(params);
+              }
+            }
+      - name: Remove generated Terraform inputs
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/*.tfvars.json "$RUNNER_TEMP"/*.backend.hcl "$RUNNER_TEMP"/*.tfplan
