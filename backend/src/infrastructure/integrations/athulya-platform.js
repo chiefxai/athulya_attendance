@@ -308,6 +308,14 @@ async function resolveAthulyaConnection(repository, organizationId) {
   };
 }
 
+function resolveAttendanceCallerId(callSettings = {}) {
+  return callSettings.defaultFromNumber
+    || callSettings.sarvam?.agentPhoneNumber
+    || process.env.SARVAM_AGENT_PHONE_NUMBER
+    || process.env.CHIEFVOICE_CALLER_ID
+    || "";
+}
+
 function createAthulyaScheduleSyncHandler({ repository, queue }) {
   return async ({ runId, organizationId, filters = {} }) => {
     try {
@@ -319,7 +327,7 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
       });
       const upserted = await repository.upsertAthulyaSchedules(organizationId, records);
       const callSettings = await repository.getOrganizationCallSettings(organizationId);
-      const fromNumber = callSettings.defaultFromNumber || process.env.CHIEFVOICE_CALLER_ID || "";
+      const fromNumber = resolveAttendanceCallerId(callSettings);
       const configuredGrace = Number(callSettings.lateScheduleGraceMinutes ?? process.env.ATHULYA_LATE_SCHEDULE_GRACE_MINUTES ?? 2);
       const lateScheduleGraceMinutes = Number.isInteger(configuredGrace) && configuredGrace >= 0 && configuredGrace <= 30
         ? configuredGrace
@@ -465,4 +473,4 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
   };
 }
 
-module.exports = { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAthulyaSchedules, resolveAthulyaConnection, sourceRecords, caregiverRows, normalizeMatchingScheduleTimes, localScheduleDateTimeToUtc, localDateInTimeZone, latestDueAthulyaSyncSlot, createAthulyaScheduleSyncHandler };
+module.exports = { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAthulyaSchedules, resolveAthulyaConnection, sourceRecords, caregiverRows, normalizeMatchingScheduleTimes, localScheduleDateTimeToUtc, localDateInTimeZone, latestDueAthulyaSyncSlot, resolveAttendanceCallerId, createAthulyaScheduleSyncHandler };

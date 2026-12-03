@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { encryptSecret, decryptSecret, validateBaseUrl, caregiverRows, sourceRecords, fetchAthulyaSchedules } = require("../src/infrastructure/integrations/athulya-platform");
+const { encryptSecret, decryptSecret, validateBaseUrl, caregiverRows, sourceRecords, fetchAthulyaSchedules, resolveAttendanceCallerId } = require("../src/infrastructure/integrations/athulya-platform");
 
 process.env.ATHULYA_CREDENTIALS_ENCRYPTION_KEY = "a".repeat(64);
 
@@ -62,4 +62,20 @@ test("caregiver fields accept arrays and common delimited source strings", () =>
     { id: "c1", name: "Asha", phone: "111", status: null },
     { id: "c2", name: "Bala", phone: "222", status: null },
   ]);
+});
+
+test("attendance sync uses the configured Sarvam agent number when no default caller ID is saved", () => {
+  const previousSarvam = process.env.SARVAM_AGENT_PHONE_NUMBER;
+  const previousChiefVoice = process.env.CHIEFVOICE_CALLER_ID;
+  delete process.env.SARVAM_AGENT_PHONE_NUMBER;
+  delete process.env.CHIEFVOICE_CALLER_ID;
+  try {
+    assert.equal(resolveAttendanceCallerId({ sarvam: { agentPhoneNumber: "+919876543210" } }), "+919876543210");
+    assert.equal(resolveAttendanceCallerId({ defaultFromNumber: "+911111111111", sarvam: { agentPhoneNumber: "+919876543210" } }), "+911111111111");
+  } finally {
+    if (previousSarvam === undefined) delete process.env.SARVAM_AGENT_PHONE_NUMBER;
+    else process.env.SARVAM_AGENT_PHONE_NUMBER = previousSarvam;
+    if (previousChiefVoice === undefined) delete process.env.CHIEFVOICE_CALLER_ID;
+    else process.env.CHIEFVOICE_CALLER_ID = previousChiefVoice;
+  }
 });
