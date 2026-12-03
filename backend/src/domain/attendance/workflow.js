@@ -156,11 +156,19 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       maxConcurrentCalls: capacity.maxConcurrentCalls || 20,
       ttlMinutes: capacity.slotTtlMinutes || 180,
     });
-    if (!reserved) {
+    // Repository adapters return booleans or detail objects. An explicit
+    // structured denial must not be treated as a successful reservation.
+    const slotReserved = reserved === true || reserved?.reserved === true;
+    if (!slotReserved) {
+      const retryAfterMs = Math.max(250, Number(reserved?.retryAfterMs) || capacity.capacityPollMs || 2_000);
+      console.info("[place-call] deferred", {
+        reason: reserved?.reason || "provider_capacity", sessionId, stage, callAttemptId: attempt.id,
+        capacityWaitCount, retryAfterMs,
+      });
       const nextWait = capacityWaitCount + 1;
       await queue.enqueue("place_call", { sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait, consecutiveNoAnswer, technicalFailureRetry }, {
         idempotencyKey: `capacity:${sessionId}:${stage}:${callTargetRole}:${attemptNumber}:${nextWait}`,
-        runAt: new Date(Date.now() + (capacity.capacityPollMs || 2_000)),
+        runAt: new Date(Date.now() + retryAfterMs),
       });
       return;
     }
