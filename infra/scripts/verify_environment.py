@@ -80,9 +80,10 @@ def check(args, run=subprocess.check_output):
     active_project = run(["gcloud", "config", "get-value", "project"], text=True).strip()
     if active_project != args.gcp_project_id:
         fail(f"active GCP project {active_project!r} does not match configured project")
-    caller = json.loads(run(["aws", "sts", "get-caller-identity", "--output", "json"], text=True))
-    if caller.get("Account") != args.aws_account_id:
-        fail("AWS STS account does not match configured environment account")
+    if not args.skip_aws_identity:
+        caller = json.loads(run(["aws", "sts", "get-caller-identity", "--output", "json"], text=True))
+        if caller.get("Account") != args.aws_account_id:
+            fail("AWS STS account does not match configured environment account")
     print(f"Environment isolation verified: {env}")
 
 
@@ -90,6 +91,7 @@ def main():
     parser = argparse.ArgumentParser()
     for key in ("environment", "gcp_project_id", "aws_account_id", "gcp_state_bucket", "gcp_state_prefix", "aws_state_bucket", "aws_state_key", "expected_gcp_state_bucket", "expected_aws_state_bucket", "gcp_tfvars", "aws_tfvars"):
         parser.add_argument("--" + key.replace("_", "-"), required=True)
+    parser.add_argument("--skip-aws-identity", action="store_true", help="Skip checking caller AWS credentials for GCP-only workflows")
     args = parser.parse_args()
     try:
         check(args)
