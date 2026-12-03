@@ -11,6 +11,7 @@ import urllib.request
 import boto3
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
+from botocore.exceptions import ClientError
 
 _access_token = None
 _access_token_expires_at = 0
@@ -57,6 +58,16 @@ def _google_access_token():
     credentials = boto3.Session().get_credentials()
     if credentials is None:
         raise RuntimeError("aws_lambda_role_credentials_unavailable")
+    # Validate the Lambda execution-role credentials directly with AWS before
+    # asking Google STS to replay the signed request. This distinguishes bad or
+    # expired AWS credentials from a malformed WIF subject token without ever
+    # logging credential material or identity details.
+    try:
+        boto3.client("sts", region_name=region).get_caller_identity()
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "unknown")
+        safe_code = re.sub(r"[^A-Za-z0-9_-]", "", code)[:48] or "unknown"
+        raise RuntimeError(f"aws_sts_credentials_check_failed_{safe_code}") from None
     SigV4Auth(credentials.get_frozen_credentials(), "sts", region).add_auth(signed_request)
     subject_token = json.dumps({
         "url": signed_request.url,
