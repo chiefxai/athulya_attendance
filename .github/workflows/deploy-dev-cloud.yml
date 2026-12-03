@@ -1,9 +1,7 @@
 name: Full Dev release and bootstrap
 
 on:
-  push:
-    branches:
-      - dev
+  # Full release/bootstrap is intentionally manual; routine changes use the targeted workflows.
   workflow_dispatch:
 
 permissions:
@@ -57,6 +55,9 @@ jobs:
         run: echo "Dev deployment approved for ${GITHUB_SHA}"
 
   deploy-dev:
+    concurrency:
+      group: attendance-dev-terraform-state
+      cancel-in-progress: false
     if: github.ref == 'refs/heads/dev'
     needs: approve-dev-deployment
     runs-on: ubuntu-latest
@@ -129,7 +130,7 @@ jobs:
           set -euo pipefail
           terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/gcp.backend.hcl"
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
-          terraform -chdir=infra/gcp plan -input=false \
+          terraform -chdir=infra/gcp plan -lock-timeout=10m -input=false \
             -target=google_artifact_registry_repository.images \
             -target=google_service_account.recordings_s3 \
             -target=google_storage_bucket_iam_member.recordings_hmac \
@@ -138,7 +139,7 @@ jobs:
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-gar-plan.json" --provider gcp --environment dev
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-gar-plan.json" --provider gcp --environment dev
-          terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/gcp-gar.tfplan"
+          terraform -chdir=infra/gcp apply -lock-timeout=10m -input=false -auto-approve "$RUNNER_TEMP/gcp-gar.tfplan"
           GAR_REPOSITORY="$(terraform -chdir=infra/gcp output -raw artifact_registry_repository)"
           echo "GAR_REPOSITORY=$GAR_REPOSITORY" >> "$GITHUB_ENV"
       - name: Build and publish immutable images
@@ -163,7 +164,7 @@ jobs:
       - name: Ensure GCP-backed AWS tokens have Secret Manager versions
         run: |
           set -euo pipefail
-          terraform -chdir=infra/gcp plan -input=false \
+          terraform -chdir=infra/gcp plan -lock-timeout=10m -input=false \
             -target=google_secret_manager_secret.aws_api_gateway_key \
             -target=google_secret_manager_secret.aws_schedule_manager_token \
             -target=google_service_account.recordings_s3 \
@@ -171,7 +172,7 @@ jobs:
             -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp-runtime-secrets.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp-runtime-secrets.tfplan" > "$RUNNER_TEMP/gcp-runtime-secrets-plan.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-runtime-secrets-plan.json" --provider gcp --environment dev
-          terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/gcp-runtime-secrets.tfplan"
+          terraform -chdir=infra/gcp apply -lock-timeout=10m -input=false -auto-approve "$RUNNER_TEMP/gcp-runtime-secrets.tfplan"
 
           ensure_secret_version() {
             local secret_name="$1"
@@ -266,7 +267,7 @@ jobs:
           fi
 
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
-          terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
+          terraform -chdir=infra/gcp plan -lock-timeout=10m -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp.tfplan" > "$RUNNER_TEMP/gcp-plan.json"
           TAINTED_ADDRESSES="$(jq -r '.resource_changes[]? | select(.action_reason == "replace_because_tainted") | .address' "$RUNNER_TEMP/gcp-plan.json")"
           if [[ -n "$TAINTED_ADDRESSES" ]]; then
@@ -281,7 +282,7 @@ jobs:
                   ;;
               esac
             done <<< "$TAINTED_ADDRESSES"
-            terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
+            terraform -chdir=infra/gcp plan -lock-timeout=10m -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp.tfplan"
             terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp.tfplan" > "$RUNNER_TEMP/gcp-plan.json"
             REMAINING_TAINTS="$(jq -r '.resource_changes[]? | select(.action_reason == "replace_because_tainted") | .address' "$RUNNER_TEMP/gcp-plan.json")"
             if [[ -n "$REMAINING_TAINTS" ]]; then
@@ -298,7 +299,7 @@ jobs:
           fi
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-plan.json" --provider gcp --environment dev
-          terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/gcp.tfplan"
+          terraform -chdir=infra/gcp apply -lock-timeout=10m -input=false -auto-approve "$RUNNER_TEMP/gcp.tfplan"
           if [[ "$POSTGRES_VM_PREEXISTED" == true && ( "${DATABASE_PASSWORD_SECRET_VERSION_CREATED:-false}" == true || "${REDIS_PASSWORD_SECRET_VERSION_CREATED:-false}" == true ) ]]; then
             echo 'A database credential secret version was added; rebooting the existing Dev database VM to rerun its bootstrap script.'
             gcloud compute instances reset "$POSTGRES_VM" --project "$GCP_PROJECT_ID" --zone "$POSTGRES_ZONE" --quiet
@@ -319,7 +320,7 @@ jobs:
           mv "$RUNNER_TEMP/aws.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           terraform -chdir=infra/aws init -input=false -backend-config="$RUNNER_TEMP/aws.backend.hcl"
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
-          terraform -chdir=infra/aws plan -input=false -var-file="$RUNNER_TEMP/aws.auto.tfvars.json" -out="$RUNNER_TEMP/aws.tfplan"
+          terraform -chdir=infra/aws plan -lock-timeout=10m -input=false -var-file="$RUNNER_TEMP/aws.auto.tfvars.json" -out="$RUNNER_TEMP/aws.tfplan"
           terraform -chdir=infra/aws show -json "$RUNNER_TEMP/aws.tfplan" > "$RUNNER_TEMP/aws-plan.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/aws-plan.json" --provider aws --environment dev
           terraform -chdir=infra/aws show -no-color "$RUNNER_TEMP/aws.tfplan" > "$RUNNER_TEMP/aws-plan.txt"
@@ -330,7 +331,7 @@ jobs:
           fi
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/aws-plan.json" --provider aws --environment dev
-          terraform -chdir=infra/aws apply -input=false -auto-approve "$RUNNER_TEMP/aws.tfplan"
+          terraform -chdir=infra/aws apply -lock-timeout=10m -input=false -auto-approve "$RUNNER_TEMP/aws.tfplan"
       - name: Enable the Dev schedule-sync pipeline
         run: |
           set -euo pipefail
@@ -339,12 +340,12 @@ jobs:
             "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
-          terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp-final.tfplan"
+          terraform -chdir=infra/gcp plan -lock-timeout=10m -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" -out="$RUNNER_TEMP/gcp-final.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/gcp-final.tfplan" > "$RUNNER_TEMP/gcp-final-plan.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-final-plan.json" --provider gcp --environment dev
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-final-plan.json" --provider gcp --environment dev
-          terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/gcp-final.tfplan"
+          terraform -chdir=infra/gcp apply -lock-timeout=10m -input=false -auto-approve "$RUNNER_TEMP/gcp-final.tfplan"
       - name: Install pinned Vercel CLI
         working-directory: frontend
         run: npm install --global "vercel@68.1.0"

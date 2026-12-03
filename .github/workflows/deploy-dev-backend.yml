@@ -5,8 +5,6 @@ on:
     branches: [dev]
     paths:
       - "backend/**"
-      - "infra/gcp/**"
-      - "infra/scripts/**"
       - ".github/workflows/deploy-dev-backend.yml"
   workflow_dispatch:
 
@@ -44,6 +42,9 @@ jobs:
       - run: echo "Dev backend deployment approved for ${GITHUB_SHA}"
 
   deploy:
+    concurrency:
+      group: attendance-dev-terraform-state
+      cancel-in-progress: false
     if: github.ref == 'refs/heads/dev'
     needs: approve
     runs-on: ubuntu-latest
@@ -101,7 +102,7 @@ jobs:
       - name: Plan and apply only backend services
         run: |
           set -euo pipefail
-          terraform -chdir=infra/gcp plan -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" \
+          terraform -chdir=infra/gcp plan -lock-timeout=10m -input=false -var-file="$RUNNER_TEMP/gcp.auto.tfvars.json" \
             -target=google_cloud_run_v2_service.api \
             -target=google_cloud_run_v2_service.worker \
             -target=google_cloud_run_v2_job.migrate \
@@ -109,7 +110,7 @@ jobs:
             -out="$RUNNER_TEMP/backend.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/backend.tfplan" > "$RUNNER_TEMP/backend-plan.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/backend-plan.json" --provider gcp --environment dev
-          terraform -chdir=infra/gcp apply -input=false -auto-approve "$RUNNER_TEMP/backend.tfplan"
+          terraform -chdir=infra/gcp apply -lock-timeout=10m -input=false -auto-approve "$RUNNER_TEMP/backend.tfplan"
       - name: Run database migrations
         run: |
           set -euo pipefail
