@@ -26,4 +26,11 @@ function isNoAnswerFailureCode(code) {
   return NO_ANSWER_FAILURE_CODES.has(normalized);
 }
 
-module.exports = { isNoAnswerFailureCode };
+function isNoAnswerPlacementError(error) {
+  const code = error?.code || error?.failureCode || error?.reason;
+  if (isNoAnswerFailureCode(code)) return true;
+  const message = String(error?.message || "").trim().toLowerCase();
+  return /\b(no answer|not answered|did not answer|unanswered|no pickup|busy)\b/.test(message);
+}
+
+module.exports = { isNoAnswerFailureCode, isNoAnswerPlacementError };

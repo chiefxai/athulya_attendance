@@ -5,7 +5,7 @@ const crypto = require("node:crypto");
 const { normalizeChiefVoiceWebhook, extractChiefVoiceTranscript } = require("../../infrastructure/integrations/chiefvoice-webhook");
 const { normalizeIndianMobile } = require("./phone-number");
 const { processChiefVoiceResult } = require("./chiefvoice-result");
-const { isNoAnswerFailureCode } = require("./call-failure");
+const { isNoAnswerFailureCode, isNoAnswerPlacementError } = require("./call-failure");
 
 function localCallClock(now = new Date(), timeZone = process.env.APP_TIMEZONE || "Asia/Kolkata") {
   const formatter = new Intl.DateTimeFormat("sv-SE", {
@@ -353,6 +353,20 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         });
         error.safeToRetry = true;
         throw error;
+      }
+      if (isNoAnswerPlacementError(error)) {
+        const failure = {
+          code: String(error.code || error.failureCode || error.reason || "no_answer").slice(0, 120),
+        };
+        await repository.markCallNoAnswer(attempt.id, failure);
+        await repository.setStageStatus(sessionId, stage, "retry", {
+          reason: "provider_no_answer", currentCallAttemptId: attempt.id,
+        });
+        await queue.enqueue("process_call_result", { callAttemptId: attempt.id }, {
+          idempotencyKey: `call-result:${attempt.id}`,
+        });
+        error.safeToRetry = true;
+        return;
       }
       // A timeout may mean ChiefVoice accepted the request but its response was
       // lost. Do not blindly redial; mark the placement for reconciliation.

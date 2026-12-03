@@ -87,6 +87,51 @@ test("provider capacity deferrals retry without starting an unreserved call", as
   assert.ok(jobs[0][2].runAt.getTime() >= Date.now() + 4_900);
 });
 
+test("explicit provider no-answer placement failures enter the retry result flow", async (t) => {
+  const previous = process.env.CALL_PROVIDER;
+  process.env.CALL_PROVIDER = "sarvam";
+  t.after(() => previous === undefined ? delete process.env.CALL_PROVIDER : process.env.CALL_PROVIDER = previous);
+  const jobs = [];
+  const statusChanges = [];
+  let noAnswerFailure;
+  let placementFailureMarked = false;
+  const session = {
+    id: "session-no-answer", organizationId: "athulya", sessionStatus: "active",
+    checkInStatus: "scheduled", checkInTask: { id: "task-no-answer" },
+    employee: { name: "Mock Caregiver", phoneNumber: "+916384670687" },
+    patient: { name: "Mock Patient", address: "Chennai" }, activeContext: { checkIn: {} },
+  };
+  const repository = {
+    getAttendanceSession: async () => session,
+    createCallAttempt: async () => ({ id: "attempt-no-answer", shouldPlace: true, status: "scheduled" }),
+    reserveOutboundCallSlot: async () => ({ reserved: true }),
+    markCallPlacing: async () => true,
+    setStageStatus: async (_id, _stage, status, patch) => statusChanges.push({ status, patch }),
+    setSarvamAttemptTargetPhone: async () => {},
+    setSarvamWebhookTokenHash: async () => {},
+    setSarvamAgentVariables: async () => {},
+    getOrganizationCallSettings: async () => ({}),
+    markCallNoAnswer: async (_id, failure) => { noAnswerFailure = failure; },
+    releaseOutboundCallSlot: async () => {},
+    markCallPlacementFailed: async () => { placementFailureMarked = true; },
+  };
+  const handlers = createAttendanceHandlers({
+    repository,
+    queue: { enqueue: async (...job) => jobs.push(job) },
+    chiefvoice: { createOutboundCall: async () => { throw new Error("Caregiver not answered"); } },
+    backend: {},
+  });
+
+  await handlers.place_call({ sessionId: session.id, taskId: "task-no-answer", stage: "check_in", attemptNumber: 1 });
+
+  assert.deepEqual(noAnswerFailure, { code: "no_answer" });
+  assert.equal(placementFailureMarked, false);
+  assert.equal(statusChanges.at(-1).status, "retry");
+  assert.equal(statusChanges.at(-1).patch.reason, "provider_no_answer");
+  assert.equal(jobs[0][0], "process_call_result");
+  assert.equal(jobs[0][1].callAttemptId, "attempt-no-answer");
+});
+
 test("outbound attendance request stays within ChiefVoice's combined context limit", async (t) => {
   const envNames = ["CHIEFVOICE_TEMPLATE_CHECK_IN_LIVE_ID", "CHIEFVOICE_TEMPLATE_CHECK_IN_POST_CALL_ID", "APP_TIMEZONE", "CALL_PROVIDER"];
   const previous = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));

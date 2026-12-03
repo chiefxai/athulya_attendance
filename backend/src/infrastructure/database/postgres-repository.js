@@ -1843,6 +1843,15 @@ class PostgresRepository {
     await this.pool.query("UPDATE attendance_call_attempts SET status='placement_failed',raw_provider_event=$2::jsonb,updated_at=NOW() WHERE id=$1",
       [id, JSON.stringify({ error: String(reason || "Call placement failed") })]);
   }
+  async markCallNoAnswer(id, failure) {
+    await this.pool.query(
+      `UPDATE attendance_call_attempts SET status='no-answer',ended_at=COALESCE(ended_at,NOW()),
+       raw_provider_event=$2::jsonb,updated_at=NOW() WHERE id=$1`,
+      [id, JSON.stringify({ failure: { stage: "call", code: failure.code, retryable: false, attempts: null } })],
+    );
+    await this.releaseOutboundCallSlot(id);
+    await this.releaseProviderDispatchLease(id);
+  }
   async resetCallAttemptForRetry(id) {
     await this.pool.query("UPDATE attendance_call_attempts SET status='scheduled',raw_provider_event=NULL,updated_at=NOW() WHERE id=$1 AND provider_call_id IS NULL", [id]);
   }
