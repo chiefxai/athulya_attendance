@@ -353,7 +353,7 @@ jobs:
         run: |
           set -euo pipefail
           API_GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
-          jq -n --arg api "$API_GATEWAY" '{"rewrites":[{"source":"/api/:path*","destination":($api + "/api/:path*")}]}' > vercel.json
+          jq -n --arg api "$API_GATEWAY" '{"rewrites":[{"source":"/api/:path*","destination":($api + "/api/:path*")}]}' > frontend/vercel.json
           vercel pull --yes --environment=preview
           vercel build
           vercel deploy --prebuilt --yes > "$RUNNER_TEMP/vercel-deploy.log"
