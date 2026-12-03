@@ -7,6 +7,14 @@ const { normalizeIndianMobile } = require("./phone-number");
 const { processChiefVoiceResult } = require("./chiefvoice-result");
 const { isNoAnswerFailureCode } = require("./call-failure");
 
+function localCallClock(now = new Date(), timeZone = process.env.APP_TIMEZONE || "Asia/Kolkata") {
+  const formatter = new Intl.DateTimeFormat("sv-SE", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
+  return { current_local_time: formatter.format(now), time_zone: timeZone };
+}
+
 function classifyCallStatus(status) {
   const value = String(status || "").trim().toLowerCase().replace(/[\s_-]+/g, "");
   if (["completed", "answered", "inprogress"].includes(value)) return "answered";
@@ -198,10 +206,14 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       const expectedStaffName = person.name || person.fullName || "";
       const expectedPatientName = session.patient?.name || "";
       const expectedPatientAddress = session.patient?.address || "";
+      const timeZone = process.env.APP_TIMEZONE || "Asia/Kolkata";
       const callContext = {
         schedule: { start_at: session.scheduledStartAt, end_at: session.scheduledEndAt },
         language: session.language,
+        ...localCallClock(new Date(), timeZone),
         expected_staff_name: expectedStaffName,
+        attendance_stage: stage,
+        call_purpose: callTargetRole === "care_manager" ? "care_manager_escalation" : "attendance_check",
         scheduled_check_in_at: session.scheduledStartAt || "",
         scheduled_check_out_at: session.scheduledEndAt || "",
         attempt_number: String(attemptNumber || 1),
@@ -240,6 +252,8 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         // long live-only instructions in ChiefVoice's combined 12 KB limit.
         schedule: { start_at: session.scheduledStartAt, end_at: session.scheduledEndAt },
         language: session.language,
+        ...localCallClock(new Date(), timeZone),
+        attendance_stage: stage,
         scheduled_check_in_at: session.scheduledStartAt || "",
         scheduled_check_out_at: session.scheduledEndAt || "",
         attempt_number: String(attemptNumber || 1),
@@ -273,16 +287,24 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       callContext.app_live_prompt_instructions = scenarioPrompts.live;
       postCallContext.app_post_call_prompt_instructions = scenarioPrompts.post;
       const provider = process.env.CALL_PROVIDER || "sarvam";
+      const sarvamPostCallContext = Object.fromEntries([
+        "language", "current_local_time", "time_zone", "attendance_stage", "scheduled_check_in_at",
+        "scheduled_check_out_at", "attempt_number", "call_target_role", "consecutive_no_answer",
+        "callback_requested_at", "expected_staff_name", "call_purpose", "care_manager_name",
+        "care_manager_callback", "message", "escalation_message", "app_post_call_prompt_instructions",
+      ].filter((key) => postCallContext[key] != null).map((key) => [key, postCallContext[key]]));
       const callbackToken = crypto.randomBytes(32).toString("base64url");
       if (provider === "sarvam") {
         await repository.setSarvamWebhookTokenHash(attempt.id, crypto.createHash("sha256").update(callbackToken).digest("hex"));
         const agentVariableNames = [
-          "language", "expected_staff_name", "expected_patient_name", "expected_patient_address",
-          "identity_reference_candidates", "identity_reference_instructions", "scheduled_check_in_at",
+          // Never send stored patient identity or address to Sarvam. The agent
+          // collects only what the caregiver says; webhook processing compares
+          // those spoken values with the private schedule record.
+          "language", "expected_staff_name", "scheduled_check_in_at",
           "scheduled_check_out_at", "attempt_number", "call_target_role", "consecutive_no_answer",
           "callback_requested_at", "app_live_prompt_instructions", "app_post_call_prompt_instructions",
-          "call_purpose", "care_manager_name",
-          "message", "escalation_message",
+          "call_purpose", "care_manager_name", "care_manager_callback",
+          "message", "escalation_message", "attendance_stage", "current_local_time", "time_zone",
         ];
         const agentVariables = Object.fromEntries(agentVariableNames
           .filter((key) => callContext[key] != null)
@@ -306,8 +328,8 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         callbackToken,
         webhookBaseUrl: sarvamWebhookBaseUrl,
         context: callContext,
-        postCallContext,
-        postCallWorkflowContext,
+        postCallContext: provider === "sarvam" ? sarvamPostCallContext : postCallContext,
+        postCallWorkflowContext: provider === "sarvam" ? undefined : postCallWorkflowContext,
         templateScenario: selectedScenario,
       });
       const providerCallId = call.attempt_id || call.session_id || call.call_id || call.id;

@@ -46,3 +46,48 @@ test("marks malformed structured results for manual review instead of accepting 
   const event = normalizeSarvamWebhook(payload);
   assert.equal(event.resultInvalid, true);
 });
+
+test("normalizes Sarvam flat output fields to the internal attendance identity contract", () => {
+  const payload = completedPayload();
+  payload.final_agent_variables = {
+    schema_version: "1.0",
+    stage: "check_in",
+    outcome: "arrived",
+    reported_at: "2026-11-30T08:10:00+05:30",
+    callback_at: "",
+    exception_code: "none",
+    summary: "Caregiver arrived.",
+    transcript_summary: "Caregiver stated the patient details.",
+    caregiver_name_matches: "true",
+    patient_name_stated: "Patient name spoken",
+    patient_address_stated: "Locality spoken",
+  };
+  const event = normalizeSarvamWebhook(payload);
+  assert.equal(event.resultInvalid, false);
+  assert.equal(event.postCallResult.identity.caregiver_name_matches, true);
+  assert.equal(event.postCallResult.patient_name_stated, "Patient name spoken");
+  assert.equal(event.postCallResult.patient_address_stated, "Locality spoken");
+  assert.equal(event.postCallResult.callback_at, null);
+  assert.equal(event.postCallResult.exception_code, null);
+});
+
+test("normalizes flat care-manager booleans from Sarvam", () => {
+  const payload = completedPayload();
+  payload.final_agent_variables = {
+    schema_version: "1.0",
+    stage: "check_out",
+    outcome: "notified",
+    escalation_message_delivered: "true",
+    attendance_confirmed: "false",
+    reported_at: "",
+    callback_at: null,
+    exception_code: "no_human_answer",
+    summary: "Manager received the alert.",
+    transcript_summary: "The manager acknowledged the attendance alert.",
+  };
+  const event = normalizeSarvamWebhook(payload);
+  assert.equal(event.resultInvalid, false);
+  assert.equal(event.postCallResult.escalation_message_delivered, true);
+  assert.equal(event.postCallResult.attendance_confirmed, false);
+  assert.equal(event.postCallResult.reported_at, null);
+});

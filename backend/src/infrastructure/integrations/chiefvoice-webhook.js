@@ -300,7 +300,21 @@ function mapChiefVoiceAttendanceResult(result, { stage, session } = {}) {
     if (result.stage !== stage) throw new Error("ChiefVoice result stage does not match the call stage");
     const exceptionCode = result.exception_code;
     if (stage === "check_in") {
-      const identity = result.identity;
+      const suppliedIdentity = result.identity || {};
+      const identity = {
+        ...suppliedIdentity,
+        // Sarvam must not receive stored patient details just to compare them.
+        // It extracts only what the caregiver said; the server compares that
+        // answer with its private schedule record here.
+        patient_name_matches: typeof suppliedIdentity.patient_name_matches === "boolean"
+          ? suppliedIdentity.patient_name_matches
+          : Boolean(comparableText(result.patient_name_stated) && comparableText(session?.patient?.name)
+            && comparableText(result.patient_name_stated) === comparableText(session.patient.name)),
+        patient_address_matches: typeof suppliedIdentity.patient_address_matches === "boolean"
+          ? suppliedIdentity.patient_address_matches
+          : Boolean(comparableText(result.patient_address_stated) && comparableText(session?.patient?.address)
+            && comparableText(result.patient_address_stated) === comparableText(session.patient.address)),
+      };
       const arrived = result.outcome === "arrived";
       const notArrived = result.outcome === "not_arrived";
       return {

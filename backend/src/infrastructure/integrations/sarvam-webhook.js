@@ -30,21 +30,52 @@ function normalizeSarvamWebhook(payload, { eventId } = {}) {
     "reportedDepartureTimeMentioned", "reported_departure_time_mentioned", "requestedCallbackAt", "requested_callback_at",
     "exceptionCode", "exception_code", "arrival_status", "staff_name", "patient_name", "patient_address",
     "expected_arrival_time", "identity_verified", "follow_up_required", "conversation_summary",
+    "patient_name_stated", "patient_address_stated", "caregiver_name_matches",
   ]);
   const result = Object.fromEntries(Object.entries(sourceResult).filter(([key]) => allowedResultFields.has(key)));
+  // Sarvam's builder exposes output variables as flat string/enum fields, while
+  // the app's versioned attendance contract keeps identity checks nested and
+  // boolean. Normalize those fields here so the webhook contract stays stable.
+  const asBoolean = (value) => {
+    if (typeof value === "boolean") return value;
+    if (typeof value !== "string") return undefined;
+    if (value.toLowerCase() === "true") return true;
+    if (value.toLowerCase() === "false") return false;
+    return undefined;
+  };
+  for (const field of ["attendance_confirmed", "escalation_message_delivered", "caregiver_name_matches", "patient_name_matches", "patient_address_matches"]) {
+    if (field in result) result[field] = asBoolean(result[field]);
+  }
+  if (!result.identity && ("patient_name_matches" in result || "patient_address_matches" in result || "caregiver_name_matches" in result)) {
+    result.identity = {
+      ...(asBoolean(result.caregiver_name_matches) === undefined ? {} : { caregiver_name_matches: asBoolean(result.caregiver_name_matches) }),
+      ...(asBoolean(result.patient_name_matches) === undefined ? {} : { patient_name_matches: asBoolean(result.patient_name_matches) }),
+      ...(asBoolean(result.patient_address_matches) === undefined ? {} : { patient_address_matches: asBoolean(result.patient_address_matches) }),
+    };
+  }
+  for (const field of ["reported_at", "callback_at"]) {
+    if (typeof result[field] === "string" && !result[field].trim()) result[field] = null;
+  }
+  if (typeof result.exception_code === "string" && ["", "none", "null"].includes(result.exception_code.trim().toLowerCase())) {
+    result.exception_code = null;
+  }
   let resultInvalid = false;
   if (result.schema_version === "1.0") {
     const validTimestamp = (value) => value === null || (typeof value === "string" && Number.isFinite(Date.parse(value)));
     const validSummary = typeof result.summary === "string" && typeof result.transcript_summary === "string";
-    const validIdentity = result.stage !== "check_in" || (result.identity && typeof result.identity === "object"
-      && !Array.isArray(result.identity)
-      && ["caregiver_name_matches", "patient_name_matches", "patient_address_matches"].every((key) => typeof result.identity[key] === "boolean")
-      && Object.keys(result.identity).every((key) => ["caregiver_name_matches", "patient_name_matches", "patient_address_matches"].includes(key)));
+    const validIdentity = result.stage !== "check_in"
+      || (result.identity && typeof result.identity === "object"
+        && !Array.isArray(result.identity)
+        && ["caregiver_name_matches", "patient_name_matches", "patient_address_matches"].every((key) => typeof result.identity[key] === "boolean")
+        && Object.keys(result.identity).every((key) => ["caregiver_name_matches", "patient_name_matches", "patient_address_matches"].includes(key)))
+      || (typeof result.caregiver_name_matches === "boolean"
+        && (result.patient_name_stated === null || typeof result.patient_name_stated === "string")
+        && (result.patient_address_stated === null || typeof result.patient_address_stated === "string"));
     const attendanceOutcomes = result.stage === "check_in"
       ? ["arrived", "not_arrived", "no_human_answer", "unclear", "wrong_assignment"]
       : ["checked_out", "still_on_duty", "no_human_answer", "unclear", "wrong_assignment"];
     const careManagerOutput = ["check_in", "check_out"].includes(result.stage)
-      && ["attendance_confirmed", "callback_requested", "not_confirmed", "notified", "unable_to_contact", "unclear"].includes(result.outcome)
+      && ["attendance_confirmed", "attendance_not_confirmed", "not_arrived", "still_on_duty", "notified", "unable_to_contact", "unclear"].includes(result.outcome)
       && (result.attendance_confirmed == null || typeof result.attendance_confirmed === "boolean")
       && validTimestamp(result.reported_at) && validTimestamp(result.callback_at)
       && typeof result.summary === "string" && typeof result.transcript_summary === "string";
@@ -64,6 +95,12 @@ function normalizeSarvamWebhook(payload, { eventId } = {}) {
   }
   for (const field of ["identity_verified", "follow_up_required", "employeeNameConfirmed", "employee_name_confirmed", "patientNameConfirmed", "patient_name_confirmed", "addressConfirmed", "address_confirmed", "employeeVerified", "employee_verified", "clientVerified", "client_verified", "reachedPatient", "reached_patient", "dutyComplete", "duty_complete"]) {
     if (result[field] != null && typeof result[field] !== "boolean") throw new Error(`Sarvam webhook ${field} must be a boolean`);
+  }
+  for (const field of ["attendance_confirmed", "escalation_message_delivered"]) {
+    if (result[field] != null && typeof result[field] !== "boolean") throw new Error(`Sarvam webhook ${field} must be a boolean`);
+  }
+  for (const field of ["patient_name_stated", "patient_address_stated"]) {
+    if (result[field] != null && typeof result[field] !== "string") throw new Error(`Sarvam webhook ${field} must be a string or null`);
   }
   const metadata = payload.webhook_config?.metadata;
   const callAttemptId = String(metadata?.call_attempt_id || "").trim();

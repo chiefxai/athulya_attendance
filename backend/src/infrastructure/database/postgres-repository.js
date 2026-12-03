@@ -3,6 +3,17 @@
 const crypto = require("node:crypto");
 
 function json(value) { return typeof value === "string" ? JSON.parse(value) : value; }
+const SARVAM_CALL_CONTEXT_FIELDS = new Set([
+  "language", "expected_staff_name", "scheduled_check_in_at", "scheduled_check_out_at",
+  "attempt_number", "call_target_role", "consecutive_no_answer", "callback_requested_at",
+  "app_live_prompt_instructions", "app_post_call_prompt_instructions", "call_purpose",
+  "care_manager_name", "care_manager_callback", "message", "escalation_message",
+  "attendance_stage", "current_local_time", "time_zone",
+]);
+function safeSarvamCallContext(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => SARVAM_CALL_CONTEXT_FIELDS.has(key)));
+}
 function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object") {
@@ -1679,8 +1690,7 @@ class PostgresRepository {
     );
     if (result.rows.length !== 1) return null;
     const row = result.rows[0];
-    return row.sarvam_agent_variables && typeof row.sarvam_agent_variables === "object"
-      ? row.sarvam_agent_variables : null;
+    return safeSarvamCallContext(row.sarvam_agent_variables);
   }
   async verifySarvamWebhookToken(callAttemptId, tokenHash) {
     const result = await this.pool.query("SELECT id FROM attendance_call_attempts WHERE id=$1 AND sarvam_webhook_token_hash=$2", [callAttemptId, tokenHash]);
