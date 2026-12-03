@@ -50,7 +50,9 @@ def _google_access_token():
     SigV4Auth(credentials.get_frozen_credentials(), "sts", region).add_auth(signed_request)
     subject_token = json.dumps({
         "url": signed_request.url,
-        "method": "POST",
+        # The method is part of the SigV4 request identity; it must match
+        # the exact method that was signed above.
+        "method": signed_request.method,
         "headers": [{"key": key, "value": value} for key, value in signed_request.headers.items()],
     }, separators=(",", ":"))
     exchange = urllib.parse.urlencode({
