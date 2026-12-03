@@ -47,8 +47,14 @@ async function sarvamWebhook(req, res) {
       return res.status(500).json({ error: "Call context unavailable" });
     }
   }
-  const callAttemptId = decodeURIComponent(segments.at(-2) || "");
-  const callbackToken = decodeURIComponent(segments.at(-1) || "");
+  let callAttemptId, callbackToken;
+  try {
+    callAttemptId = decodeURIComponent(segments.at(-2) || "");
+    callbackToken = decodeURIComponent(segments.at(-1) || "");
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    return res.status(404).json({ error: "Not found" });
+  }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(callAttemptId)
     || !/^[A-Za-z0-9_-]{43}$/.test(callbackToken)) return res.status(404).json({ error: "Not found" });
   try {
