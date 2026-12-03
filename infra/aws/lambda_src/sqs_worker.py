@@ -16,7 +16,6 @@ def _dispatch(record):
     api_url = os.environ.get("WORKER_API_URL", "")
     if not api_url:
         raise RuntimeError("worker_bridge_configuration_missing")
-    api_key = get_secret(os.environ.get("API_GATEWAY_KEY_SECRET_ID"))
     scheduler_token = get_secret(os.environ.get("EVENTBRIDGE_SCHEDULER_TOKEN_SECRET_ID"))
     body = json.dumps({
         "eventId": str(event.get("jobId") or event.get("id") or "")[:128],
@@ -28,7 +27,6 @@ def _dispatch(record):
         method="POST",
         headers={
             "content-type": "application/json",
-            "x-api-key": api_key,
             "x-eventbridge-token": f"Bearer {scheduler_token}",
         },
     )
