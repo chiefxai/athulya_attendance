@@ -116,7 +116,8 @@ function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRecord[], 
   if (stages.some(({ status }) => ["calling", "processing", "confirmed", "follow_up"].includes(status))
     || records.some((record) => record.checkInAttemptCount > 0 || record.checkOutAttemptCount > 0)) return "in_progress";
 
-  if (checkInDue && checkOutDue && now > checkOutDue.getTime()) return "attention_required";
+  if (checkOutDue && now > checkOutDue.getTime()) return "attention_required";
+  if (checkInDue && now >= checkInDue.getTime()) return "delayed";
   return "upcoming";
 }
 
