@@ -651,6 +651,15 @@ resource "google_service_account_iam_member" "cloud_tasks_token_creator" {
   depends_on         = [google_project_service.required]
 }
 
+# Cloud Tasks validates the OIDC service account against the principal creating
+# each task. The worker creates tasks using its own runtime identity, so grant
+# actAs only on that same worker service account.
+resource "google_service_account_iam_member" "worker_can_attach_task_identity" {
+  service_account_id = google_service_account.worker.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${google_service_account.worker.email}"
+}
+
 resource "google_storage_bucket_iam_member" "recordings_hmac" {
   count  = var.object_storage_mode == "s3_compatible" ? 1 : 0
   bucket = google_storage_bucket.recordings.name
