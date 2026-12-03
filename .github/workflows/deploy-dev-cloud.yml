@@ -1,6 +1,9 @@
 name: Full Dev release and bootstrap
 
 on:
+  push:
+    branches:
+      - dev
   workflow_dispatch:
 
 permissions:
