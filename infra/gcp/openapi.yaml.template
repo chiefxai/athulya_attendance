@@ -56,8 +56,6 @@ paths:
   /api/call-service/internal/worker/tick:
     post:
       operationId: wakeAttendanceWorker
-      security:
-        - scheduler_key: []
       parameters:
         - name: x-eventbridge-token
           in: header
