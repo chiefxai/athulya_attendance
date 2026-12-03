@@ -76,6 +76,7 @@ export function StatusChip({ status, compact = false }: { status: string; compac
     "attention required": "Review",
     "needs review": "Review",
     "call not placed": "Not placed",
+    "call scheduled": "Scheduled",
     "not placed": "Not placed",
     "not answered": "No answer",
     "no answer": "No answer",
@@ -93,10 +94,10 @@ export function StatusChip({ status, compact = false }: { status: string; compac
     "pending check in": "Pending check-in",
     "missing check out": "Missing check-out",
   };
-  const label = compact ? compactLabels[normalized] || normalized : ["not placed", "call not placed"].includes(normalized) ? "Call Not Placed" : normalized === "not answered" ? "Not Answered" : normalized === "unresolved" ? "Needs manual follow-up" : normalized === "check in" ? "Check-in" : normalized === "check out" ? "Check-out" : normalized;
+  const label = compact ? compactLabels[normalized] || normalized : ["not placed", "call not placed"].includes(normalized) ? "Call Not Placed" : normalized === "call scheduled" ? "Call Scheduled" : normalized === "not answered" ? "Not Answered" : normalized === "unresolved" ? "Needs manual follow-up" : normalized === "check in" ? "Check-in" : normalized === "check out" ? "Check-out" : normalized;
   const color = ["verified", "confirmed", "completed", "checked in", "active", "synced", "delivered", "check in", "check out"].includes(normalized) ? "success"
     : ["not placed", "not answered", "no answer", "call not placed", "missed", "needs review", "attention required", "critical", "failed", "exception", "unreachable", "retry", "retry scheduled", "unresolved", "missing check out"].includes(normalized) ? "error"
-      : ["delayed", "late", "retrying", "retry scheduled", "escalated", "pending", "pending check in", "queued", "in progress", "calling", "processing", "high"].includes(normalized) ? "warning" : "default";
+      : ["delayed", "late", "retrying", "retry scheduled", "call scheduled", "escalated", "pending", "pending check in", "queued", "in progress", "calling", "processing", "high"].includes(normalized) ? "warning" : "default";
   const escalationColors = normalized === "retry" || normalized === "retry scheduled" || normalized === "unresolved"
     ? { bgcolor: "#DC2626", color: "#fff", "&.MuiChip-filled": { bgcolor: "#DC2626" } }
     : normalized === "escalated" ? { bgcolor: "#F59E0B", color: "#1f2937", "&.MuiChip-filled": { bgcolor: "#F59E0B" } } : {};

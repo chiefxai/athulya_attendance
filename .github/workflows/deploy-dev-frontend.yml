@@ -133,17 +133,4 @@ jobs:
       - name: Build Vercel preview
         run: npx vercel@68.1.0 build --token="$VERCEL_TOKEN"
       - name: Deploy approved Dev frontend
-        run: |
-          set -euo pipefail
-          npx vercel@68.1.0 deploy --prebuilt --yes --token="$VERCEL_TOKEN" 2>&1 | tee "$RUNNER_TEMP/vercel-dev-deploy.log"
-          inspect_url="$(grep -Eo 'https://vercel.com/[^[:space:]]+' "$RUNNER_TEMP/vercel-dev-deploy.log" | head -n 1)"
-          inspect_id="${inspect_url##*/}"
-          deployment_id="dpl_$inspect_id"
-          test "$deployment_id" != "dpl_" || { echo "Could not read the Dev deployment ID." >&2; exit 1; }
-          curl --fail-with-body --silent --show-error \
-            --request POST \
-            --url "https://api.vercel.com/v2/deployments/$deployment_id/aliases?teamId=$VERCEL_ORG_ID" \
-            --header "Authorization: Bearer $VERCEL_TOKEN" \
-            --header "Content-Type: application/json" \
-            --data '{"alias":"dev.calls.elvoryx.in"}' |
-            jq -r '"Assigned Dev alias: " + .alias'
+        run: npx vercel@68.1.0 deploy --prebuilt --yes --token="$VERCEL_TOKEN"

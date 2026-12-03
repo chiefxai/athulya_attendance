@@ -288,7 +288,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDa
       const wasNotPlaced = recordOverdue && attemptCount === 0 && stageStatus.status === "scheduled";
       let displayStatus = stageStatus.status;
       if (stageStatus.status === "confirmed") displayStatus = stageName;
-      else if (stageStatus.status === "scheduled") displayStatus = wasNotPlaced ? "call not placed" : "upcoming";
+      else if (stageStatus.status === "scheduled") displayStatus = wasNotPlaced ? "call not placed" : attemptCount > 0 ? "call scheduled" : "upcoming";
       else if (employeeRequestedDelay) displayStatus = "delayed";
       else if (stageStatus.status === "retry") displayStatus = "retry";
       else if (stageStatus.status === "escalated") displayStatus = "escalated";
