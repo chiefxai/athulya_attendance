@@ -60,6 +60,14 @@ resource "google_secret_manager_secret_iam_member" "mock_platform_api_key" {
   member    = "serviceAccount:${google_service_account.api.email}"
 }
 
+resource "google_secret_manager_secret_iam_member" "mock_platform_api_key_worker" {
+  count     = var.environment == "dev" ? 1 : 0
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.worker.email}"
+}
+
 variable "project_id" { type = string }
 variable "aws_account_id" {
   type        = string
@@ -1205,6 +1213,25 @@ resource "google_cloud_run_v2_service" "worker" {
         name  = "AWS_SCHEDULE_MANAGER_URL"
         value = var.aws_schedule_manager_url
       }
+      dynamic "env" {
+        for_each = var.environment == "dev" ? [1] : []
+        content {
+          name  = "MOCK_PLATFORM_UPSTREAM_URL"
+          value = "http://localhost:4000"
+        }
+      }
+      dynamic "env" {
+        for_each = var.environment == "dev" ? [1] : []
+        content {
+          name = "ATHULYA_MOCK_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
       env {
         name  = "OBJECT_STORAGE_MODE"
         value = var.object_storage_mode
@@ -1315,6 +1342,34 @@ resource "google_cloud_run_v2_service" "worker" {
       }
       resources { limits = { cpu = "1", memory = "1Gi" } }
     }
+    dynamic "containers" {
+      for_each = var.environment == "dev" ? [1] : []
+      content {
+        name    = "mock-athulya"
+        image   = var.api_image
+        command = ["node", "src/mock-platform/server.js"]
+        env {
+          name  = "PORT"
+          value = "4000"
+        }
+        env {
+          name = "ATHULYA_MOCK_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+              version = "latest"
+            }
+          }
+        }
+        startup_probe {
+          tcp_socket { port = 4000 }
+          period_seconds    = 5
+          timeout_seconds   = 2
+          failure_threshold = 12
+        }
+        resources { limits = { cpu = "0.5", memory = "256Mi" } }
+      }
+    }
     vpc_access {
       egress = "PRIVATE_RANGES_ONLY"
       network_interfaces {
@@ -1330,8 +1385,11 @@ resource "google_cloud_run_v2_service" "worker" {
     google_storage_bucket_iam_member.recordings_gcs_runtime,
     google_secret_manager_secret_iam_member.api_secrets,
     google_secret_manager_secret_iam_member.worker_secrets,
+    google_secret_manager_secret_iam_member.mock_platform_api_key_worker,
     google_secret_manager_secret_version.recordings_access_key,
     google_secret_manager_secret_version.recordings_secret_key,
+    google_secret_manager_secret_iam_member.mock_platform_api_key,
+    google_secret_manager_secret_version.mock_platform_api_key,
   ]
 }
 
