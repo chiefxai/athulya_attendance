@@ -346,14 +346,13 @@ jobs:
         working-directory: frontend
         run: npm install --global "vercel@68.1.0"
       - name: Build and publish Dev preview to Vercel
-        working-directory: frontend
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
         run: |
           set -euo pipefail
-          API_GATEWAY="https://$(terraform -chdir=../infra/gcp output -raw api_gateway_url)"
+          API_GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
           jq -n --arg api "$API_GATEWAY" '{"rewrites":[{"source":"/api/:path*","destination":($api + "/api/:path*")}]}' > vercel.json
           vercel pull --yes --environment=preview
           vercel build
@@ -369,7 +368,6 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Remove pulled Vercel environment files
         if: always()
-        working-directory: frontend
         run: rm -f .vercel/.env.*.local
       - name: Verify Dev frontend and API Gateway health
         run: |
