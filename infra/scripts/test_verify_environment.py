@@ -1,3 +1,4 @@
+
 import json
 import tempfile
 import unittest
@@ -34,6 +35,7 @@ class EnvironmentCheckTests(unittest.TestCase):
         }))
         self.args = Namespace(
             environment="dev", gcp_project_id="dev-project", aws_account_id="111122223333",
+            skip_aws_identity=False,
             gcp_state_bucket="attendance-dev-gcp-state", gcp_state_prefix="attendance/dev/gcp",
             aws_state_bucket="attendance-dev-aws-state", aws_state_key="attendance/dev/aws-eventbridge.tfstate",
             expected_gcp_state_bucket="attendance-dev-gcp-state", expected_aws_state_bucket="attendance-dev-aws-state",
