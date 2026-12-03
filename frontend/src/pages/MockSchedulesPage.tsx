@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Grid, IconButton, MenuItem, Radio, RadioGroup, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
@@ -7,7 +7,7 @@ import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
-import { createMockAthulyaSchedule, deleteMockAthulyaSchedule, fetchAthulyaSyncRuns, fetchMockAthulyaSchedules, startAthulyaSync, updateMockAthulyaSchedule, type MockAthulyaSchedule } from "../api/client";
+import { createMockAthulyaSchedule, deleteMockAthulyaSchedule, fetchAthulyaSyncRuns, fetchMockAthulyaSchedules, fetchServerClock, serverNow, startAthulyaSync, updateMockAthulyaSchedule, type MockAthulyaSchedule } from "../api/client";
 import { MetricCard, PageHeader, OperationsTable } from "../components/OperationsUI";
 import { formatAppDateTime } from "../utils/dateTime";
 
@@ -15,9 +15,9 @@ function todayIndia(value = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(value);
 }
 
-function defaultScheduleTimes() {
-  const start = new Date(Date.now() + 60_000);
-  const end = new Date(Date.now() + 5 * 60_000);
+function defaultScheduleTimes(now = new Date()) {
+  const start = new Date(now.getTime() + 60_000);
+  const end = new Date(now.getTime() + 5 * 60_000);
   const dateInIndia = (value: Date) => {
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(value);
     const part = (type: string) => parts.find((entry) => entry.type === type)?.value || "";
@@ -36,15 +36,15 @@ function defaultScheduleTimes() {
   return { schedule_date: startDate, start_time: timeInIndia(start), end_time: timeInIndia(end) };
 }
 
-const emptySchedule = (): Partial<MockAthulyaSchedule> => ({
-  ...defaultScheduleTimes(),
+const emptySchedule = (now = new Date()): Partial<MockAthulyaSchedule> => ({
+  ...defaultScheduleTimes(now),
   client_name: "Mock Patient", patient_id: "MOCK-PATIENT-001", patient_uhid: "MOCK-UHID-001",
   patient_address: "1 Test Street, Chennai, Tamil Nadu, India",
   care_manager_id: "MOCK-CM-001", care_manager_name: "Mock Care Manager", care_manager_phone: "+919999900001",
   service_name: "Mock Home Care Visit", branch: "Mock Chennai Branch",
   schedule_status: "Scheduled", caregiver_schedule_status: "Assigned",
-  caregiver_ids: "MOCK-CAREGIVER-SAM-JOSE", caregiver_names: "Sam Jose",
-  caregiver_phones: "+918939479296", vendor_company: "ATHULYA",
+  caregiver_ids: "MOCK-CAREGIVER-001", caregiver_names: "Mock Caregiver",
+  caregiver_phones: "+916384670687", vendor_company: "ATHULYA",
 });
 
 type CaregiverTemplate = "sam_jose" | "mock" | "manual";
@@ -90,17 +90,21 @@ function normalizeMobileList(value: string): string | null {
 
 export function MockSchedulesPage() {
   const queryClient = useQueryClient();
-  const [date, setDate] = useState(todayIndia());
+  const [date, setDate] = useState("");
   const [editing, setEditing] = useState<Partial<MockAthulyaSchedule> | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState<Partial<MockAthulyaSchedule>>(emptySchedule());
-  const [caregiverTemplate, setCaregiverTemplate] = useState<CaregiverTemplate>("sam_jose");
+  const [caregiverTemplate, setCaregiverTemplate] = useState<CaregiverTemplate>("mock");
   const [error, setError] = useState("");
   const [quickScheduleCreated, setQuickScheduleCreated] = useState(false);
   const [fixturePage, setFixturePage] = useState(0);
   const [fixtureRowsPerPage, setFixtureRowsPerPage] = useState(10);
   const [syncPage, setSyncPage] = useState(0);
   const [syncRowsPerPage, setSyncRowsPerPage] = useState(5);
+  const serverClock = useQuery({ queryKey: ["server-clock"], queryFn: fetchServerClock, refetchInterval: 30_000, retry: 2 });
+  useEffect(() => {
+    if (!date && serverClock.data) setDate(todayIndia(serverNow(serverClock.data)));
+  }, [date, serverClock.data]);
   const phoneErrors = {
     care_manager_phone: form.care_manager_phone && !normalizeIndianMobile(form.care_manager_phone) ? "Enter a valid 10-digit Indian mobile number, optionally prefixed with 91 or +91." : "",
     caregiver_phones: form.caregiver_phones && normalizeMobileList(form.caregiver_phones) === null ? "Enter valid Indian mobile numbers separated by commas." : "",
@@ -115,7 +119,8 @@ export function MockSchedulesPage() {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)) return "Enter a valid date, start time, and end time.";
     if (start >= end) return "Start time must be earlier than end time.";
     const scheduledStart = new Date(`${date}T${start}:00+05:30`);
-    if (scheduledStart.getTime() <= Date.now()) return "Schedule start must be in the future. Choose a future date or time.";
+    if (!serverClock.data) return serverClock.isError ? "Unable to sync with the server clock. Retry before saving." : "Syncing with the server clock…";
+    if (scheduledStart.getTime() <= serverNow(serverClock.data).getTime()) return "Schedule start must be in the future. Choose a future date or time.";
     return "";
   })();
   const schedules = useQuery({ queryKey: ["mock-athulya-schedules"], queryFn: fetchMockAthulyaSchedules, refetchInterval: 5000 });
@@ -129,6 +134,14 @@ export function MockSchedulesPage() {
   const saveMutation = useMutation({
     mutationFn: async () => {
       const payload = { ...form, care_manager_phone: normalizedCareManagerPhone || "", caregiver_phones: normalizedCaregiverPhones || "", schedule_status: form.schedule_status || "Scheduled" };
+      if (!editing) {
+        const clock = await fetchServerClock();
+        const date = String(payload.schedule_date || "");
+        const start = String(payload.start_time || "").slice(0, 5);
+        if (new Date(`${date}T${start}:00+05:30`).getTime() <= serverNow(clock).getTime()) {
+          throw new Error("Schedule start must be in the future according to the server clock.");
+        }
+      }
       return editing?.schedule_id
         ? updateMockAthulyaSchedule(editing.schedule_id, payload)
         : createMockAthulyaSchedule(payload);
@@ -137,7 +150,11 @@ export function MockSchedulesPage() {
     onError: (e: any) => setError(e?.response?.data?.message || e?.response?.data?.error || e.message || "Unable to save schedule"),
   });
   const quickScheduleMutation = useMutation({
-    mutationFn: () => createMockAthulyaSchedule({ ...emptySchedule(), ...defaultScheduleTimes(), schedule_status: "Scheduled" }),
+    mutationFn: async () => {
+      const clock = await fetchServerClock();
+      const now = serverNow(clock);
+      return createMockAthulyaSchedule({ ...emptySchedule(now), ...defaultScheduleTimes(now), ...caregiverTemplates.mock, schedule_status: "Scheduled" });
+    },
     onSuccess: async () => { setError(""); setQuickScheduleCreated(true); await refresh(); },
     onError: (e: any) => setError(e?.response?.data?.message || e?.response?.data?.error || e.message || "Unable to create quick test schedule"),
   });
@@ -165,7 +182,7 @@ export function MockSchedulesPage() {
     completed: rows.filter((row) => row.schedule_status.toLowerCase() === "completed").length,
   }), [rows]);
 
-  const openCreate = () => { setEditing(null); setCaregiverTemplate("sam_jose"); setForm(emptySchedule()); setDialogOpen(true); setError(""); };
+  const openCreate = () => { setEditing(null); setCaregiverTemplate("mock"); setForm(emptySchedule(serverClock.data ? serverNow(serverClock.data) : new Date())); setDialogOpen(true); setError(""); };
   const openEdit = (row: MockAthulyaSchedule) => { setEditing(row); setCaregiverTemplate("manual"); setForm({ ...row }); setDialogOpen(true); setError(""); };
   const setField = (key: keyof MockAthulyaSchedule, value: string) => {
     if (key === "caregiver_ids" || key === "caregiver_names" || key === "caregiver_phones") setCaregiverTemplate("manual");
@@ -185,10 +202,11 @@ export function MockSchedulesPage() {
     <Stack spacing={3}>
       <PageHeader eyebrow="DEVELOPMENT / TEST DATA" title="Mock Athulya schedules" description="Manage isolated schedule fixtures and verify integration behavior without changing live data." />
       <Alert severity="info">
-        Mock schedules are isolated test data. New schedules default to <b>Scheduled</b> so you can test call scheduling. Use <b>Completed</b> when you want to import the schedule without placing outbound calls.
+        Mock schedules are isolated test data. New schedules default to <b>Mock Caregiver</b> and <b>Scheduled</b>. The schedule clock syncs with the server and database; the quick test uses +1 minute for check-in and +5 minutes for checkout. Use <b>Completed</b> when you want to import the schedule without placing outbound calls.
       </Alert>
+      {serverClock.data && <Typography variant="caption" color="text.secondary">Server clock synced · {formatAppDateTime(serverNow(serverClock.data))} {serverClock.data.timeZone} · server/database difference {Math.round(new Date(serverClock.data.databaseTime).getTime() - new Date(serverClock.data.serverTime).getTime())} ms</Typography>}
       {error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
-      {quickScheduleCreated && <Alert severity="success" onClose={() => setQuickScheduleCreated(false)}>Sam Jose test schedule created. Check-in is set for about 1 minute from now and check-out for about 5 minutes from now.</Alert>}
+      {quickScheduleCreated && <Alert severity="success" onClose={() => setQuickScheduleCreated(false)}>Mock Caregiver test schedule created. Check-in is set for about 1 minute from server time and check-out for about 5 minutes from server time.</Alert>}
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, sm: 4 }}><MetricCard label="Mock schedules" value={String(metrics.total)} icon={<AddRoundedIcon />} /></Grid>
         <Grid size={{ xs: 12, sm: 4 }}><MetricCard label="With caregiver" value={String(metrics.assigned)} icon={<EditRoundedIcon />} /></Grid>

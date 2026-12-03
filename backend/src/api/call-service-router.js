@@ -93,6 +93,19 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     return req.orgId;
   };
 
+  router.get("/server-time", async (_req, res, next) => {
+    try {
+      const databaseTime = await queue.getDatabaseTime();
+      const serverTime = new Date();
+      res.set("Cache-Control", "no-store");
+      return res.json({
+        serverTime: serverTime.toISOString(),
+        databaseTime: databaseTime.toISOString(),
+        timeZone: process.env.APP_TIMEZONE || "Asia/Kolkata",
+      });
+    } catch (error) { return next(error); }
+  });
+
   router.post("/internal/tasks/place-call", async (req, res) => {
     const expected = Buffer.from(String(process.env.CALL_TASK_SHARED_SECRET || ""));
     const supplied = Buffer.from(String(req.get("x-call-task-token") || ""));

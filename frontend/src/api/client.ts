@@ -7,6 +7,34 @@ export const api = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
+export interface ServerClock {
+  serverTime: string;
+  databaseTime: string;
+  timeZone: string;
+  offsetMs: number;
+  measuredAtClientMs: number;
+}
+
+export async function fetchServerClock(): Promise<ServerClock> {
+  const requestStartedAt = Date.now();
+  const response = await api.get<{ serverTime: string; databaseTime: string; timeZone: string }>("/server-time", {
+    headers: { "Cache-Control": "no-cache" },
+  });
+  const responseReceivedAt = Date.now();
+  const serverMs = new Date(response.data.databaseTime || response.data.serverTime).getTime();
+  if (!Number.isFinite(serverMs)) throw new Error("The server returned an invalid clock timestamp.");
+  const measuredAtClientMs = requestStartedAt + (responseReceivedAt - requestStartedAt) / 2;
+  return {
+    ...response.data,
+    offsetMs: serverMs - measuredAtClientMs,
+    measuredAtClientMs,
+  };
+}
+
+export function serverNow(clock: ServerClock) {
+  return new Date(Date.now() + clock.offsetMs);
+}
+
 
 api.interceptors.response.use(
   (response) => response,

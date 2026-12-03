@@ -5,6 +5,13 @@ function backoffMilliseconds(attemptNumber, { initialMs = 5 * 60_000, multiplier
   return Math.min(maxMs, Math.round(initialMs * Math.pow(multiplier, exponent)));
 }
 
+async function isMoreThanOneMinuteInFuture(client, runAt) {
+  const result = await client.query(
+    "SELECT $1::timestamptz > NOW() + INTERVAL '60 seconds' AS is_future", [runAt],
+  );
+  return result.rows?.[0]?.is_future === true;
+}
+
 class PostgresJobQueue {
   constructor(pool, { leaseMs = 60_000, defaultMaxAttempts = 8, retry = {} } = {}) {
     if (!pool?.connect) throw new Error("A PostgreSQL pool with connect() is required");
@@ -12,6 +19,13 @@ class PostgresJobQueue {
     this.leaseMs = leaseMs;
     this.defaultMaxAttempts = defaultMaxAttempts;
     this.retry = retry;
+  }
+
+  async getDatabaseTime() {
+    const result = await this.pool.query("SELECT NOW() AS database_time");
+    const value = result.rows?.[0]?.database_time;
+    if (!value) throw new Error("Database clock query returned no timestamp");
+    return new Date(value);
   }
 
   async transaction(operation) {
@@ -44,7 +58,7 @@ class PostgresJobQueue {
       [jobType, JSON.stringify(payload || {}), idempotencyKey, runAt, maxAttempts, skipIfPast],
     );
     const job = result.rows[0];
-    const shouldSchedule = job.status === "queued" && new Date(job.run_at).getTime() > Date.now() + 60_000;
+    const shouldSchedule = job.status === "queued" && await isMoreThanOneMinuteInFuture(client, job.run_at);
     if (shouldSchedule) {
       await client.query(
         `INSERT INTO attendance_schedule_outbox(job_id, action, run_at, status, available_at)
@@ -71,7 +85,7 @@ class PostgresJobQueue {
       );
       if (!result.rowCount) return false;
       const { id, run_at: scheduledAt } = result.rows[0];
-      if (new Date(scheduledAt).getTime() > Date.now() + 60_000) {
+      if (await isMoreThanOneMinuteInFuture(client, scheduledAt)) {
         await client.query(
           `INSERT INTO attendance_schedule_outbox(job_id,action,run_at,status,available_at)
            VALUES($1,'upsert',$2,'pending',NOW())
@@ -184,7 +198,7 @@ class PostgresJobQueue {
       );
       if (!result.rowCount) throw new Error(`Job ${job.id} is no longer leased by ${workerId}`);
       const updated = result.rows[0];
-      if (updated.status === "queued" && new Date(updated.run_at).getTime() > Date.now() + 60_000) {
+      if (updated.status === "queued" && await isMoreThanOneMinuteInFuture(client, updated.run_at)) {
         await client.query(
           `INSERT INTO attendance_schedule_outbox(job_id,action,run_at,status,available_at)
            VALUES($1,'upsert',$2,'pending',NOW())

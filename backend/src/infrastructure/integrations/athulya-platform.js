@@ -399,7 +399,7 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
             const stageTask = stage === "check_in" ? result.session.checkInTask : result.session.checkOutTask;
             if (!stageTask || stageTask.status !== "scheduled") continue;
             const runAt = new Date(stage === "check_in" ? result.session.scheduledStartAt : result.session.scheduledEndAt);
-            const now = new Date();
+            const now = queue.getDatabaseTime ? await queue.getDatabaseTime() : new Date();
             const lateByMs = now.getTime() - runAt.getTime();
             const withinLateGrace = lateByMs > 0 && lateByMs <= lateScheduleGraceMinutes * 60_000;
             if (lateByMs > lateScheduleGraceMinutes * 60_000) {

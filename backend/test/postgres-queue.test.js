@@ -3,6 +3,18 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { PostgresJobQueue } = require("../src/infrastructure/database/postgres-queue");
 
+test("database time is read from PostgreSQL as the authoritative queue clock", async () => {
+  const databaseTime = new Date("2026-12-03T14:00:00.000Z");
+  let query;
+  const pool = {
+    connect: async () => ({ query: async () => ({}), release() {} }),
+    query: async (...args) => { query = args; return { rows: [{ database_time: databaseTime }] }; },
+  };
+  const queue = new PostgresJobQueue(pool);
+  assert.equal((await queue.getDatabaseTime()).toISOString(), databaseTime.toISOString());
+  assert.match(query[0], /SELECT NOW\(\) AS database_time/);
+});
+
 test("permanent ChiefVoice template failures mark the job dead without retry", async () => {
   let args;
   const statements = [];
@@ -13,6 +25,7 @@ test("permanent ChiefVoice template failures mark the job dead without retry", a
         args = values;
         return { rowCount: 1, rows: [{ id: "job-1", run_at: new Date(Date.now() + 30_000), status: "dead" }] };
       }
+      if (String(values[0]).includes("is_future")) return { rowCount: 1, rows: [{ is_future: false }] };
       return { rowCount: 1, rows: [] };
     }, release() {} }),
     query: async (...values) => { statements.push(values); return { rowCount: 1, rows: [] }; },
@@ -33,7 +46,9 @@ test("future jobs commit a matching EventBridge schedule intent in the same tran
   const pool = {
     connect: async () => ({ query: async (...args) => {
       calls.push(args);
-      return String(args[0]).includes("INSERT INTO attendance_jobs") ? { rows: [job] } : { rows: [], rowCount: 1 };
+      if (String(args[0]).includes("INSERT INTO attendance_jobs")) return { rows: [job] };
+      if (String(args[0]).includes("is_future")) return { rows: [{ is_future: true }] };
+      return { rows: [], rowCount: 1 };
     }, release() {} }),
     query: async (...args) => { calls.push(args); return { rows: [], rowCount: 1 }; },
   };
