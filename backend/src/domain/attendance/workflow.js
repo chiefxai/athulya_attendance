@@ -292,8 +292,14 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       const callSettings = await repository.getOrganizationCallSettings(session.organizationId);
       const callPrompts = require("./call-prompts").normalizeCallPrompts(callSettings.callPrompts);
       const scenarioPrompts = callPrompts[selectedScenario];
-      callContext.app_live_prompt_instructions = scenarioPrompts.live;
-      postCallContext.app_post_call_prompt_instructions = scenarioPrompts.post;
+      callContext.app_live_prompt_instructions = [
+        scenarioPrompts.live,
+        callTargetRole === "care_manager" ? callContext.care_manager_attendance_confirmation_instructions : "",
+      ].filter(Boolean).join("\n\n");
+      postCallContext.app_post_call_prompt_instructions = [
+        scenarioPrompts.post,
+        callTargetRole === "care_manager" ? callContext.care_manager_callback_instructions : "",
+      ].filter(Boolean).join("\n\n");
       const provider = process.env.CALL_PROVIDER || "sarvam";
       const sarvamPostCallContext = Object.fromEntries([
         "language", "current_local_time", "time_zone", "attendance_stage", "scheduled_check_in_at",
