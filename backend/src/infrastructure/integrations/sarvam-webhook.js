@@ -1,6 +1,6 @@
 "use strict";
 
-function normalizeSarvamWebhook(payload, { eventId } = {}) {
+function normalizeSarvamWebhook(payload, { eventId, routeAttemptId } = {}) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Sarvam webhook body must be a JSON object");
   const attemptId = String(payload.attempt_id || "").trim();
   const status = String(payload.status || "").trim().toLowerCase();
@@ -103,7 +103,9 @@ function normalizeSarvamWebhook(payload, { eventId } = {}) {
     if (result[field] != null && typeof result[field] !== "string") throw new Error(`Sarvam webhook ${field} must be a string or null`);
   }
   const metadata = payload.webhook_config?.metadata;
-  const callAttemptId = String(metadata?.call_attempt_id || "").trim();
+  const echoedAttemptId = String(metadata?.call_attempt_id || "").trim();
+  if (routeAttemptId && echoedAttemptId && echoedAttemptId !== routeAttemptId) throw new Error("Sarvam callback correlation mismatch");
+  const callAttemptId = echoedAttemptId || routeAttemptId || "";
   if (!callAttemptId || callAttemptId.length > 200) throw new Error("Sarvam webhook is missing call_attempt_id correlation metadata");
   if (status !== "connected") {
     const failureCode = status === "no_answer" ? "no_answer" : status === "busy" ? "busy" : "sarvam_provider_failure";
@@ -129,4 +131,22 @@ function normalizeSarvamWebhook(payload, { eventId } = {}) {
   };
 }
 
-module.exports = { normalizeSarvamWebhook };
+// Only use route correlation after authenticating the per-call token.
+async function authenticateSarvamEvent({ payload, callAttemptId, repository }) {
+  let event;
+  try { event = normalizeSarvamWebhook(payload, { routeAttemptId: callAttemptId }); }
+  catch (error) { throw Object.assign(error, { status: 400, safeCode: "invalid_sarvam_payload" }); }
+  const attempt = await repository.getCallAttempt(callAttemptId);
+  if (!attempt || attempt.provider !== "sarvam") {
+    throw Object.assign(new Error("Provider attempt correlation mismatch"), { status: 400, safeCode: "provider_attempt_mismatch" });
+  }
+  if (!attempt.providerCallId && attempt.status === "placing") {
+    throw Object.assign(new Error("Provider attempt is not yet persisted"), { status: 503, safeCode: "provider_attempt_pending" });
+  }
+  if (attempt.providerCallId !== event.providerCallId) {
+    throw Object.assign(new Error("Provider attempt correlation mismatch"), { status: 400, safeCode: "provider_attempt_mismatch" });
+  }
+  return event;
+}
+
+module.exports = { normalizeSarvamWebhook, authenticateSarvamEvent };

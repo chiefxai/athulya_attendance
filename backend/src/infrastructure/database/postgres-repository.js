@@ -943,10 +943,10 @@ class PostgresRepository {
       activeContext: json(row.active_context), backendDeliveryStatus: row.backend_delivery_status,
     };
   }
-  async getAttendanceSession(id) {
-    const r = await this.pool.query("SELECT * FROM attendance_sessions WHERE id=$1", [id]);
+  async getAttendanceSession(id, client = this.pool) {
+    const r = await client.query("SELECT * FROM attendance_sessions WHERE id=$1", [id]);
     if (!r.rows[0]) return null;
-    const tasks = await this.pool.query(
+    const tasks = await client.query(
       `SELECT id,stage,status,scheduled_at AS "scheduledAt",delivery_status AS "deliveryStatus"
        FROM attendance_stage_tasks WHERE assignment_session_id=$1`, [id],
     );
@@ -1653,8 +1653,8 @@ class PostgresRepository {
   async setSarvamAgentVariables(callAttemptId, variables) {
     await this.pool.query("UPDATE attendance_call_attempts SET sarvam_agent_variables=$2::jsonb,updated_at=NOW() WHERE id=$1", [callAttemptId, JSON.stringify(variables)]);
   }
-  async clearSarvamAgentContext(callAttemptId) {
-    await this.pool.query(
+  async clearSarvamAgentContext(callAttemptId, client = this.pool) {
+    await client.query(
       "UPDATE attendance_call_attempts SET sarvam_agent_variables=NULL,target_phone_e164=NULL,updated_at=NOW() WHERE id=$1 AND provider='sarvam'",
       [callAttemptId],
     );
@@ -1708,8 +1708,8 @@ class PostgresRepository {
       failure: json(row.raw_provider_event)?.failure || null,
       outcome: json(row.outcome), durationSeconds: row.duration_seconds };
   }
-  async getCallAttempt(id) {
-    const r = await this.pool.query("SELECT * FROM attendance_call_attempts WHERE id=$1", [id]);
+  async getCallAttempt(id, client = this.pool) {
+    const r = await client.query("SELECT * FROM attendance_call_attempts WHERE id=$1", [id]);
     return this.mapAttempt(r.rows[0]);
   }
   async getCallAttemptByProviderCallId(provider, providerCallId) {
@@ -1874,10 +1874,10 @@ class PostgresRepository {
     );
     return result.rowCount === 1;
   }
-  async updateCallByProviderId(event) {
-    const client = await this.pool.connect();
+  async updateCallByProviderId(event, transactionClient = null) {
+    const client = transactionClient || await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      if (!transactionClient) await client.query("BEGIN");
       let r = await client.query("SELECT * FROM attendance_call_attempts WHERE provider=$1 AND provider_call_id=$2 FOR UPDATE", [event.provider, event.providerCallId]);
       if (r.rows[0]) {
         const row = r.rows[0];
@@ -1905,7 +1905,7 @@ class PostgresRepository {
            WHERE id=$1`,
           [row.id, status, event.endedAt, event.durationSeconds, raw.AnswerTime || null, raw.RecordingUrl || raw.recording_url || null, JSON.stringify(safeProviderEvent), event.interactionId || null],
         );
-        const terminal = ["completed", "no-answer", "noanswer", "failed", "busy", "canceled", "cancelled"].includes(status.replace(/[ _-]/g, ""));
+        const terminal = ["completed", "noanswer", "failed", "busy", "canceled", "cancelled"].includes(status.replace(/[ _-]/g, ""));
         if (terminal || raw.EndTime) await client.query("DELETE FROM outbound_call_slots WHERE call_attempt_id=$1", [row.id]);
         await client.query(
           `INSERT INTO attendance_audit_events (organization_id,session_id,event_type,event_data)
@@ -1923,39 +1923,39 @@ class PostgresRepository {
             } } : {}),
           })],
         );
-        await client.query("COMMIT");
-        return this.getCallAttempt(row.id);
+        if (!transactionClient) await client.query("COMMIT");
+        return await this.getCallAttempt(row.id, client);
       }
       r = await client.query("SELECT * FROM call_records WHERE provider=$1 AND provider_call_id=$2 FOR UPDATE", [event.provider, event.providerCallId]);
       if (!r.rows[0]) {
-        await client.query("COMMIT");
+        if (!transactionClient) await client.query("COMMIT");
         return null;
       }
       await client.query("UPDATE call_records SET status=$3,updated_at=NOW() WHERE provider=$1 AND provider_call_id=$2", [event.provider, event.providerCallId, event.status]);
-      await client.query("COMMIT");
+      if (!transactionClient) await client.query("COMMIT");
       return { id: r.rows[0].id, status: event.status, genericCall: true };
-    } catch (error) { await client.query("ROLLBACK"); throw error; }
-    finally { client.release(); }
+    } catch (error) { if (!transactionClient) await client.query("ROLLBACK"); throw error; }
+    finally { if (!transactionClient) client.release(); }
   }
 
-  async saveTranscript({ organizationId, sessionId, callAttemptId, language, text }) {
-    const r = await this.pool.query(
+  async saveTranscript({ organizationId, sessionId, callAttemptId, language, text }, client = this.pool) {
+    const r = await client.query(
       `INSERT INTO attendance_transcripts (organization_id,session_id,call_attempt_id,language,transcript,retention_expires_at)
        VALUES ($1,$2,$3,$4,$5,NOW()+($6 * INTERVAL '1 day'))
        ON CONFLICT (call_attempt_id) DO UPDATE SET transcript=EXCLUDED.transcript,language=EXCLUDED.language,
          retention_expires_at=EXCLUDED.retention_expires_at
        RETURNING *`, [organizationId, sessionId, callAttemptId, language, text, Math.min(Math.max(Number(process.env.DATA_RETENTION_DAYS) || 90, 1), 3650)],
     );
-    await this.pool.query("UPDATE attendance_call_attempts SET transcript_id=$2,updated_at=NOW() WHERE id=$1", [callAttemptId, r.rows[0].id]);
+    await client.query("UPDATE attendance_call_attempts SET transcript_id=$2,updated_at=NOW() WHERE id=$1", [callAttemptId, r.rows[0].id]);
     return r.rows[0];
   }
   async getTranscriptForCall(callAttemptId) {
     const r = await this.pool.query("SELECT * FROM attendance_transcripts WHERE call_attempt_id=$1", [callAttemptId]);
     return r.rows[0] ? { ...r.rows[0], text: r.rows[0].transcript } : null;
   }
-  async saveCallOutcome(callAttemptId, outcome) {
-    await this.pool.query("UPDATE attendance_call_attempts SET outcome=$2::jsonb,updated_at=NOW() WHERE id=$1", [callAttemptId, JSON.stringify(outcome)]);
-    await this.pool.query(
+  async saveCallOutcome(callAttemptId, outcome, client = this.pool) {
+    await client.query("UPDATE attendance_call_attempts SET outcome=$2::jsonb,updated_at=NOW() WHERE id=$1", [callAttemptId, JSON.stringify(outcome)]);
+    await client.query(
       `UPDATE attendance_transcripts SET extraction=$2::jsonb WHERE call_attempt_id=$1`, [callAttemptId, JSON.stringify(outcome)],
     );
   }
@@ -1963,7 +1963,7 @@ class PostgresRepository {
     const r = await this.pool.query("SELECT COALESCE(MAX(attempt_number),0)+1 AS next FROM attendance_call_attempts WHERE session_id=$1 AND stage=$2 AND call_target_role=$3", [sessionId, stage, callTargetRole]);
     return Number(r.rows[0].next);
   }
-  async setStageStatus(sessionId, stage, status, contextPatch = {}) {
+  async setStageStatus(sessionId, stage, status, contextPatch = {}, client = this.pool) {
     const column = stage === "check_in" ? "check_in_status" : "check_out_status";
     const stageKey = stage === "check_in" ? "checkIn" : "checkOut";
     const persistedContextPatch = { status, ...contextPatch };
@@ -1977,7 +1977,7 @@ class PostgresRepository {
       // the stage reaches a terminal/intermediate processing state.
       persistedContextPatch.nextCallAt = null;
     }
-    await this.pool.query(
+    await client.query(
       `WITH updated AS (
          UPDATE attendance_sessions SET ${column}=$2,
           active_context=jsonb_set(active_context, ARRAY[$3], COALESCE(active_context-> $3,'{}'::jsonb) || $4::jsonb, true), updated_at=NOW()
@@ -1987,7 +1987,7 @@ class PostgresRepository {
        SELECT organization_id,$1,'attendance.stage_status',$5::jsonb FROM updated`,
       [sessionId, status, stageKey, JSON.stringify(persistedContextPatch), JSON.stringify({ stage, status, ...contextPatch })],
     );
-    const taskResult = await this.pool.query(
+    const taskResult = await client.query(
       `UPDATE attendance_stage_tasks SET status=$3,
         delivery_status=CASE WHEN $3='confirmed' AND delivery_status<>'delivered' THEN 'queued' ELSE delivery_status END,
         active_context=active_context || $4::jsonb,updated_at=NOW()
@@ -1996,7 +1996,7 @@ class PostgresRepository {
     );
     if (!taskResult.rowCount) throw new Error(`Independent ${stage} task is missing for assignment ${sessionId}`);
     if (status === "confirmed") {
-      await this.pool.query(
+      await client.query(
         `UPDATE attendance_sessions s SET
            backend_delivery_status=CASE WHEN EXISTS (
              SELECT 1 FROM attendance_stage_tasks t WHERE t.assignment_session_id=s.id
@@ -2008,7 +2008,7 @@ class PostgresRepository {
            ) THEN NULL ELSE backend_delivered_at END,
            updated_at=NOW() WHERE s.id=$1`, [sessionId],
       );
-      await this.pool.query(
+      await client.query(
         `INSERT INTO athulya_attendance_submissions (organization_id,schedule_id,caregiver_id,event_type,event_at,status,idempotency_key)
          SELECT s.organization_id,source.id,s.employee->>'id',$2,COALESCE($3::timestamptz,NOW()),'pending',
            'attendance:'||s.id::text||':'||$2

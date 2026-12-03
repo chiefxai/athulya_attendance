@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeSarvamWebhook } = require("../src/infrastructure/integrations/sarvam-webhook");
+const { normalizeSarvamWebhook, authenticateSarvamEvent } = require("../src/infrastructure/integrations/sarvam-webhook");
 
 const attemptId = "sarvam-generated-attempt-123";
 const internalId = "123e4567-e89b-42d3-a456-426614174000";
@@ -90,4 +90,22 @@ test("normalizes flat care-manager booleans from Sarvam", () => {
   assert.equal(event.postCallResult.escalation_message_delivered, true);
   assert.equal(event.postCallResult.attendance_confirmed, false);
   assert.equal(event.postCallResult.reported_at, null);
+});
+
+test("authenticated route permits missing echoed metadata, but rejects conflicting metadata", async () => {
+  const repository = { getCallAttempt: async () => ({ provider: "sarvam", providerCallId: attemptId }) };
+  const payload = completedPayload();
+  delete payload.webhook_config;
+  const event = await authenticateSarvamEvent({ payload, callAttemptId: internalId, repository });
+  assert.equal(event.callAttemptId, internalId);
+  payload.webhook_config = { metadata: { call_attempt_id: "wrong" } };
+  await assert.rejects(authenticateSarvamEvent({ payload, callAttemptId: internalId, repository }), { status: 400 });
+});
+
+test("early webhook is retryable, mismatched provider ID is rejected", async () => {
+  const payload = completedPayload();
+  const repository = { getCallAttempt: async () => ({ provider: "sarvam", status: "placing", providerCallId: null }) };
+  await assert.rejects(authenticateSarvamEvent({ payload, callAttemptId: internalId, repository }), { status: 503 });
+  repository.getCallAttempt = async () => ({ provider: "sarvam", providerCallId: "wrong" });
+  await assert.rejects(authenticateSarvamEvent({ payload, callAttemptId: internalId, repository }), { status: 400 });
 });

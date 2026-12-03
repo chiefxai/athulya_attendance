@@ -17,15 +17,16 @@ async function processChiefVoiceResult({ event, repository, queue }) {
     const attempt = await repository.updateCallByProviderId({
       provider, providerCallId: event.providerCallId, status: event.status,
       durationSeconds: event.durationSeconds, endedAt: event.endedAt,
+      interactionId: event.interactionId,
       rawEvent: { event: event.eventType, status: event.status, EndTime: event.endedAt },
-    });
+    }, client);
     if (!attempt) throw Object.assign(new Error("Call attempt not found"), { status: 404, safeCode: "call_not_found" });
     if (event.callAttemptId && event.callAttemptId !== attempt.id) throw Object.assign(new Error("Webhook call attempt correlation mismatch"), { status: 400, safeCode: "call_attempt_mismatch" });
-    if (provider === "sarvam") await repository.clearSarvamAgentContext(attempt.id);
+    if (provider === "sarvam") await repository.clearSarvamAgentContext(attempt.id, client);
 
     if (attempt.sessionId) {
       if (attempt.callTargetRole === "care_manager") {
-        const session = await repository.getAttendanceSession(attempt.sessionId);
+        const session = await repository.getAttendanceSession(attempt.sessionId, client);
         if (event.transcript) {
           await repository.saveTranscript({
             organizationId: attempt.organizationId,
@@ -33,12 +34,12 @@ async function processChiefVoiceResult({ event, repository, queue }) {
             callAttemptId: attempt.id,
             language: event.transcriptLanguage || session?.language || "",
             text: event.transcript,
-          });
+          }, client);
         }
         if (event.resultInvalid) {
           await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
             reason: "sarvam_post_call_result_invalid", callAttemptId: attempt.id,
-          });
+          }, client);
           return { duplicate: false, reviewRequired: true };
         }
         const result = event.postCallResult || {};
@@ -51,7 +52,7 @@ async function processChiefVoiceResult({ event, repository, queue }) {
             || result.outcome === "attendance_confirmed",
           careManagerReportedAt: result.reported_at || null,
           careManagerCallbackAt: result.callback_at ?? result.requestedCallbackAt ?? result.requested_callback_at ?? null,
-        });
+        }, client);
         await queue.enqueue("process_call_result", { callAttemptId: attempt.id }, {
           idempotencyKey: `call-result:${attempt.id}`, client,
         });
@@ -69,7 +70,7 @@ async function processChiefVoiceResult({ event, repository, queue }) {
         }
         return { duplicate: false, careManagerAttempt: true };
       }
-      const session = await repository.getAttendanceSession(attempt.sessionId);
+      const session = await repository.getAttendanceSession(attempt.sessionId, client);
       if (event.transcript) {
         await repository.saveTranscript({
           organizationId: attempt.organizationId,
@@ -77,12 +78,12 @@ async function processChiefVoiceResult({ event, repository, queue }) {
           callAttemptId: attempt.id,
           language: event.transcriptLanguage || session?.language || "",
           text: event.transcript,
-        });
+        }, client);
       }
       if (event.resultInvalid) {
         await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
           reason: "sarvam_post_call_result_invalid", callAttemptId: attempt.id,
-        });
+        }, client);
         return { duplicate: false, reviewRequired: true };
       }
       const result = event.postCallResult;
@@ -104,12 +105,12 @@ async function processChiefVoiceResult({ event, repository, queue }) {
         exceptionCode: result.exceptionCode ?? result.exception_code,
         ...mapChiefVoiceAttendanceResult(result, { stage: attempt.stage, session }),
       };
-      await repository.saveCallOutcome(attempt.id, outcome);
+      await repository.saveCallOutcome(attempt.id, outcome, client);
       const currentStatus = attempt.stage === "check_in" ? session?.checkInStatus : session?.checkOutStatus;
       if (currentStatus === "calling") {
         await repository.setStageStatus(attempt.sessionId, attempt.stage, "processing", {
           reason: "chiefvoice_post_call_completed", callAttemptId: attempt.id,
-        });
+        }, client);
       }
       await queue.enqueue("extract_intent", { callAttemptId: attempt.id }, {
         idempotencyKey: `extract:${attempt.id}`, client,
@@ -149,11 +150,12 @@ async function processChiefVoiceFailure({ event, repository, queue }) {
       durationSeconds: event.durationSeconds,
       endedAt: event.endedAt,
       failure: event.failure,
+      interactionId: event.interactionId,
       rawEvent: { event: event.eventType, status: event.status, EndTime: event.endedAt },
-    });
+    }, client);
     if (!attempt) throw Object.assign(new Error("Call attempt not found"), { status: 404, safeCode: "call_not_found" });
     if (event.callAttemptId && event.callAttemptId !== attempt.id) throw Object.assign(new Error("Webhook call attempt correlation mismatch"), { status: 400, safeCode: "call_attempt_mismatch" });
-    if (provider === "sarvam") await repository.clearSarvamAgentContext(attempt.id);
+    if (provider === "sarvam") await repository.clearSarvamAgentContext(attempt.id, client);
 
     const noAnswer = isNoAnswerFailureCode(event.failure.code)
       || (event.eventType === "call.post_call.failed" && !attempt.answeredAt);
@@ -176,7 +178,7 @@ async function processChiefVoiceFailure({ event, repository, queue }) {
           endedAt: event.endedAt,
           failure: event.failure,
           rawEvent: { EndTime: event.endedAt || null },
-        });
+        }, client);
       }
       await queue.enqueue("process_call_result", { callAttemptId: attempt.id }, {
         idempotencyKey: `call-result:${attempt.id}`,
@@ -189,7 +191,7 @@ async function processChiefVoiceFailure({ event, repository, queue }) {
         failureRetryable: event.failure.retryable,
         failureAttempts: event.failure.attempts,
         callAttemptId: attempt.id,
-      });
+      }, client);
       await queue.enqueue("evaluate_session", { sessionId: attempt.sessionId, stage: attempt.stage }, {
         idempotencyKey: `evaluate:${attempt.sessionId}:chiefvoice-failed:${attempt.id}`,
         client,
