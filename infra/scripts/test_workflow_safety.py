@@ -12,6 +12,28 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("needs: approve-dev-deployment", workflow)
         self.assertGreaterEqual(workflow.count("verify_dev_env.sh"), 8)
 
+    def test_dev_terraform_deployments_share_lock_and_full_release_is_manual(self):
+        workflows = {
+            "deploy-dev-backend.yml": "deploy",
+            "deploy-dev-cloud.yml": "deploy-dev",
+            "deploy-dev-infra.yml": "apply",
+        }
+        for name, job in workflows.items():
+            with self.subTest(workflow=name):
+                workflow = (ROOT / ".github/workflows" / name).read_text()
+                deployment = workflow.split(f"  {job}:\n", 1)[1]
+                self.assertIn("    concurrency:\n      group: attendance-dev-terraform-state\n      cancel-in-progress: false", deployment)
+                for line in deployment.splitlines():
+                    if "terraform -chdir=infra/" in line and (" plan " in line or " apply " in line):
+                        self.assertIn("-lock-timeout=10m", line)
+        full = (ROOT / ".github/workflows/deploy-dev-cloud.yml").read_text()
+        triggers = full.split("on:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", triggers)
+        self.assertNotIn("push:", triggers)
+        backend = (ROOT / ".github/workflows/deploy-dev-backend.yml").read_text()
+        self.assertNotIn('"infra/gcp/**"', backend)
+        self.assertNotIn('"infra/scripts/**"', backend)
+
     def test_production_plan_approval_and_apply_are_separate_and_exact(self):
         workflow = (ROOT / ".github/workflows/production-cloud-release.yml").read_text()
         self.assertIn("plan-prod:", workflow)
