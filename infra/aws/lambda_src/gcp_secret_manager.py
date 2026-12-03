@@ -16,14 +16,14 @@ _access_token_expires_at = 0
 _secret_cache = {}
 
 
-def _request(url, data=None, headers=None, timeout=10):
+def _request(url, data=None, headers=None, timeout=10, error_name="google_api"):
     request = urllib.request.Request(url, data=data, headers=headers or {})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         # Avoid logging response bodies because Secret Manager errors can carry context.
-        raise RuntimeError(f"google_api_http_{exc.code}") from None
+        raise RuntimeError(f"{error_name}_http_{exc.code}") from None
     except (urllib.error.URLError, TimeoutError) as exc:
         raise RuntimeError("google_api_unavailable") from None
 
@@ -38,9 +38,7 @@ def _google_access_token():
     region = os.environ["AWS_REGION"]
     host = f"sts.{region}.amazonaws.com"
     signed_request = AWSRequest(
-        # Google STS validates the AWS subject token using the standard
-        # GetCallerIdentity query protocol, which is a signed GET request.
-        method="GET",
+        method="POST",
         url=f"https://{host}/?Action=GetCallerIdentity&Version=2011-06-15",
         headers={"host": host, "x-goog-cloud-target-resource": audience},
     )
@@ -67,6 +65,7 @@ def _google_access_token():
         "https://sts.googleapis.com/v1/token",
         data=exchange,
         headers={"content-type": "application/x-www-form-urlencoded"},
+        error_name="google_sts_token_exchange",
     )
     _access_token = result["access_token"]
     _access_token_expires_at = now + int(result.get("expires_in", 3600))
@@ -85,6 +84,7 @@ def get_secret(secret_id):
     result = _request(
         f"https://secretmanager.googleapis.com/v1/projects/{project_id}/secrets/{path}/versions/latest:access",
         headers={"authorization": f"Bearer {_google_access_token()}"},
+        error_name="google_secret_manager_access",
     )
     value = base64.b64decode(result["payload"]["data"], validate=True).decode("utf-8")
     if not value:
