@@ -98,7 +98,7 @@ def get_secret(secret_id):
         headers={"authorization": f"Bearer {_google_access_token()}"},
         error_name="google_secret_manager_access",
     )
-    value = base64.b64decode(result["payload"]["data"], validate=True).decode("utf-8")
+    value = base64.b64decode(result["payload"]["data"], validate=True).decode("utf-8").rstrip("\r\n")
     if not value:
         raise RuntimeError("gcp_secret_value_empty")
     _secret_cache[secret_id] = (time.monotonic() + 300, value)
