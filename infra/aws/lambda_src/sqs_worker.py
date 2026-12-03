@@ -51,7 +51,7 @@ def handler(event, _context):
             print(json.dumps({
                 "event": "sqs_worker_dispatch_failed",
                 "messageId": str(record.get("messageId", ""))[:128],
-                "reason": str(exc)[:80],
+                "reason": str(exc)[:220],
             }))
             failures.append({"itemIdentifier": record.get("messageId", "")})
     return {"batchItemFailures": failures}

@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -22,8 +23,19 @@ def _request(url, data=None, headers=None, timeout=10, error_name="google_api"):
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        # Avoid logging response bodies because Secret Manager errors can carry context.
-        raise RuntimeError(f"{error_name}_http_{exc.code}") from None
+        # Google STS error descriptions explain malformed signed-token requests.
+        # Log only the bounded, sanitized description, never the raw body.
+        detail = ""
+        if error_name == "google_sts_token_exchange":
+            try:
+                payload = json.loads(exc.read(4096).decode("utf-8"))
+                description = payload.get("error_description", "")
+                if isinstance(description, str):
+                    detail = re.sub(r"[^A-Za-z0-9 _.:/-]", "", description)[:120]
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                pass
+        suffix = f"_{detail}" if detail else ""
+        raise RuntimeError(f"{error_name}_http_{exc.code}{suffix}") from None
     except (urllib.error.URLError, TimeoutError) as exc:
         raise RuntimeError("google_api_unavailable") from None
 
