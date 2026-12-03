@@ -11,7 +11,6 @@ import urllib.request
 import boto3
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
-from botocore.exceptions import ClientError
 
 _access_token = None
 _access_token_expires_at = 0
@@ -41,29 +40,6 @@ def _request(url, data=None, headers=None, timeout=10, error_name="google_api"):
         raise RuntimeError("google_api_unavailable") from None
 
 
-def _validate_signed_aws_request(signed_request):
-    """Verify the exact signed subject request directly against regional STS."""
-    request = urllib.request.Request(
-        signed_request.url,
-        data=b"",
-        headers=dict(signed_request.headers.items()),
-        method=signed_request.method,
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            response.read()
-    except urllib.error.HTTPError as exc:
-        try:
-            body = exc.read(4096).decode("utf-8", errors="ignore")
-            code = re.search(r"<Code>([^<]+)</Code>", body)
-            safe_code = re.sub(r"[^A-Za-z0-9_-]", "", code.group(1))[:48] if code else "unknown"
-        except (OSError, AttributeError):
-            safe_code = "unknown"
-        raise RuntimeError(f"aws_signed_request_check_failed_{safe_code or 'unknown'}") from None
-    except (urllib.error.URLError, TimeoutError):
-        raise RuntimeError("aws_signed_request_check_unavailable") from None
-
-
 def _google_access_token():
     global _access_token, _access_token_expires_at
     now = time.monotonic()
@@ -81,25 +57,14 @@ def _google_access_token():
     credentials = boto3.Session().get_credentials()
     if credentials is None:
         raise RuntimeError("aws_lambda_role_credentials_unavailable")
-    # Validate the Lambda execution-role credentials directly with AWS before
-    # asking Google STS to replay the signed request. This distinguishes bad or
-    # expired AWS credentials from a malformed WIF subject token without ever
-    # logging credential material or identity details.
-    try:
-        boto3.client("sts", region_name=region).get_caller_identity()
-    except ClientError as exc:
-        code = exc.response.get("Error", {}).get("Code", "unknown")
-        safe_code = re.sub(r"[^A-Za-z0-9_-]", "", code)[:48] or "unknown"
-        raise RuntimeError(f"aws_sts_credentials_check_failed_{safe_code}") from None
     SigV4Auth(credentials.get_frozen_credentials(), "sts", region).add_auth(signed_request)
-    _validate_signed_aws_request(signed_request)
-    subject_token = json.dumps({
+    subject_token = urllib.parse.quote(json.dumps({
         "url": signed_request.url,
         # The method is part of the SigV4 request identity; it must match
         # the exact method that was signed above.
         "method": signed_request.method,
         "headers": [{"key": key, "value": value} for key, value in signed_request.headers.items()],
-    }, separators=(",", ":"))
+    }, separators=(",", ":"), sort_keys=True))
     exchange = urllib.parse.urlencode({
         "audience": audience,
         "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
