@@ -1129,6 +1129,23 @@ resource "google_cloud_run_v2_service" "api" {
           value = "4000"
         }
         env {
+          name = "DATABASE_URL"
+          value_source {
+            secret_key_ref {
+              secret  = local.api_runtime_secret_env["DATABASE_URL"]
+              version = "latest"
+            }
+          }
+        }
+        env {
+          name  = "MOCK_PLATFORM_STATE_KEY"
+          value = var.default_organization_id
+        }
+        env {
+          name  = "APP_TIMEZONE"
+          value = "Asia/Kolkata"
+        }
+        env {
           name = "ATHULYA_MOCK_API_KEY"
           value_source {
             secret_key_ref {
@@ -1351,6 +1368,23 @@ resource "google_cloud_run_v2_service" "worker" {
         env {
           name  = "PORT"
           value = "4000"
+        }
+        env {
+          name = "DATABASE_URL"
+          value_source {
+            secret_key_ref {
+              secret  = local.worker_runtime_secret_env["DATABASE_URL"]
+              version = "latest"
+            }
+          }
+        }
+        env {
+          name  = "MOCK_PLATFORM_STATE_KEY"
+          value = var.default_organization_id
+        }
+        env {
+          name  = "APP_TIMEZONE"
+          value = "Asia/Kolkata"
         }
         env {
           name = "ATHULYA_MOCK_API_KEY"

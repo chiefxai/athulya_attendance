@@ -5,6 +5,7 @@ on:
     branches: [dev]
     paths:
       - "backend/**"
+      - "infra/gcp/**"
       - "infra/scripts/**"
       - ".github/workflows/deploy-dev-backend.yml"
   workflow_dispatch:

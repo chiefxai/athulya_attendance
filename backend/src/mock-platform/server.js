@@ -3,12 +3,11 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { localDateInTimeZone, localScheduleDateTimeToUtc } = require("../infrastructure/integrations/athulya-platform");
+const { createMockStateStore } = require("./state-store");
 
 const port = Math.max(1, Number(process.env.PORT) || 4000);
 const apiKey = String(process.env.ATHULYA_MOCK_API_KEY || "");
 const timeZone = process.env.APP_TIMEZONE || "Asia/Kolkata";
-const submissions = new Map();
-const schedules = new Map();
 
 function json(res, status, body) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -57,7 +56,10 @@ function scheduleFor(date) {
 }
 
 const today = localDateInTimeZone(new Date(), timeZone);
-schedules.set(scheduleFor(today).schedule_id, scheduleFor(today));
+const stateStore = createMockStateStore({
+  stateKey: process.env.MOCK_PLATFORM_STATE_KEY || process.env.DEFAULT_ORGANIZATION_ID || "default",
+  initialState: () => ({ schedules: [scheduleFor(localDateInTimeZone(new Date(), timeZone))], submissions: [] }),
+});
 
 function normalizeSchedule(input, existing = {}) {
   const date = String(input.schedule_date || existing.schedule_date || today).slice(0, 10);
@@ -93,7 +95,14 @@ async function readJson(req) {
   catch { throw Object.assign(new Error("Request body must be valid JSON"), { status: 400 }); }
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  handleRequest(req, res).catch((error) => {
+    console.error("[mock-athulya] request failed", error);
+    if (!res.headersSent) json(res, 500, { status: "error", message: "Mock platform request failed" });
+  });
+});
+
+async function handleRequest(req, res) {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   if (req.method === "GET" && url.pathname === "/healthz") return json(res, 200, { status: "ok", service: "mock-athulya" });
   if (!authorized(req, url)) return json(res, 401, { status: "error", message: "Invalid mock API key" });
@@ -108,7 +117,8 @@ const server = http.createServer(async (req, res) => {
     const careManagerId = url.searchParams.get("care_manager_id");
     const branchId = url.searchParams.get("branch_id");
     const clientId = url.searchParams.get("client_id");
-    const data = [...schedules.values()].filter((record) => record.schedule_date >= requestedFrom && record.schedule_date <= requestedTo
+    const state = await stateStore.read();
+    const data = state.schedules.filter((record) => record.schedule_date >= requestedFrom && record.schedule_date <= requestedTo
       && (!careManagerId || careManagerId === record.care_manager_id)
       && (!branchId || branchId === record.branch)
       && (!clientId || clientId === record.patient_id));
@@ -116,14 +126,19 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url.pathname === "/mock/schedules" && req.method === "GET") {
-    return json(res, 200, { total: schedules.size, data: [...schedules.values()].sort((a, b) => a.schedule_date.localeCompare(b.schedule_date)) });
+    const state = await stateStore.read();
+    return json(res, 200, { total: state.schedules.length, data: state.schedules.sort((a, b) => a.schedule_date.localeCompare(b.schedule_date)) });
   }
   if (url.pathname === "/mock/schedules" && req.method === "POST") {
     try {
       const body = await readJson(req);
       const record = normalizeSchedule(body);
-      if (schedules.has(record.schedule_id)) return json(res, 409, { status: "error", message: "schedule_id already exists" });
-      schedules.set(record.schedule_id, record);
+      await stateStore.mutate((state) => {
+        if (state.schedules.some((schedule) => schedule.schedule_id === record.schedule_id)) {
+          throw Object.assign(new Error("schedule_id already exists"), { status: 409 });
+        }
+        state.schedules.push(record);
+      });
       return json(res, 201, { status: "success", data: record });
     } catch (error) { return json(res, error.status || 400, { status: "error", message: error.message }); }
   }
@@ -131,17 +146,26 @@ const server = http.createServer(async (req, res) => {
   if (scheduleMatch && req.method === "PUT") {
     try {
       const id = decodeURIComponent(scheduleMatch[1]);
-      const existing = schedules.get(id);
-      if (!existing) return json(res, 404, { status: "error", message: "Schedule not found" });
-      const record = normalizeSchedule(await readJson(req), existing);
-      record.schedule_id = id;
-      schedules.set(id, record);
+      const body = await readJson(req);
+      let record;
+      await stateStore.mutate((state) => {
+        const index = state.schedules.findIndex((schedule) => schedule.schedule_id === id);
+        if (index < 0) throw Object.assign(new Error("Schedule not found"), { status: 404 });
+        record = normalizeSchedule(body, state.schedules[index]);
+        record.schedule_id = id;
+        state.schedules[index] = record;
+      });
       return json(res, 200, { status: "success", data: record });
     } catch (error) { return json(res, error.status || 400, { status: "error", message: error.message }); }
   }
   if (scheduleMatch && req.method === "DELETE") {
     const id = decodeURIComponent(scheduleMatch[1]);
-    if (!schedules.delete(id)) return json(res, 404, { status: "error", message: "Schedule not found" });
+    let removed = false;
+    await stateStore.mutate((state) => {
+      const index = state.schedules.findIndex((schedule) => schedule.schedule_id === id);
+      if (index >= 0) { state.schedules.splice(index, 1); removed = true; }
+    });
+    if (!removed) return json(res, 404, { status: "error", message: "Schedule not found" });
     return json(res, 200, { status: "success", message: "Schedule deleted" });
   }
 
@@ -155,27 +179,37 @@ const server = http.createServer(async (req, res) => {
         return json(res, 400, { status: "error", message: "Expected schedule_id, type (check_in/check_out), and an ISO-8601 timing with UTC offset" });
       }
       const idempotencyKey = String(req.headers["idempotency-key"] || "").trim();
-      if (idempotencyKey && submissions.has(idempotencyKey)) {
-        return json(res, 200, { status: "success", message: "Duplicate event accepted idempotently", data: submissions.get(idempotencyKey) });
-      }
       const submission = { id: crypto.randomUUID(), schedule_id: scheduleId, type, timing, received_at: new Date().toISOString() };
       const key = idempotencyKey || submission.id;
-      submissions.set(key, submission);
+      let duplicate = false;
+      let acceptedSubmission = submission;
+      await stateStore.mutate((state) => {
+        const existing = idempotencyKey && state.submissions.find((item) => item.idempotency_key === idempotencyKey);
+        if (existing) { duplicate = true; acceptedSubmission = existing; return; }
+        state.submissions.push({ ...submission, idempotency_key: key });
+      });
+      if (duplicate) return json(res, 200, { status: "success", message: "Duplicate event accepted idempotently", data: acceptedSubmission });
       console.info(`[mock-athulya] received attendance event schedule=${scheduleId} type=${type} timing=${timing}`);
-      return json(res, 200, { status: "success", message: "Attendance event received", data: submission });
+      return json(res, 200, { status: "success", message: "Attendance event received", data: acceptedSubmission });
     } catch (error) {
       return json(res, error.status || 400, { status: "error", message: error.message });
     }
   }
 
   if (req.method === "GET" && url.pathname === "/mock/submissions") {
-    return json(res, 200, { total: submissions.size, data: [...submissions.values()] });
+    const state = await stateStore.read();
+    return json(res, 200, { total: state.submissions.length, data: state.submissions });
   }
   if (req.method === "DELETE" && url.pathname === "/mock/submissions") {
-    submissions.clear();
+    await stateStore.mutate((state) => { state.submissions = []; });
     return json(res, 200, { status: "success", message: "Mock submissions cleared" });
   }
   return json(res, 404, { status: "error", message: "Mock route not found" });
-});
+}
 
 server.listen(port, "0.0.0.0", () => console.info(`[mock-athulya] listening on 0.0.0.0:${port}`));
+process.once("SIGTERM", async () => {
+  server.close();
+  await stateStore.close();
+  process.exit(0);
+});
