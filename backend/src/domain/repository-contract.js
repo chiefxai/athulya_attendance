@@ -65,6 +65,7 @@ const repositoryMethods = Object.freeze([
   "markCallPlacing(callAttemptId)",
   "attachProviderCallId(callAttemptId, providerCallId, response)",
   "markCallPlacementFailed(callAttemptId, reason)",
+  "releaseRejectedCallPlacementReservations(options)",
   "claimCallStream(callAttemptId)",
   "endCallStream(callAttemptId)",
   "setStageStatus(sessionId, stage, status, context)",

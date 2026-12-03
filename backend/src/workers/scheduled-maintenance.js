@@ -3,6 +3,12 @@
 function createScheduledMaintenanceHandler({ repository, queue, callRetry, scheduleClient = null }) {
   return async function scheduledMaintenance() {
     if (repository.purgeExpiredTranscripts) await repository.purgeExpiredTranscripts(500);
+    if (repository.releaseRejectedCallPlacementReservations) {
+      const recovered = await repository.releaseRejectedCallPlacementReservations({ olderThanMinutes: 1, limit: 100 });
+      if (recovered) {
+        console.info("[attendance-worker] rejected placement reservations released", { count: recovered });
+      }
+    }
     if (repository.expireStaleUnansweredCallAttempts) {
       const olderThanMinutes = Math.max(1, Number(process.env.CALL_STALE_NO_ANSWER_MINUTES) || 20);
       const recovered = await queue.transaction(async (client) => {

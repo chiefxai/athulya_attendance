@@ -347,6 +347,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       if ((process.env.CALL_PROVIDER || "sarvam") === "sarvam" && Number(error.status) === 429) {
         await repository.resetCallAttemptForRetry(attempt.id);
         await repository.releaseOutboundCallSlot(attempt.id);
+        await repository.releaseProviderDispatchLease(attempt.id);
         const retryAt = new Date(Date.now() + (error.retryAfterMs || Number(process.env.SARVAM_RATE_LIMIT_RETRY_MS) || 15_000));
         await repository.setStageStatus(sessionId, stage, "retry", {
           reason: "sarvam_rate_limited", nextCallAt: retryAt.toISOString(), currentCallAttemptId: attempt.id,
@@ -371,6 +372,10 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       // A timeout may mean ChiefVoice accepted the request but its response was
       // lost. Do not blindly redial; mark the placement for reconciliation.
       await repository.markCallPlacementFailed(attempt.id, error.message);
+      if (error.retryable === false) {
+        await repository.releaseOutboundCallSlot(attempt.id);
+        await repository.releaseProviderDispatchLease(attempt.id);
+      }
       await repository.setStageStatus(sessionId, stage, "review", {
         reason: error.retryable === false ? "call_placement_rejected" : "call_placement_unknown",
         providerHttpStatus: Number.isInteger(error.status) ? error.status : null,

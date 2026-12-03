@@ -1811,6 +1811,36 @@ class PostgresRepository {
     );
     return { activeCalls: result.rows[0]?.active_calls || 0, activeDispatches: result.rows[0]?.active_dispatches || 0 };
   }
+  async releaseRejectedCallPlacementReservations({ olderThanMinutes = 1, limit = 100, client = this.pool } = {}) {
+    const result = await client.query(
+      `WITH rejected AS (
+         SELECT a.id
+         FROM attendance_call_attempts a
+         JOIN attendance_sessions s ON s.id=a.session_id
+         WHERE a.status='placement_failed' AND a.provider_call_id IS NULL
+           AND a.updated_at <= NOW() - ($1 * INTERVAL '1 minute')
+           AND s.active_context->(CASE WHEN a.stage='check_in' THEN 'checkIn' ELSE 'checkOut' END)->>'reason'='call_placement_rejected'
+           AND s.active_context->(CASE WHEN a.stage='check_in' THEN 'checkIn' ELSE 'checkOut' END)->>'providerHttpStatus'='402'
+           AND COALESCE(
+             s.active_context->(CASE WHEN a.stage='check_in' THEN 'checkIn' ELSE 'checkOut' END)->>'callAttemptId',
+             s.active_context->(CASE WHEN a.stage='check_in' THEN 'checkIn' ELSE 'checkOut' END)->>'currentCallAttemptId'
+           )=a.id::text
+           AND (EXISTS (SELECT 1 FROM outbound_call_slots slot WHERE slot.call_attempt_id=a.id)
+             OR EXISTS (SELECT 1 FROM provider_dispatch_leases lease WHERE lease.call_attempt_id=a.id))
+         ORDER BY a.updated_at
+         FOR UPDATE OF a SKIP LOCKED LIMIT $2
+       ), released_slots AS (
+         DELETE FROM outbound_call_slots slot USING rejected r
+         WHERE slot.call_attempt_id=r.id RETURNING slot.call_attempt_id
+       ), released_leases AS (
+         DELETE FROM provider_dispatch_leases lease USING rejected r
+         WHERE lease.call_attempt_id=r.id RETURNING lease.call_attempt_id
+       )
+       SELECT COUNT(*)::int AS recovered_count FROM rejected`,
+      [olderThanMinutes, limit],
+    );
+    return Number(result.rows[0]?.recovered_count || 0);
+  }
   async expireStaleUnansweredCallAttempts({ olderThanMinutes = 5, limit = 100, client = this.pool } = {}) {
     const result = await client.query(
       `WITH stale AS (
