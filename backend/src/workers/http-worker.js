@@ -14,7 +14,7 @@ async function main() {
   app.get(["/healthz", "/health-check"], (_req, res) => res.json({ status: "ok" }));
 
   app.post("/api/call-service/internal/worker/tick", async (req, res) => {
-    const expected = Buffer.from(String(process.env.EVENTBRIDGE_SCHEDULER_TOKEN || ""));
+    const expected = Buffer.from(String(process.env.EVENTBRIDGE_SCHEDULER_TOKEN || "").replace(/[\\r\\n]+$/, ""));
     const header = String(req.get("x-eventbridge-token") || "");
     const supplied = Buffer.from(header.slice(0, 7).toLowerCase() === "bearer " ? header.slice(7).trim() : "");
     if (expected.length < 32 || expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
