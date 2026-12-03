@@ -6,7 +6,7 @@ const { normalizeIndianMobile } = require("../domain/attendance/phone-number");
 const { assertRepository } = require("../domain/repository-contract");
 const { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAthulyaSchedules, resolveAthulyaConnection, localDateInTimeZone } = require("../infrastructure/integrations/athulya-platform");
 const { verifyChiefVoiceSignature, normalizeChiefVoiceWebhook, normalizeChiefVoiceFailureWebhook } = require("../infrastructure/integrations/chiefvoice-webhook");
-const { normalizeSarvamWebhook } = require("../infrastructure/integrations/sarvam-webhook");
+const { authenticateSarvamEvent } = require("../infrastructure/integrations/sarvam-webhook");
 const { processChiefVoiceResult, processChiefVoiceFailure } = require("../domain/attendance/chiefvoice-result");
 
 function createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler = null }) {
@@ -147,14 +147,14 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     try {
       const tokenHash = crypto.createHash("sha256").update(callbackToken).digest("hex");
       if (!await repository.verifySarvamWebhookToken(callAttemptId, tokenHash)) return res.status(401).json({ error: "Invalid callback credential" });
-      const event = normalizeSarvamWebhook(req.body);
-      if (event.callAttemptId && event.callAttemptId !== callAttemptId) return res.status(400).json({ error: "Callback correlation mismatch" });
+      const event = await authenticateSarvamEvent({ payload: req.body, callAttemptId, repository });
       const result = event.failure
         ? await processChiefVoiceFailure({ event, repository, queue })
         : await processChiefVoiceResult({ event, repository, queue });
       return res.status(200).json({ received: true, ...(result.duplicate ? { duplicate: true } : {}) });
     } catch (error) {
-      const status = error.status === 400 ? 400 : error.status === 404 ? 404 : 500;
+      const status = [400, 404, 503].includes(error.status) ? error.status : 500;
+      if (status === 503) res.set("Retry-After", "5");
       console.error("[sarvam-webhook] processing failed", { code: String(error.safeCode || error.code || "webhook_processing_failed").replace(/[^a-z0-9_-]/gi, "").slice(0, 40) });
       return res.status(status).json({ error: "Webhook processing failed" });
     }
