@@ -62,6 +62,31 @@ test("an unclear delay is not silently treated as confirmed attendance", () => {
   assert.equal(decision.runAt, null);
 });
 
+test("provider capacity deferrals retry without starting an unreserved call", async () => {
+  const jobs = [];
+  let markCallPlacingCalls = 0;
+  const repository = {
+    getAttendanceSession: async () => ({
+      id: "session-capacity", organizationId: "athulya", sessionStatus: "active",
+      checkInStatus: "scheduled", checkInTask: { id: "task-capacity" },
+      employee: { name: "Mock Caregiver", phoneNumber: "+916384670687" },
+    }),
+    createCallAttempt: async () => ({ id: "attempt-capacity", shouldPlace: true, status: "scheduled" }),
+    reserveOutboundCallSlot: async () => ({ reserved: false, reason: "dispatch_capacity", retryAfterMs: 5_000 }),
+    markCallPlacing: async () => { markCallPlacingCalls += 1; return true; },
+  };
+  const queue = { enqueue: async (...args) => jobs.push(args) };
+  const handlers = createAttendanceHandlers({ repository, queue, chiefvoice: {}, backend: {} });
+
+  await handlers.place_call({ sessionId: "session-capacity", taskId: "task-capacity", stage: "check_in", attemptNumber: 1 });
+
+  assert.equal(markCallPlacingCalls, 0);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0][0], "place_call");
+  assert.equal(jobs[0][1].capacityWaitCount, 1);
+  assert.ok(jobs[0][2].runAt.getTime() >= Date.now() + 4_900);
+});
+
 test("outbound attendance request stays within ChiefVoice's combined context limit", async (t) => {
   const envNames = ["CHIEFVOICE_TEMPLATE_CHECK_IN_LIVE_ID", "CHIEFVOICE_TEMPLATE_CHECK_IN_POST_CALL_ID", "APP_TIMEZONE", "CALL_PROVIDER"];
   const previous = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));

@@ -1811,6 +1811,34 @@ class PostgresRepository {
     );
     return { activeCalls: result.rows[0]?.active_calls || 0, activeDispatches: result.rows[0]?.active_dispatches || 0 };
   }
+  async expireStaleUnansweredCallAttempts({ olderThanMinutes = 5, limit = 100, client = this.pool } = {}) {
+    const result = await client.query(
+      `WITH stale AS (
+         SELECT id FROM attendance_call_attempts
+         WHERE status IN ('starting','ringing') AND answered_at IS NULL
+           AND updated_at <= NOW() - ($1 * INTERVAL '1 minute')
+         ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT $2
+       ), expired AS (
+         UPDATE attendance_call_attempts a SET status='no-answer',ended_at=COALESCE(a.ended_at,NOW()),
+           raw_provider_event=COALESCE(a.raw_provider_event,'{}'::jsonb)
+             || jsonb_build_object('staleCallTimeout',true,'endedAt',NOW()), updated_at=NOW()
+         FROM stale WHERE a.id=stale.id AND a.status IN ('starting','ringing') AND a.answered_at IS NULL
+         RETURNING a.id,a.organization_id,a.session_id,a.stage,a.call_target_role
+       ), released_slots AS (
+         DELETE FROM outbound_call_slots s USING expired e WHERE s.call_attempt_id=e.id RETURNING s.call_attempt_id
+       ), released_leases AS (
+         DELETE FROM provider_dispatch_leases l USING expired e WHERE l.call_attempt_id=e.id RETURNING l.call_attempt_id
+       ), audited AS (
+         INSERT INTO attendance_audit_events(organization_id,session_id,event_type,event_data)
+         SELECT organization_id,session_id,'call_provider.stale_timeout',
+           jsonb_build_object('callAttemptId',id,'stage',stage,'callTargetRole',call_target_role)
+         FROM expired WHERE session_id IS NOT NULL
+       )
+       SELECT id AS "callAttemptId",session_id AS "sessionId",stage,call_target_role AS "callTargetRole" FROM expired`,
+      [olderThanMinutes, limit],
+    );
+    return result.rows;
+  }
   async markCallPlacementFailed(id, reason) {
     await this.pool.query("UPDATE attendance_call_attempts SET status='placement_failed',raw_provider_event=$2::jsonb,updated_at=NOW() WHERE id=$1",
       [id, JSON.stringify({ error: String(reason || "Call placement failed") })]);

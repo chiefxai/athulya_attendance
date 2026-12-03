@@ -3,6 +3,23 @@
 function createScheduledMaintenanceHandler({ repository, queue, callRetry, scheduleClient = null }) {
   return async function scheduledMaintenance() {
     if (repository.purgeExpiredTranscripts) await repository.purgeExpiredTranscripts(500);
+    if (repository.expireStaleUnansweredCallAttempts) {
+      const olderThanMinutes = Math.max(1, Number(process.env.CALL_STALE_NO_ANSWER_MINUTES) || 20);
+      const recovered = await queue.transaction(async (client) => {
+        const attempts = await repository.expireStaleUnansweredCallAttempts({ olderThanMinutes, limit: 100, client });
+        for (const attempt of attempts) {
+          await queue.enqueue("process_call_result", { callAttemptId: attempt.callAttemptId }, {
+            idempotencyKey: `call-result:${attempt.callAttemptId}`, client,
+          });
+        }
+        return attempts;
+      });
+      if (recovered.length) {
+        console.info("[attendance-worker] stale unanswered calls recovered", {
+          count: recovered.length, olderThanMinutes,
+        });
+      }
+    }
     if (scheduleClient) {
       const pendingSchedules = await queue.claimScheduleOutbox(50);
       for (const pending of pendingSchedules) {

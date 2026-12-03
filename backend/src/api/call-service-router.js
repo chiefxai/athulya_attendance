@@ -180,7 +180,9 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     const providerMaxCallsPerSecond = Math.max(0.001, envNumber("SARVAM_PROVIDER_MAX_CALLS_PER_SECOND", 20 / 60));
     const infrastructureMaxCallsPerSecond = Math.min(providerMaxCallsPerSecond, Math.max(0.001, envNumber("CALL_TASK_MAX_DISPATCHES_PER_SECOND", 0.25)));
     const infrastructureMaxConcurrentDispatches = Math.max(1, Math.min(5000, envNumber("CALL_TASK_MAX_CONCURRENT_DISPATCHES", 4)));
-    const activeCapacity = await repository.getProviderCallCapacity?.(`sarvam:${stored.sarvam?.orgId || process.env.SARVAM_ORG_ID || "default"}`)
+    // Call reservations are currently shared under the "sarvam" key; query
+    // that same key so the settings UI reflects the capacity gate workers use.
+    const activeCapacity = await repository.getProviderCallCapacity?.("sarvam")
       || { activeCalls: 0, activeDispatches: 0 };
     const sarvamFields = [
       ["orgId", "SARVAM_ORG_ID"], ["workspaceId", "SARVAM_WORKSPACE_ID"], ["appId", "SARVAM_APP_ID"],
