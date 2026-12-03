@@ -38,7 +38,9 @@ def _google_access_token():
     region = os.environ["AWS_REGION"]
     host = f"sts.{region}.amazonaws.com"
     signed_request = AWSRequest(
-        method="POST",
+        # Google STS validates the AWS subject token using the standard
+        # GetCallerIdentity query protocol, which is a signed GET request.
+        method="GET",
         url=f"https://{host}/?Action=GetCallerIdentity&Version=2011-06-15",
         headers={"host": host, "x-goog-cloud-target-resource": audience},
     )
