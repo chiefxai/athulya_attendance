@@ -87,7 +87,9 @@ function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRecord[]):
   const checkOutDue = scheduledInstant(schedule.date, schedule.endTime);
   const now = Date.now();
   if (!records.length) {
-    return checkInDue && checkOutDue && now > checkOutDue.getTime() ? "attention_required" : "upcoming";
+    if (checkInDue && now < checkInDue.getTime()) return "upcoming";
+    if (checkOutDue && now > checkOutDue.getTime()) return "attention_required";
+    return checkInDue ? "delayed" : "upcoming";
   }
 
   const stages = records.flatMap((record) => [
