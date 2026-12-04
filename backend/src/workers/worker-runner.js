@@ -57,13 +57,13 @@ function startWorkers({ queue, handlers, dispatchCall = null, concurrency = 4, p
   };
 }
 
-async function processDueJobs({ queue, handlers, dispatchCall = null, maxJobs = 10, workerId = `http-${crypto.randomUUID()}` } = {}) {
+async function processDueJobs({ queue, handlers, dispatchCall = null, maxJobs = 10, jobTypes = null, workerId = `http-${crypto.randomUUID()}` } = {}) {
   if (!queue || !handlers) throw new Error("queue and handlers are required");
   const limit = Math.max(1, Math.min(100, Number(maxJobs) || 10));
   const result = { processed: 0, failed: 0, maxJobs: limit };
 
   while (result.processed < limit) {
-    const job = await queue.claim(workerId);
+    const job = await queue.claim(workerId, { jobTypes });
     if (!job) break;
     const heartbeat = setInterval(() => {
       queue.heartbeat(job.id, workerId).catch((error) => {
