@@ -6,8 +6,8 @@ const { isNoAnswerFailureCode } = require("./call-failure");
 function hasExplicitNoCallerSpeech(transcript) {
   const text = String(transcript || "").trim();
   if (!text) return false;
-  const turns = text.split(/\\r?\\n/).map((line) => {
-    const match = line.trim().match(/^([^:]{1,40}):\\s*(.*)$/);
+  const turns = text.split(/\r?\n/).map((line) => {
+    const match = line.trim().match(/^([^:]{1,40}):\s*(.*)$/);
     return match ? { speaker: match[1].trim().toLowerCase(), utterance: match[2].trim() } : null;
   }).filter((turn) => turn && turn.utterance);
   if (!turns.length) return false;
