@@ -70,3 +70,31 @@ for (const role of ["employee", "care_manager"]) {
     });
   }
 }
+
+test("user-labeled iPhone voicemail with invalid extraction follows the no-answer path", async () => {
+  const tx = {};
+  const calls = [];
+  const attempt = { id: "internal-voicemail", sessionId: "session", organizationId: "org", stage: "check_in", callTargetRole: "employee" };
+  const repository = {
+    async claimChiefVoiceWebhookEvent() { return true; },
+    async updateCallByProviderId() { return attempt; },
+    async clearSarvamAgentContext() { calls.push("clear"); },
+    async getAttendanceSession() { return { checkInStatus: "calling", language: "ta" }; },
+    async saveTranscript() { calls.push("transcript"); },
+    async saveCallOutcome(_id, outcome) { calls.push("outcome"); assert.equal(outcome.employeeIntent, undefined); },
+    async setStageStatus(_id, _stage, status, patch) { calls.push(status); if (status === "processing") assert.equal(patch.reason, "chiefvoice_post_call_completed"); },
+  };
+  const queue = {
+    transaction: fn => fn(tx),
+    async enqueue(type) { calls.push(type); },
+  };
+  const event = normalizeSarvamWebhook({
+    attempt_id: "provider-voicemail", status: "connected", duration: 8, interaction_id: "20261204/voicemail",
+    interaction_transcript: [{ role: "user", en_text: "Your call has been forwarded to voicemail." }],
+    final_agent_variables: null,
+  }, { routeAttemptId: "internal-voicemail" });
+  assert.equal(event.resultInvalid, true);
+  const result = await processChiefVoiceResult({ event, repository, queue });
+  assert.equal(result.reviewRequired, undefined);
+  assert.deepEqual(calls, ["clear", "sync_sarvam_artifacts", "transcript", "outcome", "processing", "extract_intent"]);
+});
