@@ -3,17 +3,12 @@
 const { mapChiefVoiceAttendanceResult } = require("../../infrastructure/integrations/chiefvoice-webhook");
 const { isNoAnswerFailureCode } = require("./call-failure");
 
-"use strict";
-
-const { mapChiefVoiceAttendanceResult } = require("../../infrastructure/integrations/chiefvoice-webhook");
-const { isNoAnswerFailureCode } = require("./call-failure");
-
 function hasExplicitNoCallerSpeech(transcript) {
   const text = String(transcript || "").trim();
   if (!text) return false;
   // Voicemail can be transcribed as a caller/user turn. These explicit
   // automated prompts override Sarvam's speaker label.
-  const automatedAnswer = /(?:\\b(?:live voicemail|voicemail|voice\\s*mail|mailbox|automated (?:call )?screening|screening (?:assistant|prompt)|recorded greeting|leave (?:me )?a message|leave your message|record your message|after the (?:tone|beep)|at the (?:tone|beep)|call has been forwarded to)\\b|(?:please|kindly) say your name.{0,45}(?:calling|call)|this (?:call|phone) is being screened|உங்கள் செய்தியை (?:பதிவு|விட)|பீப் ஒலிக்குப் பிறகு)/iu;
+  const automatedAnswer = /(?:\b(?:live voicemail|voicemail|voice\s*mail|mailbox|automated (?:call )?screening|screening (?:assistant|prompt)|recorded greeting|leave (?:me )?a message|leave your message|record your message|after the (?:tone|beep)|at the (?:tone|beep)|call has been forwarded to)\b|(?:please|kindly) say your name.{0,45}(?:calling|call)|this (?:call|phone) is being screened|உங்கள் செய்தியை (?:பதிவு|விட)|பீப் ஒலிக்குப் பிறகு)/iu;
   if (automatedAnswer.test(text)) return true;
   const turns = text.split(/\r?\n/).map((line) => {
     const match = line.trim().match(/^([^:]{1,40}):\s*(.*)$/);

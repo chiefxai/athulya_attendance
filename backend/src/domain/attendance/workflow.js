@@ -62,7 +62,7 @@ function hasCallerSpeechTranscript(transcript) {
   if (!text) return false;
   // iPhone Live Voicemail and recorded greetings may be labelled as caller/user
   // turns. Explicit automated-answer phrases take precedence over that label.
-  const automatedAnswer = /(?:\\b(?:live voicemail|voicemail|voice\\s*mail|mailbox|automated (?:call )?screening|screening (?:assistant|prompt)|recorded greeting|leave (?:me )?a message|leave your message|record your message|after the (?:tone|beep)|at the (?:tone|beep)|call has been forwarded to)\\b|(?:please|kindly) say your name.{0,45}(?:calling|call)|this (?:call|phone) is being screened|உங்கள் செய்தியை (?:பதிவு|விட)|பீப் ஒலிக்குப் பிறகு)/iu;
+  const automatedAnswer = /(?:\b(?:live voicemail|voicemail|voice\s*mail|mailbox|automated (?:call )?screening|screening (?:assistant|prompt)|recorded greeting|leave (?:me )?a message|leave your message|record your message|after the (?:tone|beep)|at the (?:tone|beep)|call has been forwarded to)\b|(?:please|kindly) say your name.{0,45}(?:calling|call)|this (?:call|phone) is being screened|உங்கள் செய்தியை (?:பதிவு|விட)|பீப் ஒலிக்குப் பிறகு)/iu;
   if (automatedAnswer.test(text)) return false;
   const labelledLines = text.split(/\\r?\\n/).map((line) => {
     const match = line.trim().match(/^([^:]{1,40}):\\s*(.*)$/);
