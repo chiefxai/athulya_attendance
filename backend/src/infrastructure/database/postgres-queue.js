@@ -144,22 +144,26 @@ class PostgresJobQueue {
     return result.rows;
   }
 
-  async claim(workerId) {
+  async claim(workerId, { jobTypes = null } = {}) {
+    if (jobTypes !== null && (!Array.isArray(jobTypes) || jobTypes.length === 0 || jobTypes.some(type => typeof type !== "string" || !type))) {
+      throw new Error("jobTypes must be a non-empty array of job type strings");
+    }
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       const result = await client.query(
         `WITH candidate AS (
            SELECT id FROM attendance_jobs
-           WHERE (status = 'queued' AND run_at <= NOW())
-              OR (status = 'running' AND lease_until < NOW())
+           WHERE ((status = 'queued' AND run_at <= NOW())
+              OR (status = 'running' AND lease_until < NOW()))
+             AND ($3::text[] IS NULL OR job_type = ANY($3::text[]))
            ORDER BY run_at, created_at
            FOR UPDATE SKIP LOCKED LIMIT 1
          )
          UPDATE attendance_jobs j SET status = 'running', attempts = j.attempts + 1,
            lease_owner = $1, lease_until = NOW() + ($2 * INTERVAL '1 millisecond'), updated_at = NOW()
          FROM candidate WHERE j.id = candidate.id RETURNING j.*`,
-        [workerId, this.leaseMs],
+        [workerId, this.leaseMs, jobTypes],
       );
       await client.query("COMMIT");
       return result.rows[0] || null;
