@@ -7,6 +7,7 @@ const {
   chooseAttendanceAction,
   inferRequestedCallbackAt,
   chiefVoiceTemplateScenario,
+  isAllowedDevCallRecipient,
 } = require("../src/domain/attendance/workflow");
 const { createChiefVoiceClient } = require("../src/infrastructure/integrations/chiefvoice-client");
 
@@ -215,4 +216,67 @@ test("outbound attendance request stays within ChiefVoice's combined context lim
   await handlers.place_call({ sessionId: session.id, taskId: "task-1", stage: "check_in", attemptNumber: 1 });
 
   assert.ok(serializedContextBytes < 10_000, `ChiefVoice context payload was ${serializedContextBytes} bytes (10 KB safety budget)`);
+});
+
+
+test("Dev mock-call allowlist permits only the configured Mock Caregiver and manager", (t) => {
+  const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES };
+  t.after(() => {
+    if (previous.environment === undefined) delete process.env.ENVIRONMENT;
+    else process.env.ENVIRONMENT = previous.environment;
+    if (previous.allowed === undefined) delete process.env.DEV_CALL_ALLOWED_PHONES;
+    else process.env.DEV_CALL_ALLOWED_PHONES = previous.allowed;
+  });
+  process.env.ENVIRONMENT = "dev";
+  process.env.DEV_CALL_ALLOWED_PHONES = "+916384670687, +919999900001";
+  assert.equal(isAllowedDevCallRecipient("+916384670687"), true);
+  assert.equal(isAllowedDevCallRecipient("+919999900001"), true);
+  assert.equal(isAllowedDevCallRecipient("+919876543210"), false);
+  assert.equal(isAllowedDevCallRecipient("+919876543210", { ENVIRONMENT: "prod" }), true);
+  assert.equal(isAllowedDevCallRecipient("+916384670687", { ENVIRONMENT: "dev" }), false);
+});
+
+test("Dev placement suppresses an unapproved caregiver before requesting a provider call", async (t) => {
+  const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES, provider: process.env.CALL_PROVIDER };
+  t.after(() => {
+    for (const [name, value] of [["ENVIRONMENT", previous.environment], ["DEV_CALL_ALLOWED_PHONES", previous.allowed], ["CALL_PROVIDER", previous.provider]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.ENVIRONMENT = "dev";
+  process.env.DEV_CALL_ALLOWED_PHONES = "+916384670687,+919999900001";
+  process.env.CALL_PROVIDER = "sarvam";
+  const statusChanges = [];
+  let providerRequests = 0;
+  let placementFailure = false;
+  const session = {
+    id: "session-non-mock", organizationId: "athulya", sessionStatus: "active",
+    checkInStatus: "scheduled", checkInTask: { id: "task-non-mock" },
+    employee: { name: "Other Caregiver", phoneNumber: "+919876543210" },
+    patient: { name: "Mock Patient", address: "Chennai" }, activeContext: { checkIn: {} },
+  };
+  const repository = {
+    getAttendanceSession: async () => session,
+    getOrganizationCallSettings: async () => ({}),
+    createCallAttempt: async () => ({ id: "attempt-non-mock", shouldPlace: true, status: "scheduled" }),
+    reserveOutboundCallSlot: async () => ({ reserved: true }),
+    markCallPlacing: async () => true,
+    markCallPlacementFailed: async () => { placementFailure = true; },
+    releaseOutboundCallSlot: async () => {},
+    setStageStatus: async (_id, _stage, status, patch) => statusChanges.push({ status, patch }),
+  };
+  const handlers = createAttendanceHandlers({
+    repository,
+    queue: { enqueue: async () => {} },
+    chiefvoice: { createOutboundCall: async () => { providerRequests += 1; return { attempt_id: "unexpected" }; } },
+    backend: {},
+  });
+
+  await handlers.place_call({ sessionId: session.id, taskId: "task-non-mock", stage: "check_in", attemptNumber: 1 });
+
+  assert.equal(providerRequests, 0);
+  assert.equal(placementFailure, true);
+  assert.equal(statusChanges.at(-1).status, "review");
+  assert.equal(statusChanges.at(-1).patch.reason, "dev_recipient_not_allowlisted");
 });

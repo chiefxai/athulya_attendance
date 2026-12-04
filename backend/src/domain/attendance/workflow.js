@@ -76,6 +76,15 @@ function validateReportedTime(value, now = new Date()) {
   return timestamp > now.getTime() ? "future_reported_time" : null;
 }
 
+function isAllowedDevCallRecipient(phoneNumber, environment = process.env) {
+  if (String(environment.ENVIRONMENT || "").toLowerCase() !== "dev") return true;
+  const allowlist = String(environment.DEV_CALL_ALLOWED_PHONES || "")
+    .split(",")
+    .map((value) => normalizeIndianMobile(value))
+    .filter(Boolean);
+  return allowlist.includes(phoneNumber);
+}
+
 function chiefVoiceTemplateScenario({ stage, attemptNumber = 1, consecutiveNoAnswer = 0, context = {}, technicalFailureRetry = false }) {
   if (context.call_purpose === "care_manager_escalation") return "CARE_MANAGER_ESCALATION";
   const stageKey = stage === "check_out" ? "CHECK_OUT" : "CHECK_IN";
@@ -219,6 +228,17 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       await repository.releaseOutboundCallSlot(attempt.id);
       await repository.setStageStatus(sessionId, stage, callTargetRole === "care_manager" ? "unresolved" : "review", {
         reason: callTargetRole === "care_manager" ? "care_manager_phone_unavailable" : "caregiver_phone_unavailable",
+      });
+      return;
+    }
+    if (!isAllowedDevCallRecipient(normalizedTargetPhone)) {
+      await repository.markCallPlacementFailed(attempt.id, "Recipient is not allowlisted for Dev mock-call testing");
+      await repository.releaseOutboundCallSlot(attempt.id);
+      await repository.setStageStatus(sessionId, stage, callTargetRole === "care_manager" ? "unresolved" : "review", {
+        reason: "dev_recipient_not_allowlisted", callAttemptId: attempt.id,
+      });
+      console.warn("[place-call] suppressed", {
+        reason: "dev_recipient_not_allowlisted", sessionId, stage, callAttemptId: attempt.id,
       });
       return;
     }
@@ -1184,4 +1204,4 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
   };
 }
 
-module.exports = { createAttendanceHandlers, classifyCallStatus, chooseAttendanceAction, normalizeCallbackTime, inferRequestedCallbackAt, chiefVoiceTemplateScenario };
+module.exports = { createAttendanceHandlers, classifyCallStatus, chooseAttendanceAction, normalizeCallbackTime, inferRequestedCallbackAt, chiefVoiceTemplateScenario, isAllowedDevCallRecipient };

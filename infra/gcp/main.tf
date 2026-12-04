@@ -1003,6 +1003,13 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "ENVIRONMENT"
         value = var.environment
       }
+      dynamic "env" {
+        for_each = var.environment == "dev" ? [1] : []
+        content {
+          name  = "DEV_CALL_ALLOWED_PHONES"
+          value = "+916384670687,+919999900001"
+        }
+      }
       env {
         name  = "APP_ENV"
         value = var.environment == "dev" ? "development" : "production"
