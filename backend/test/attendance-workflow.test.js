@@ -280,3 +280,22 @@ test("Dev placement suppresses an unapproved caregiver before requesting a provi
   assert.equal(statusChanges.at(-1).status, "review");
   assert.equal(statusChanges.at(-1).patch.reason, "dev_recipient_not_allowlisted");
 });
+
+test("check-out callback_needed schedules the agreed caregiver callback", () => {
+  const callbackAt = "2026-12-04T10:15:00.000Z";
+  const decision = chooseAttendanceAction("check_out", {
+    employeeIntent: "still_on_duty",
+    exceptionCode: "callback_needed",
+    requestedCallbackAt: callbackAt,
+  });
+  assert.deepEqual(decision, { action: "follow_up", runAt: callbackAt });
+});
+
+test("unrelated checkout exceptions still require review", () => {
+  const decision = chooseAttendanceAction("check_out", {
+    employeeIntent: "still_on_duty",
+    exceptionCode: "identity_mismatch",
+    requestedCallbackAt: "2026-12-04T10:15:00.000Z",
+  });
+  assert.deepEqual(decision, { action: "review", reason: "identity_mismatch" });
+});

@@ -97,7 +97,12 @@ function chiefVoiceTemplateScenario({ stage, attemptNumber = 1, consecutiveNoAns
 
 function chooseAttendanceAction(stage, outcome = {}) {
   if (outcome.employeeIntent === "no_human_answer") return { action: "retry_no_answer" };
-  if (outcome.exceptionCode || outcome.employeeIntent === "wrong_assignment") {
+  // callback_needed is an expected follow-up outcome when the caregiver is
+  // still on duty or will arrive later. Let the stage-specific logic schedule
+  // that callback; all other exceptions still require manual review.
+  const callbackException = outcome.exceptionCode === "callback_needed"
+    && ["will_arrive_later", "still_on_duty"].includes(outcome.employeeIntent);
+  if ((outcome.exceptionCode && !callbackException) || outcome.employeeIntent === "wrong_assignment") {
     return { action: "review", reason: outcome.exceptionCode || outcome.employeeIntent || "unclear" };
   }
   if (stage === "check_in") {
