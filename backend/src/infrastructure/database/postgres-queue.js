@@ -169,6 +169,90 @@ class PostgresJobQueue {
     } finally { client.release(); }
   }
 
+  // Persist the delivery intent before the external createTask call. A crash
+  // after creation is retried with the same deterministic Cloud Tasks name.
+  async beginCallDispatch(jobId, workerId) {
+    return this.transaction(async client => {
+      const jobResult = await client.query(
+        "SELECT payload,dispatch_state FROM attendance_jobs WHERE id=$1 AND job_type='place_call' AND status='running' AND lease_owner=$2",
+        [jobId, workerId],
+      );
+      const job = jobResult.rows[0];
+      if (!job) throw new Error("Call dispatch job lease is invalid");
+      const { sessionId, stage } = job.payload;
+      if (!sessionId || !["check_in","check_out"].includes(stage)) throw Object.assign(new Error("Invalid call job identity"), { retryable: false });
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`attendance-dispatch:${sessionId}:${stage}`]);
+      if (["consumed","cancelled"].includes(job.dispatch_state)) return "skip";
+      const other = await client.query(
+        `SELECT 1 FROM attendance_jobs WHERE id<>$1 AND job_type='place_call'
+         AND payload->>'sessionId'=$2 AND payload->>'stage'=$3
+         AND dispatch_state IN ('pending','legacy_unverified') LIMIT 1`, [jobId, sessionId, stage],
+      );
+      if (job.dispatch_state === "legacy_unverified" || other.rowCount) {
+        // Retain this durable job without consuming its retry budget. Do not
+        // create more Cloud Tasks for a blocked stage.
+        const deferred = await client.query(
+          `UPDATE attendance_jobs SET status='queued',run_at=NOW()+INTERVAL '90 seconds',
+           attempts=GREATEST(attempts-1,0),lease_owner=NULL,lease_until=NULL,updated_at=NOW()
+           WHERE id=$1 AND status='running' AND lease_owner=$2 RETURNING run_at`, [jobId, workerId],
+        );
+        if (!deferred.rowCount) throw new Error("Call dispatch job lease was lost");
+        await client.query(
+          `INSERT INTO attendance_schedule_outbox(job_id,action,run_at,status,available_at)
+           VALUES($1,'upsert',$2,'pending',NOW())
+           ON CONFLICT(job_id) DO UPDATE SET action='upsert',run_at=EXCLUDED.run_at,status='pending',attempts=0,
+             available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW()`, [jobId, deferred.rows[0].run_at],
+        );
+        return "deferred";
+      }
+      const result = await client.query(
+        `UPDATE attendance_jobs SET dispatch_state=COALESCE(dispatch_state,'pending'),
+           dispatch_started_at=COALESCE(dispatch_started_at,NOW()),updated_at=NOW()
+         WHERE id=$1 AND job_type='place_call' AND status='running' AND lease_owner=$2
+           AND (dispatch_state IS NULL OR dispatch_state IN ('pending','consumed','cancelled'))
+         RETURNING dispatch_state`, [jobId, workerId],
+      );
+      if (!result.rowCount) throw new Error("Call dispatch job lease or state is invalid");
+      return result.rows[0].dispatch_state === "pending" ? "dispatch" : "skip";
+    });
+  }
+
+  async claimCallDispatch(jobId, owner) {
+    const result = await this.pool.query(
+      `WITH candidate AS (
+         SELECT j.id,j.dispatch_owner IS NOT NULL AS reclaimed
+         FROM attendance_jobs j WHERE j.id=$1 AND j.job_type='place_call' AND j.dispatch_state='pending'
+           AND (j.dispatch_owner IS NULL OR j.dispatch_lease_until<=NOW())
+           AND NOT EXISTS (
+             SELECT 1 FROM attendance_jobs old WHERE old.id<>j.id AND old.job_type='place_call'
+               AND old.payload->>'sessionId'=j.payload->>'sessionId' AND old.payload->>'stage'=j.payload->>'stage'
+               AND old.dispatch_state='legacy_unverified'
+           )
+         FOR UPDATE
+       )
+       UPDATE attendance_jobs j SET dispatch_owner=$2,
+         dispatch_lease_until=NOW()+INTERVAL '5 minutes',updated_at=NOW()
+       FROM candidate c WHERE j.id=c.id RETURNING j.payload,c.reclaimed`, [jobId, owner],
+    );
+    if (result.rowCount) return { state: "claimed", payload: result.rows[0].payload, reclaimed: result.rows[0].reclaimed === true };
+    const existing = await this.pool.query(
+      "SELECT dispatch_state FROM attendance_jobs WHERE id=$1 AND job_type='place_call'", [jobId],
+    );
+    const state = existing.rows[0]?.dispatch_state;
+    return { state: ["consumed", "cancelled"].includes(state) ? state : "unavailable" };
+  }
+
+  async finishCallDispatch(jobId, owner, consumed) {
+    const result = await this.pool.query(
+      `UPDATE attendance_jobs SET dispatch_state=CASE WHEN $3 THEN 'consumed' ELSE 'pending' END,
+         dispatch_finished_at=CASE WHEN $3 THEN NOW() ELSE NULL END,
+         dispatch_owner=NULL,dispatch_lease_until=NULL,updated_at=NOW()
+       WHERE id=$1 AND dispatch_owner=$2 AND dispatch_state='pending' RETURNING id`,
+      [jobId, owner, consumed],
+    );
+    if (!result.rowCount) throw new Error("Call dispatch execution lease was lost");
+  }
+
   async complete(jobId, workerId) {
     await this.transaction(async (client) => {
       const result = await client.query(

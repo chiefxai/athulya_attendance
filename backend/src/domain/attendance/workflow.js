@@ -123,7 +123,9 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
   if (missing.length) throw new Error(`Attendance workflow dependencies required: ${missing.join(", ")}`);
   const taskFor = (session, stage) => stage === "check_in" ? session?.checkInTask : session?.checkOutTask;
 
-  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false }) {
+  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false }, { cloudTask = false, recoveringDispatch = false } = {}) {
+    if (!["check_in","check_out"].includes(stage) || !["employee","care_manager"].includes(callTargetRole)
+      || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) return;
     const session = await repository.getAttendanceSession(sessionId);
     // Check-in and check-out are independent tasks. Exhausting check-in retries
     // must not close the shared assignment; only an explicit cancellation or a
@@ -133,10 +135,24 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     if (!task || (taskId && task.id !== taskId)) return;
     const stageStatus = stage === "check_in" ? session.checkInStatus : session.checkOutStatus;
     if (["confirmed", "missed", "not_answered", "unresolved", "review"].includes(stageStatus)) return;
+    const settings = repository.getOrganizationCallSettings ? await repository.getOrganizationCallSettings(session.organizationId) : {};
+    const maxConsecutiveNoAnswer = settings.callRetry?.maxConsecutiveNoAnswer ?? retry.maxConsecutiveNoAnswer ?? 3;
+    const stageContextBefore = session.activeContext?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
+    // A task executed early by Cloud Tasks should retry, not be acknowledged.
+    if (cloudTask && stageContextBefore.nextCallAt && Date.parse(stageContextBefore.nextCallAt)>Date.now()) {
+      throw Object.assign(new Error("Call is not due yet"), { status: 429, safeToRetry: true });
+    }
     const attempt = await repository.createCallAttempt({
       organizationId: session.organizationId, sessionId, stage, attemptNumber,
-      callTargetRole, scheduledAt: new Date(), consecutiveNoAnswer,
+      callTargetRole, scheduledAt: new Date(), consecutiveNoAnswer, maxConsecutiveNoAnswer,
+      recoveringDispatch: cloudTask || recoveringDispatch, maxTechnicalAttempts: Math.max(1, Number(process.env.CHIEFVOICE_CALL_FAILURE_MAX_ATTEMPTS) || 2),
     });
+    if (!attempt) return;
+    if (attempt.blockedReason) {
+      await repository.setStageStatus(sessionId, stage, "review", { reason: attempt.blockedReason, ...(attempt.id ? { callAttemptId: attempt.id } : {}) });
+      return;
+    }
+    consecutiveNoAnswer = attempt.consecutiveNoAnswerBefore ?? consecutiveNoAnswer;
     if (attempt.providerCallId && attempt.provider === (process.env.CALL_PROVIDER || "sarvam") && !attempt.outcome) {
       if (attempt.provider === "sarvam") return;
       await queue.enqueue("poll_chiefvoice_call", { callAttemptId: attempt.id, pollCount: 0 }, {
@@ -146,9 +162,8 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       return;
     }
     if (!attempt.shouldPlace || attempt.status !== "scheduled") {
-      if (attempt.status === "placing" && !attempt.providerCallId) {
-        await repository.setStageStatus(sessionId, stage, "review", { reason: "call_placement_reconciliation_required", callAttemptId: attempt.id });
-      }
+      // Another delivery may be placing this attempt. Do not overwrite its
+      // stage or issue another provider request.
       return;
     }
     const reserved = await repository.reserveOutboundCallSlot({
@@ -165,6 +180,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         reason: reserved?.reason || "provider_capacity", sessionId, stage, callAttemptId: attempt.id,
         capacityWaitCount, retryAfterMs,
       });
+      if (cloudTask) throw Object.assign(new Error("Call capacity unavailable"), { status: 429, safeToRetry: true });
       const nextWait = capacityWaitCount + 1;
       await queue.enqueue("place_call", { sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait, consecutiveNoAnswer, technicalFailureRetry }, {
         idempotencyKey: `capacity:${sessionId}:${stage}:${callTargetRole}:${attemptNumber}:${nextWait}`,
@@ -207,7 +223,22 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       return;
     }
     if ((process.env.CALL_PROVIDER || "sarvam") === "sarvam") {
-      await repository.setSarvamAttemptTargetPhone(attempt.id, normalizedTargetPhone);
+      const claimedPhone = await repository.setSarvamAttemptTargetPhone(attempt.id, normalizedTargetPhone);
+      if (claimedPhone === false) {
+        await repository.resetCallAttemptForRetry(attempt.id);
+        await repository.releaseOutboundCallSlot(attempt.id);
+        await repository.releaseProviderDispatchLease(attempt.id);
+        const runAt = new Date(Date.now() + 15_000);
+        await repository.setStageStatus(sessionId, stage, stageStatus, {
+          ...stageContextBefore, status: stageStatus, nextCallAt: runAt.toISOString(),
+        });
+        if (cloudTask) throw Object.assign(new Error("Recipient already has an active call"), { status: 429, safeToRetry: true });
+        const nextWait = capacityWaitCount + 1;
+        await queue.enqueue("place_call", { sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait, consecutiveNoAnswer, technicalFailureRetry }, {
+          idempotencyKey: `capacity:${sessionId}:${stage}:${callTargetRole}:${attemptNumber}:${nextWait}`, runAt,
+        });
+        return;
+      }
     }
     try {
       const stageContext = session.activeContext?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
@@ -339,7 +370,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         await repository.releaseOutboundCallSlot(attempt.id);
         await repository.releaseProviderDispatchLease(attempt.id);
         const retryAt = new Date(Date.now() + (error.retryAfterMs || Number(process.env.SARVAM_RATE_LIMIT_RETRY_MS) || 15_000));
-        await repository.setStageStatus(sessionId, stage, "retry", {
+        await repository.setStageStatus(sessionId, stage, callTargetRole === "care_manager" ? "escalated" : "retry", {
           reason: "sarvam_rate_limited", nextCallAt: retryAt.toISOString(), currentCallAttemptId: attempt.id,
         });
         error.safeToRetry = true;

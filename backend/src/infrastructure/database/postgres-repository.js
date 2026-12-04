@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const { retryCountForStage } = require("../../domain/attendance/retry-policy");
 
 function json(value) { return typeof value === "string" ? JSON.parse(value) : value; }
 const SARVAM_CALL_CONTEXT_FIELDS = new Set([
@@ -1021,7 +1022,7 @@ class PostgresRepository {
         ),
         client.query(
           `SELECT 1 FROM attendance_jobs
-           WHERE job_type='place_call' AND status IN ('queued','running')
+           WHERE job_type='place_call' AND (status IN ('queued','running') OR dispatch_state IN ('pending','legacy_unverified'))
              AND payload->>'sessionId'=$1 AND payload->>'stage'=$2
            LIMIT 1`,
           [task.assignment_session_id, task.stage],
@@ -1480,7 +1481,7 @@ class PostgresRepository {
     const sql = [
       "WITH followups AS (",
       "SELECT t.id AS task_id,t.assignment_session_id AS session_id,t.organization_id,t.stage,t.active_context AS stage_context",
-      "FROM attendance_stage_tasks t WHERE t.status IN ('follow_up','retry','escalated')",
+      "FROM attendance_stage_tasks t JOIN attendance_sessions s ON s.id=t.assignment_session_id WHERE t.status IN ('follow_up','retry','escalated') AND s.session_status NOT IN ('completed','cancelled')",
       ")",
       "SELECT f.task_id, f.session_id, f.organization_id, f.stage, f.stage_context->>'reason' AS reason, f.stage_context->>'nextCallAt' AS due_at,",
       "COALESCE(NULLIF(f.stage_context->>'careManagerMaxAttempts','')::int,0) AS care_manager_max_attempts,",
@@ -1490,11 +1491,13 @@ class PostgresRepository {
       "(SELECT j.id FROM attendance_jobs j WHERE j.job_type='place_call' AND j.payload->>'sessionId'=f.session_id::text AND j.payload->>'stage'=f.stage AND COALESCE(j.payload->>'callTargetRole','employee')=CASE WHEN f.stage_context->>'status'='escalated' THEN 'care_manager' ELSE 'employee' END AND j.status='queued' ORDER BY j.run_at,j.created_at LIMIT 1) AS queued_job_id,",
       "(SELECT (j.payload->>'attemptNumber')::int FROM attendance_jobs j WHERE j.job_type='place_call' AND j.payload->>'sessionId'=f.session_id::text AND j.payload->>'stage'=f.stage AND COALESCE(j.payload->>'callTargetRole','employee')=CASE WHEN f.stage_context->>'status'='escalated' THEN 'care_manager' ELSE 'employee' END AND j.status='queued' ORDER BY j.run_at,j.created_at LIMIT 1) AS queued_attempt_number,",
       "EXISTS(SELECT 1 FROM attendance_jobs j WHERE j.job_type='place_call' AND j.payload->>'sessionId'=f.session_id::text AND j.payload->>'stage'=f.stage AND COALESCE(j.payload->>'callTargetRole','employee')=CASE WHEN f.stage_context->>'status'='escalated' THEN 'care_manager' ELSE 'employee' END AND j.status='running') AS has_running_job,",
+      "EXISTS(SELECT 1 FROM attendance_jobs j WHERE j.job_type='place_call' AND j.payload->>'sessionId'=f.session_id::text AND j.payload->>'stage'=f.stage AND j.dispatch_state IN ('pending','legacy_unverified')) AS has_pending_dispatch,",
       "(SELECT COALESCE(a.consecutive_no_answer_before,0)::int FROM attendance_call_attempts a WHERE a.session_id=f.session_id AND a.stage=f.stage AND a.call_target_role=CASE WHEN f.stage_context->>'status'='escalated' THEN 'care_manager' ELSE 'employee' END ORDER BY a.attempt_number DESC,a.created_at DESC LIMIT 1) AS last_no_answer_before,",
       "(SELECT LOWER(REPLACE(REPLACE(REPLACE(a.status,'-',''),'_',''),' ','')) FROM attendance_call_attempts a WHERE a.session_id=f.session_id AND a.stage=f.stage AND a.call_target_role=CASE WHEN f.stage_context->>'status'='escalated' THEN 'care_manager' ELSE 'employee' END ORDER BY a.attempt_number DESC,a.created_at DESC LIMIT 1) AS last_attempt_status",
       "FROM followups f",
       "WHERE NULLIF(f.stage_context->>'nextCallAt','') IS NOT NULL AND (f.stage_context->>'nextCallAt')::timestamptz <= NOW()",
-      "AND NOT EXISTS(SELECT 1 FROM attendance_call_attempts a WHERE a.session_id=f.session_id AND a.stage=f.stage AND a.call_target_role=CASE WHEN f.stage_context->>'status'='escalated' THEN 'care_manager' ELSE 'employee' END AND a.ended_at IS NULL AND LOWER(REPLACE(REPLACE(REPLACE(a.status,'-',''),'_',''),' ','')) IN ('placing','ringing','answered','inprogress'))",
+      "AND NOT EXISTS(SELECT 1 FROM attendance_call_attempts a WHERE a.session_id=f.session_id AND a.stage=f.stage AND a.call_target_role=CASE WHEN f.stage_context->>'status'='escalated' THEN 'care_manager' ELSE 'employee' END AND a.ended_at IS NULL AND LOWER(REPLACE(REPLACE(REPLACE(a.status,'-',''),'_',''),' ','')) IN ('placing','starting','ringing','calling','answered','inprogress','timeoutunknown'))",
+      "AND NOT EXISTS(SELECT 1 FROM attendance_jobs j WHERE j.job_type='place_call' AND j.payload->>'sessionId'=f.session_id::text AND j.payload->>'stage'=f.stage AND j.dispatch_state IN ('pending','legacy_unverified'))",
       "ORDER BY (f.stage_context->>'nextCallAt')::timestamptz LIMIT $1",
     ].join(" ");
     const { rows } = await this.pool.query(sql, [safeLimit]);
@@ -1512,6 +1515,7 @@ class PostgresRepository {
       queuedJobId: row.queued_job_id || null,
       queuedAttemptNumber: row.queued_attempt_number == null ? null : Number(row.queued_attempt_number),
       hasRunningJob: row.has_running_job === true,
+      hasPendingDispatch: row.has_pending_dispatch === true,
       lastNoAnswerBefore: Number(row.last_no_answer_before) || 0,
       lastAttemptStatus: row.last_attempt_status || null,
     }));
@@ -1631,25 +1635,99 @@ class PostgresRepository {
     }));
   }
 
-  async createCallAttempt({ organizationId, sessionId, stage, attemptNumber, callTargetRole = "employee", scheduledAt, consecutiveNoAnswer = 0 }) {
-    const r = await this.pool.query(
-      `INSERT INTO attendance_call_attempts (organization_id,session_id,stage,attempt_number,call_target_role,scheduled_at,status,consecutive_no_answer_before)
-       VALUES ($1,$2,$3,$4,$5,$6,'scheduled',$7)
-       ON CONFLICT (session_id,stage,call_target_role,attempt_number) DO NOTHING
-       RETURNING *`, [organizationId, sessionId, stage, attemptNumber, callTargetRole, scheduledAt, consecutiveNoAnswer],
-    );
-    if (r.rows[0]) return { ...this.mapAttempt(r.rows[0]), shouldPlace: true };
-    const existing = await this.pool.query("SELECT * FROM attendance_call_attempts WHERE session_id=$1 AND stage=$2 AND call_target_role=$3 AND attempt_number=$4", [sessionId, stage, callTargetRole, attemptNumber]);
-    const attempt = this.mapAttempt(existing.rows[0]);
-    // Capacity-deferred attempts stay scheduled; the conditional transition
-    // in markCallPlacing below ensures only one worker can place the call.
-    return { ...attempt, shouldPlace: attempt.status === "scheduled" && !attempt.providerCallId };
+  async createCallAttempt({ organizationId, sessionId, stage, attemptNumber, callTargetRole = "employee", scheduledAt, consecutiveNoAnswer = 0, maxConsecutiveNoAnswer = 3, maxTechnicalAttempts = 2, recoveringDispatch = false }) {
+    if (!["check_in","check_out"].includes(stage) || !["employee","care_manager"].includes(callTargetRole)
+      || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) return null;
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Serialize all attempt creation for the assignment across replicas.
+      // The same row lock also coordinates explicit administrative retries.
+      const result = await client.query(
+        "SELECT session_status,check_in_status,check_out_status,active_context FROM attendance_sessions WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+        [sessionId, organizationId],
+      );
+      const session = result.rows[0];
+      const stageStatus = session?.[stage === "check_in" ? "check_in_status" : "check_out_status"];
+      const context = session?.active_context?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
+      const allowed = session && !["completed","cancelled"].includes(session.session_status)
+        && (callTargetRole === "care_manager" ? stageStatus === "escalated" : ["scheduled","retry","follow_up"].includes(stageStatus));
+      if (!session || ["completed","cancelled"].includes(session.session_status)) {
+        await client.query("COMMIT"); return null;
+      }
+      const existing = await client.query(
+        `SELECT * FROM attendance_call_attempts WHERE session_id=$1 AND stage=$2
+         ORDER BY attempt_number DESC,created_at DESC`, [sessionId, stage],
+      );
+      const latest = existing.rows.find(a => a.call_target_role === callTargetRole);
+      const same = latest?.attempt_number === attemptNumber ? latest : null;
+      // If a previous request lost its execution lease during placement,
+      // absence of a provider ID is not proof that the provider never dialled.
+      if (recoveringDispatch && same?.status === "placing" && !same.provider_call_id
+        && ["calling","escalated","scheduled","retry","follow_up"].includes(stageStatus)) {
+        await client.query("COMMIT"); return { id: same.id, blockedReason: "call_placement_reconciliation_required" };
+      }
+      if (same?.provider_call_id && !same.outcome && same.provider === "chiefvoice"
+        && ["calling","escalated","processing"].includes(stageStatus)) {
+        await client.query("COMMIT"); return { ...this.mapAttempt(same), shouldPlace: false };
+      }
+      if (!allowed || (context.nextCallAt && Date.parse(context.nextCallAt)>Date.now())) {
+        await client.query("COMMIT"); return null;
+      }
+      const active = existing.rows.some(a => a.id !== same?.id &&
+        ["scheduled","placing","starting","ringing","calling","answered","in-progress","in_progress","inprogress","timeout_unknown"].includes(a.status));
+      if (active || (same && (same.status !== "scheduled" || same.provider_call_id))
+        || (!same && attemptNumber !== (latest?.attempt_number || 0)+1)) {
+        await client.query("COMMIT"); return null;
+      }
+      // Existing scheduled rows already own the retry budget (including an
+      // administrative reset or provider rate-limit retry of this attempt).
+      const count = same ? same.consecutive_no_answer_before || 0 : latest
+        ? retryCountForStage({ reason: context.reason, lastAttemptStatus: latest.status, lastNoAnswerBefore: latest.consecutive_no_answer_before })
+        : 0;
+      if (count >= maxConsecutiveNoAnswer
+        || (context.reason === "chiefvoice_call_failed_retry" && attemptNumber > maxTechnicalAttempts)) {
+        await client.query("COMMIT"); return { blockedReason: "call_retry_budget_exhausted" };
+      }
+      if (same) {
+        await client.query("COMMIT"); return { ...this.mapAttempt(same), shouldPlace: true };
+      }
+      const inserted = await client.query(
+        `INSERT INTO attendance_call_attempts (organization_id,session_id,stage,attempt_number,call_target_role,scheduled_at,status,consecutive_no_answer_before)
+         VALUES ($1,$2,$3,$4,$5,$6,'scheduled',$7)
+         ON CONFLICT (session_id,stage,call_target_role,attempt_number) DO NOTHING RETURNING *`,
+        [organizationId, sessionId, stage, attemptNumber, callTargetRole, scheduledAt, count],
+      );
+      await client.query("COMMIT");
+      return inserted.rows[0] ? { ...this.mapAttempt(inserted.rows[0]), shouldPlace: true } : null;
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
   }
+
   async setSarvamWebhookTokenHash(callAttemptId, tokenHash) {
     await this.pool.query("UPDATE attendance_call_attempts SET sarvam_webhook_token_hash=$2,updated_at=NOW() WHERE id=$1", [callAttemptId, tokenHash]);
   }
   async setSarvamAttemptTargetPhone(callAttemptId, phoneNumber) {
-    await this.pool.query("UPDATE attendance_call_attempts SET target_phone_e164=$2,updated_at=NOW() WHERE id=$1", [callAttemptId, phoneNumber]);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // The context endpoint is keyed by normalized phone. Protect it even
+      // across distinct assignments/organizations calling the same recipient.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["sarvam-phone:" + phoneNumber]);
+      const active = await client.query(
+        `SELECT 1 FROM attendance_call_attempts WHERE target_phone_e164=$2 AND id<>$1
+         AND (status IN ('placing','starting','ringing','calling','answered','in-progress','in_progress','inprogress','timeout_unknown')
+           OR (status='placement_failed' AND EXISTS (SELECT 1 FROM outbound_call_slots slot WHERE slot.call_attempt_id=attendance_call_attempts.id AND slot.expires_at>NOW())))
+         LIMIT 1`, [callAttemptId, phoneNumber],
+      );
+      if (active.rowCount) { await client.query("COMMIT"); return false; }
+      const updated = await client.query(
+        "UPDATE attendance_call_attempts SET target_phone_e164=$2,updated_at=NOW() WHERE id=$1 AND status='placing' RETURNING id",
+        [callAttemptId, phoneNumber],
+      );
+      await client.query("COMMIT"); return updated.rowCount===1;
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
   }
   async setSarvamAgentVariables(callAttemptId, variables) {
     await this.pool.query("UPDATE attendance_call_attempts SET sarvam_agent_variables=$2::jsonb,updated_at=NOW() WHERE id=$1", [callAttemptId, JSON.stringify(variables)]);
@@ -1729,7 +1807,15 @@ class PostgresRepository {
     );
   }
   async markCallPlacing(id) {
-    const r = await this.pool.query("UPDATE attendance_call_attempts SET status='placing',updated_at=NOW() WHERE id=$1 AND status='scheduled' RETURNING id", [id]);
+    const r = await this.pool.query(
+      `UPDATE attendance_call_attempts a SET status='placing',updated_at=NOW()
+       FROM attendance_sessions s WHERE a.id=$1 AND a.status='scheduled' AND a.session_id=s.id
+         AND s.session_status NOT IN ('completed','cancelled')
+         AND CASE WHEN a.call_target_role='care_manager'
+           THEN (CASE WHEN a.stage='check_in' THEN s.check_in_status ELSE s.check_out_status END)='escalated'
+           ELSE (CASE WHEN a.stage='check_in' THEN s.check_in_status ELSE s.check_out_status END) IN ('scheduled','retry','follow_up')
+         END RETURNING a.id`, [id],
+    );
     return r.rowCount === 1;
   }
   async reserveOutboundCallSlot({ callAttemptId, organizationId, maxConcurrentCalls, maxConcurrentDispatches = 4, maxCallsPerSecond = 0.25, providerKey = "sarvam", ttlMinutes = 180 }) {
@@ -1812,6 +1898,46 @@ class PostgresRepository {
     );
     return { activeCalls: result.rows[0]?.active_calls || 0, activeDispatches: result.rows[0]?.active_dispatches || 0 };
   }
+  async expireStaleSarvamCalls({ olderThanMinutes = 20, limit = 100, client }) {
+    if (!client) throw new Error("A transaction is required for Sarvam timeout reconciliation");
+    const result = await client.query(
+      `WITH stale AS (
+         SELECT id FROM attendance_call_attempts
+         WHERE provider='sarvam' AND status IN ('starting','ringing') AND ended_at IS NULL
+           AND updated_at<=NOW()-($1*INTERVAL '1 minute')
+         ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT $2
+       )
+       UPDATE attendance_call_attempts a SET status='timeout_unknown',
+         raw_provider_event=COALESCE(a.raw_provider_event,'{}'::jsonb)
+           || jsonb_build_object('staleCallTimeout',true,'requiresReconciliation',true),updated_at=NOW()
+       FROM stale WHERE a.id=stale.id
+       RETURNING a.id,a.session_id,a.stage,a.organization_id`, [olderThanMinutes, limit],
+    );
+    for (const attempt of result.rows) {
+      // Only the currently tracked attempt may change its attendance stage.
+      // Do not regress a confirmed/cancelled stage or a newer call.
+      const current = await client.query(
+        `SELECT session_status,check_in_status,check_out_status,active_context
+         FROM attendance_sessions WHERE id=$1 FOR UPDATE`, [attempt.session_id],
+      );
+      const session = current.rows[0];
+      const status = session?.[attempt.stage === "check_in" ? "check_in_status" : "check_out_status"];
+      const context = session?.active_context?.[attempt.stage === "check_in" ? "checkIn" : "checkOut"] || {};
+      if (session && !["completed","cancelled"].includes(session.session_status)
+        && ["calling","escalated"].includes(status) && context.currentCallAttemptId === attempt.id) {
+        await this.setStageStatus(attempt.session_id, attempt.stage, "review", {
+          reason: "sarvam_terminal_webhook_missing", callAttemptId: attempt.id, nextCallAt: null,
+        }, client);
+      }
+      await client.query(
+        `INSERT INTO attendance_audit_events(organization_id,session_id,event_type,event_data)
+         VALUES($1,$2,'call_provider.reconciliation_required',jsonb_build_object('callAttemptId',$3::text,'stage',$4::text))`,
+        [attempt.organization_id, attempt.session_id, attempt.id, attempt.stage],
+      );
+    }
+    return result.rows;
+  }
+
   async releaseRejectedCallPlacementReservations({ olderThanMinutes = 1, limit = 100, client = this.pool } = {}) {
     const result = await client.query(
       `WITH rejected AS (
@@ -1846,7 +1972,7 @@ class PostgresRepository {
     const result = await client.query(
       `WITH stale AS (
          SELECT id FROM attendance_call_attempts
-         WHERE status IN ('starting','ringing') AND answered_at IS NULL
+         WHERE provider<>'sarvam' AND status IN ('starting','ringing') AND answered_at IS NULL
            AND updated_at <= NOW() - ($1 * INTERVAL '1 minute')
          ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT $2
        ), expired AS (

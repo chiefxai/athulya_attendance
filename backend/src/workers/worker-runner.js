@@ -29,7 +29,9 @@ function startWorkers({ queue, handlers, dispatchCall = null, concurrency = 4, p
       heartbeat.unref?.();
       try {
         if (job.job_type === "place_call" && dispatchCall) {
-          await dispatchCall(job);
+          const action = await queue.beginCallDispatch(job.id, workerId);
+          if (action === "deferred") continue;
+          if (action === "dispatch") await dispatchCall(job);
           await queue.complete(job.id, workerId);
           continue;
         }
@@ -71,7 +73,9 @@ async function processDueJobs({ queue, handlers, dispatchCall = null, maxJobs = 
     heartbeat.unref?.();
     try {
       if (job.job_type === "place_call" && dispatchCall) {
-        await dispatchCall(job);
+        const action = await queue.beginCallDispatch(job.id, workerId);
+        if (action === "deferred") continue;
+        if (action === "dispatch") await dispatchCall(job);
       } else {
         const handler = handlers[job.job_type];
         if (!handler) throw new Error(`No handler registered for job type ${job.job_type}`);

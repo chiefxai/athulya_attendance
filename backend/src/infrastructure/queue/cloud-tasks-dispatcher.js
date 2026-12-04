@@ -29,7 +29,7 @@ function createCloudTasksDispatcher({
               httpMethod: "POST",
               url: targetUrl,
               headers: { "Content-Type": "application/json", "X-Call-Task-Token": sharedSecret },
-              body: Buffer.from(JSON.stringify({ payload })).toString("base64"),
+              body: Buffer.from(JSON.stringify({ jobId: job.id, payload })).toString("base64"),
               oidcToken: { serviceAccountEmail, audience: new URL(targetUrl).origin },
             },
           },
