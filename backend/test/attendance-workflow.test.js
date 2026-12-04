@@ -29,6 +29,23 @@ test("check-in delay requests a follow-up instead of confirming attendance", () 
   assert.equal(decision.runAt, "2026-11-17T04:00:00.000Z");
 });
 
+test("check-in requires Sarvam to confirm both patient identity fields", () => {
+  const confirmed = {
+    employeeIntent: "arrival_confirmed",
+    patientNameConfirmed: true,
+    addressConfirmed: true,
+    reachedPatient: true,
+    reportedArrivalTime: "2026-11-17T04:00:00.000Z",
+  };
+  assert.equal(chooseAttendanceAction("check_in", confirmed).action, "confirm_stage");
+  assert.deepEqual(chooseAttendanceAction("check_in", { ...confirmed, patientNameConfirmed: false }), {
+    action: "review", reason: "check_in_not_confirmed",
+  });
+  assert.deepEqual(chooseAttendanceAction("check_in", { ...confirmed, addressConfirmed: false }), {
+    action: "review", reason: "check_in_not_confirmed",
+  });
+});
+
 test("check-out while still on duty requests a follow-up instead of completing attendance", () => {
   const decision = chooseAttendanceAction("check_out", {
     employeeIntent: "still_on_duty",

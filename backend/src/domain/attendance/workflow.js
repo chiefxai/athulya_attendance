@@ -231,6 +231,14 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
           || (stageContext.reason === "employee_requested_callback" ? stageContext.nextCallAt : "")
           || "",
       };
+      if (callTargetRole !== "care_manager" && stage === "check_in") {
+        // These values are hidden evaluation context for Sarvam. Its static
+        // instructions must never disclose them to the caregiver; the agent
+        // compares them with details the caregiver states and returns match
+        // booleans in the post-call result.
+        callContext.expected_patient_name = expectedPatientName;
+        callContext.expected_patient_address = expectedPatientAddress;
+      }
       if (callTargetRole === "care_manager") {
         const stageLabel = stage === "check_out" ? "check-out" : "check-in";
         callContext.call_purpose = "care_manager_escalation";
@@ -244,14 +252,6 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         callContext.escalation_message = session.metadata?.noCaregiverAssigned === true
           ? `No caregiver is assigned for the ${stageLabel} schedule. Please arrange coverage and contact operations.`
           : `Repeated ${stageLabel} calls were unanswered. Please contact operations.`;
-        callContext.care_manager_attendance_confirmation_instructions = session.metadata?.noCaregiverAssigned === true
-          ? "Speak natural Chennai Thunglish from the first word. Explain that no active caregiver is assigned to the patient's schedule for this check-in time. Ask the care manager to identify the caregiver or arrange coverage and give the operations team the update. Do not ask whether a caregiver arrived and do not claim attendance is confirmed. Never disclose patient name or address."
-          : stage === "check_in"
-            ? "Speak natural Chennai Thunglish from the first word. On the first call, say the caregiver's name, explain they missed check-in calls, ask whether they reached the patient's place, and ask the manager to check. If the manager agrees to check or follow up, ask when Athulya should call back, repeat the requested time, and confirm it. If the manager says the caregiver already arrived, ask the actual arrival time, repeat it, and confirm. On ordinary retries, the alert is already known: briefly mention caregiver name and check-in issue, then ask current status without repeating the full explanation. On a scheduled callback (care_manager_callback=true), ask only the current status; do not ask them to check again. If still pending or unclear, ask when to call back, repeat and confirm that time, and return it as callback_at. Each manager-requested callback is a follow-up and can be scheduled repeatedly without consuming the unanswered-call retry limit. If the manager answers but gives no confirmed status and requests no callback, return unconfirmed for manual review; do not trigger an automatic retry. Never disclose patient name or address."
-            : "Speak natural Chennai Thunglish from the first word. On the first call, say the caregiver's name, explain they missed check-out calls, ask whether they completed duty and left the patient's place, and ask the manager to check. If the manager agrees to check or follow up, ask when Athulya should call back, repeat the requested time, and confirm it. If the manager says the caregiver already checked out, ask the actual departure time, repeat it, and confirm. On ordinary retries, the alert is already known: briefly mention caregiver name and check-out issue, then ask current status without repeating the full explanation. On a scheduled callback (care_manager_callback=true), ask only the current status; do not ask them to check again. If still pending or unclear, ask when to call back, repeat and confirm that time, and return it as callback_at. Each manager-requested callback is a follow-up and can be scheduled repeatedly without consuming the unanswered-call retry limit. If the manager answers but gives no confirmed status and requests no callback, return unconfirmed for manual review; do not trigger an automatic retry. Never disclose patient name or address.";
-        callContext.care_manager_callback_instructions = session.metadata?.noCaregiverAssigned === true
-          ? "Do not return attendance_confirmed=true for a schedule without an assigned caregiver. Return attendance_confirmed=false and summarize the caregiver or coverage action the manager reports. Never state that check-in or check-out happened based only on this manager call."
-          : "When the care manager agrees to check/follow up and requests a callback time, capture the requested time as an absolute ISO 8601 callback_at using current_local_time and time_zone. A requested callback is a scheduled follow-up. On the scheduled callback, ask for the current attendance update only. If the manager confirms completion, return attendance_confirmed=true and the actual reported_at time. If still pending or unclear and the manager requests another call, capture the new callback_at; repeated manager-requested callbacks are allowed and do not consume the unanswered-call retry limit. If no new callback is requested, return attendance_confirmed=false with an accurate summary for manual review.";
         callContext.care_manager_callback = stageContext.reason === "care_manager_requested_callback";
       }
       const postCallContext = {
@@ -282,43 +282,28 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
           care_manager_name: person.name || "Care Manager",
           message: callContext.message,
           escalation_message: callContext.escalation_message,
-          care_manager_attendance_confirmation_instructions: callContext.care_manager_attendance_confirmation_instructions,
-          care_manager_callback_instructions: callContext.care_manager_callback_instructions,
           care_manager_callback: callContext.care_manager_callback,
         } : {}),
       };
       const templateScenario = chiefVoiceTemplateScenario({ stage, attemptNumber, consecutiveNoAnswer, technicalFailureRetry });
       const selectedScenario = callTargetRole === "care_manager" ? "CARE_MANAGER_ESCALATION" : templateScenario;
-      const callSettings = await repository.getOrganizationCallSettings(session.organizationId);
-      const callPrompts = require("./call-prompts").normalizeCallPrompts(callSettings.callPrompts);
-      const scenarioPrompts = callPrompts[selectedScenario];
-      callContext.app_live_prompt_instructions = [
-        scenarioPrompts.live,
-        callTargetRole === "care_manager" ? callContext.care_manager_attendance_confirmation_instructions : "",
-      ].filter(Boolean).join("\n\n");
-      postCallContext.app_post_call_prompt_instructions = [
-        scenarioPrompts.post,
-        callTargetRole === "care_manager" ? callContext.care_manager_callback_instructions : "",
-      ].filter(Boolean).join("\n\n");
       const provider = process.env.CALL_PROVIDER || "sarvam";
       const sarvamPostCallContext = Object.fromEntries([
         "language", "current_local_time", "time_zone", "attendance_stage", "scheduled_check_in_at",
         "scheduled_check_out_at", "attempt_number", "call_target_role", "consecutive_no_answer",
         "callback_requested_at", "expected_staff_name", "call_purpose", "care_manager_name",
-        "care_manager_callback", "message", "escalation_message", "app_post_call_prompt_instructions",
+        "care_manager_callback", "message", "escalation_message",
       ].filter((key) => postCallContext[key] != null).map((key) => [key, postCallContext[key]]));
       const callbackToken = crypto.randomBytes(32).toString("base64url");
       if (provider === "sarvam") {
         await repository.setSarvamWebhookTokenHash(attempt.id, crypto.createHash("sha256").update(callbackToken).digest("hex"));
         const agentVariableNames = [
-          // Never send stored patient identity or address to Sarvam. The agent
-          // collects only what the caregiver says; webhook processing compares
-          // those spoken values with the private schedule record.
           "language", "expected_staff_name", "scheduled_check_in_at",
           "scheduled_check_out_at", "attempt_number", "call_target_role", "consecutive_no_answer",
-          "callback_requested_at", "app_live_prompt_instructions", "app_post_call_prompt_instructions",
+          "callback_requested_at",
           "call_purpose", "care_manager_name", "care_manager_callback",
           "message", "escalation_message", "attendance_stage", "current_local_time", "time_zone",
+          "expected_patient_name", "expected_patient_address",
         ];
         const agentVariables = Object.fromEntries(agentVariableNames
           .filter((key) => callContext[key] != null)
@@ -556,6 +541,78 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     }
     if ((!transcriptSaved || (recordingExpected && !recordingSaved)) && (recordingPending || postCallResult.status === "rejected" || !transcriptSaved)) {
       await retryLater();
+    }
+  }
+
+  async function syncSarvamArtifacts({ callAttemptId, pollCount = 0 }) {
+    const attempt = await repository.getCallAttempt(callAttemptId);
+    if (!attempt?.sarvamInteractionId || attempt.provider !== "sarvam" || !attempt.sessionId) return;
+    const retryLater = async () => {
+      const maxPolls = Number(process.env.SARVAM_ARTIFACT_POLL_MAX_ATTEMPTS) || 12;
+      if (pollCount >= maxPolls) {
+        console.warn(`[attendance-worker] Sarvam artifacts remain unavailable attempt=${callAttemptId}`);
+        return;
+      }
+      const nextPoll = pollCount + 1;
+      const delayMs = Number(process.env.SARVAM_ARTIFACT_POLL_INTERVAL_MS) || 30_000;
+      await queue.enqueue("sync_sarvam_artifacts", { callAttemptId, pollCount: nextPoll }, {
+        idempotencyKey: `sarvam-artifacts:${callAttemptId}:${nextPoll}`,
+        runAt: new Date(Date.now() + delayMs),
+      });
+    };
+
+    let transcriptSaved = Boolean(await repository.getTranscriptForCall(callAttemptId));
+    let transcriptPending = false;
+    if (!transcriptSaved) {
+      try {
+        const response = await chiefvoice.getTranscript(attempt.sarvamInteractionId);
+        const transcript = Array.isArray(response?.interaction_transcript)
+          ? response.interaction_transcript.map((turn) => {
+            if (!turn || typeof turn !== "object") return "";
+            const role = String(turn.role || "").trim().slice(0, 20);
+            const text = String(turn.en_text || turn.indic_text || turn.text || "").trim();
+            return text ? `${role || "speaker"}: ${text}` : "";
+          }).filter(Boolean).join("\n").slice(0, 1_000_000) || null
+          : extractChiefVoiceTranscript(response);
+        if (transcript) {
+          const session = await repository.getAttendanceSession(attempt.sessionId);
+          await repository.saveTranscript({
+            organizationId: attempt.organizationId,
+            sessionId: attempt.sessionId,
+            callAttemptId,
+            language: response?.transcript_language || response?.transcriptLanguage || response?.language || session?.language || "",
+            text: transcript,
+          });
+          transcriptSaved = true;
+        } else transcriptPending = true;
+      } catch (error) {
+        if (error.status === 404) transcriptPending = true;
+        else throw error;
+      }
+    }
+
+    let recordingSaved = Boolean(attempt.recordingObjectKey);
+    let recordingPending = false;
+    if (!recordingSaved) {
+      try {
+        if (!recordings?.storeProviderRecordingBuffer) throw new Error("Sarvam recording storage is unavailable");
+        const recording = await chiefvoice.getRecording(attempt.sarvamInteractionId);
+        const stored = await recordings.storeProviderRecordingBuffer(recording.buffer, {
+          organizationId: attempt.organizationId,
+          sessionId: attempt.sessionId,
+          callAttemptId,
+          contentType: recording.contentType,
+        });
+        await repository.setRecordingObjectKey(callAttemptId, stored.key, stored.contentType);
+        recordingSaved = true;
+      } catch (error) {
+        await repository.markSarvamRecordingAttempt?.(callAttemptId, error);
+        if (error.status === 404) recordingPending = true;
+        else throw error;
+      }
+    }
+    if (!transcriptSaved || !recordingSaved) {
+      if (transcriptPending || recordingPending || !transcriptSaved) await retryLater();
     }
   }
 
@@ -1087,6 +1144,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     place_call: placeCall,
     poll_chiefvoice_call: pollChiefVoiceCall,
     sync_chiefvoice_artifacts: syncChiefVoiceArtifacts,
+    sync_sarvam_artifacts: syncSarvamArtifacts,
     process_call_result: processCallResult,
     extract_intent: extractIntent,
     evaluate_attendance: evaluateAttendance,

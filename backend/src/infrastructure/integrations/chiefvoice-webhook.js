@@ -303,9 +303,8 @@ function mapChiefVoiceAttendanceResult(result, { stage, session } = {}) {
       const suppliedIdentity = result.identity || {};
       const identity = {
         ...suppliedIdentity,
-        // Sarvam must not receive stored patient details just to compare them.
-        // It extracts only what the caregiver said; the server compares that
-        // answer with its private schedule record here.
+        // Prefer the provider's explicit match decision when present. Older
+        // results can still be mapped from the caregiver's stated words.
         patient_name_matches: typeof suppliedIdentity.patient_name_matches === "boolean"
           ? suppliedIdentity.patient_name_matches
           : Boolean(comparableText(result.patient_name_stated) && comparableText(session?.patient?.name)
