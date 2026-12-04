@@ -11,7 +11,6 @@ function createCloudTasksDispatcher({
   targetUrl = process.env.CALL_TASK_TARGET_URL,
   serviceAccountEmail = process.env.CALL_TASK_INVOKER_SERVICE_ACCOUNT,
   sharedSecret = process.env.CALL_TASK_SHARED_SECRET,
-  sarvamWebhookBaseUrl = process.env.SARVAM_WEBHOOK_BASE_URL,
 } = {}) {
   if (!projectId || !targetUrl || !serviceAccountEmail || !sharedSecret) {
     throw new Error("Google Cloud Tasks project, target URL, invoker service account, and shared secret are required");
@@ -20,6 +19,7 @@ function createCloudTasksDispatcher({
   return {
     async dispatch(job) {
       const taskId = `call-${crypto.createHash("sha256").update(String(job.id)).digest("hex").slice(0, 40)}`;
+      const { sarvamWebhookBaseUrl: _legacyWebhookUrl, ...payload } = job.payload;
       try {
         await client.createTask({
           parent,
@@ -29,7 +29,7 @@ function createCloudTasksDispatcher({
               httpMethod: "POST",
               url: targetUrl,
               headers: { "Content-Type": "application/json", "X-Call-Task-Token": sharedSecret },
-              body: Buffer.from(JSON.stringify({ payload: { ...job.payload, sarvamWebhookBaseUrl } })).toString("base64"),
+              body: Buffer.from(JSON.stringify({ payload })).toString("base64"),
               oidcToken: { serviceAccountEmail, audience: new URL(targetUrl).origin },
             },
           },

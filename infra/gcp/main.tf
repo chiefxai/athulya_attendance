@@ -109,6 +109,15 @@ variable "redis_password_secret_id" {
   type        = string
   description = "Secret Manager secret ID containing the Redis password for the private database VM."
 }
+variable "sarvam_gateway_origin" {
+  type        = string
+  default     = ""
+  description = "Actual deployed API Gateway HTTPS origin; empty only during initial bootstrap. Set from the gateway output, not the OpenAPI service host."
+  validation {
+    condition     = var.sarvam_gateway_origin == "" || can(regex("^https://[a-z0-9-]+[.]([a-z0-9-]+[.])*gateway[.]dev$", var.sarvam_gateway_origin))
+    error_message = "sarvam_gateway_origin must be the deployed HTTPS gateway.dev origin, without a path."
+  }
+}
 variable "api_image" { type = string }
 variable "worker_image" { type = string }
 variable "frontend_image" { type = string }
@@ -1102,6 +1111,10 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.sarvam_agent_phone_number
       }
       env {
+        name  = "SARVAM_WEBHOOK_BASE_URL"
+        value = var.sarvam_gateway_origin == "" ? "" : "${var.sarvam_gateway_origin}/api/call-service/webhooks/sarvam"
+      }
+      env {
         name  = "CALL_TASK_QUEUE"
         value = google_cloud_tasks_queue.sarvam_call_dispatch.name
       }
@@ -1336,7 +1349,7 @@ resource "google_cloud_run_v2_service" "worker" {
       }
       env {
         name  = "SARVAM_WEBHOOK_BASE_URL"
-        value = "https://${local.api_gateway_host}/api/call-service/webhooks/sarvam"
+        value = var.sarvam_gateway_origin == "" ? "" : "${var.sarvam_gateway_origin}/api/call-service/webhooks/sarvam"
       }
       env {
         name  = "CALL_TASK_LOCATION"

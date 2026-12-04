@@ -123,7 +123,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
   if (missing.length) throw new Error(`Attendance workflow dependencies required: ${missing.join(", ")}`);
   const taskFor = (session, stage) => stage === "check_in" ? session?.checkInTask : session?.checkOutTask;
 
-  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false, sarvamWebhookBaseUrl = null }) {
+  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false }) {
     const session = await repository.getAttendanceSession(sessionId);
     // Check-in and check-out are independent tasks. Exhausting check-in retries
     // must not close the shared assignment; only an explicit cancellation or a
@@ -325,7 +325,6 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         stage,
         callAttemptId: attempt.id,
         callbackToken,
-        webhookBaseUrl: sarvamWebhookBaseUrl,
         context: callContext,
         postCallContext: provider === "sarvam" ? sarvamPostCallContext : postCallContext,
         postCallWorkflowContext: provider === "sarvam" ? undefined : postCallWorkflowContext,

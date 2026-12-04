@@ -12,3 +12,7 @@ Use only the environment-specific remote state and tfvars examples under `infra/
 
 
 Dev recordings use the Cloud Storage JSON API and the Cloud Run API/worker service identities, which have bucket-scoped object access. This avoids service-account HMAC keys and works with organizations that enforce `iam.disableServiceAccountKeyCreation`. The S3-compatible mode remains available for local Compose or legacy environments.
+
+### Sarvam callback origin
+
+Set `sarvam_gateway_origin` to the deployed HTTPS API Gateway origin (`https://<default_hostname>`, without a path). The OpenAPI `host` is the managed service name, not the public gateway endpoint. Dev workflows read the existing Terraform gateway output and the full bootstrap sets the origin on its final apply. Production plan and apply use the same environment gateway URL. An empty origin is only for initial bootstrap: call placement fails closed until it is set. Keep dispatch paused during bootstrap and recovery. Do not use a direct Cloud Function URL or a per-task URL. Context lookup is `/api/call-service/sarvam/context`; call result callbacks use `/api/call-service/webhooks/sarvam/<attempt>/<token>`.
