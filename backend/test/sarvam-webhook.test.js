@@ -109,3 +109,28 @@ test("early webhook is retryable, mismatched provider ID is rejected", async () 
   repository.getCallAttempt = async () => ({ provider: "sarvam", providerCallId: "wrong" });
   await assert.rejects(authenticateSarvamEvent({ payload, callAttemptId: internalId, repository }), { status: 400 });
 });
+
+test("malformed extraction does not reject an authenticated terminal envelope", async () => {
+  const repository = { getCallAttempt: async () => ({ provider: "sarvam", providerCallId: attemptId }) };
+  for (const final_agent_variables of [null, [], "bad", {}, { ...completedPayload().final_agent_variables, duty_complete: "bad" }, { ...completedPayload().final_agent_variables, patient_name_stated: true }, { ...completedPayload().final_agent_variables, arrival_status: "unexpected" }]) {
+    const event = await authenticateSarvamEvent({ payload: {
+      ...completedPayload(), final_agent_variables,
+      interaction_transcript: [{ role: "agent", en_text: "Hello" }],
+    }, callAttemptId: internalId, repository });
+    assert.equal(event.status, "completed");
+    assert.equal(event.resultInvalid, true);
+    assert.equal(event.durationSeconds, 42);
+    assert.equal(event.transcript, "agent: Hello");
+    assert.equal(event.interactionId, "20261130/session-123");
+  }
+});
+
+test("busy, no-answer and failed callbacks ignore malformed extraction", () => {
+  for (const status of ["busy", "no_answer", "failed"]) {
+    const event = normalizeSarvamWebhook({ ...completedPayload(), status, duration: null, final_agent_variables: [] });
+    assert.equal(event.eventType, "call.failed");
+    assert.equal(event.failure.retryable, status === "failed");
+    assert.equal(event.status, status === "no_answer" ? "no-answer" : status);
+    assert.equal(event.durationSeconds, null);
+  }
+});

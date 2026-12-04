@@ -36,11 +36,17 @@ async function sarvamWebhook(req, res) {
       return res.status(401).json({ error: "Invalid context credentials" });
     }
     const phoneNumber = normalizeIndianMobile(req.body?.user_identifier || req.body?.user_phone_number || req.body?.phone_number);
-    if (!phoneNumber) return res.status(400).json({ error: "A valid call phone number is required" });
+    if (!phoneNumber) {
+      console.warn("[sarvam-context] validation rejected", { code: "sarvam_context_phone_invalid" });
+      return res.status(400).json({ error: "A valid call phone number is required" });
+    }
     try {
       const { repository } = await getDependencies();
       const context = await repository.getSarvamCallContextForPhone(phoneNumber);
-      if (!context) return res.status(404).json({ error: "No unique active call context matched" });
+      if (!context) {
+        console.warn("[sarvam-context] lookup rejected", { code: "sarvam_context_no_unique_match" });
+        return res.status(404).json({ error: "No unique active call context matched" });
+      }
       const { call_attempt_id, ...agentVariables } = context;
       return res.status(200).json({ agent_variables: agentVariables });
     } catch (error) {
@@ -69,6 +75,7 @@ async function sarvamWebhook(req, res) {
     const result = event.failure
       ? await processChiefVoiceFailure({ event, repository, queue })
       : await processChiefVoiceResult({ event, repository, queue });
+    if (result.reviewRequired) console.warn("[sarvam-webhook] extraction requires review", { code: result.reviewReason });
     return res.status(200).json({ received: true, ...(result.duplicate ? { duplicate: true } : {}) });
   } catch (error) {
     const code = String(error.safeCode || error.code || "webhook_processing_failed").replace(/[^a-z0-9_-]/gi, "").slice(0, 40);

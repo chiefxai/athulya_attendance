@@ -25,6 +25,20 @@ async function processChiefVoiceResult({ event, repository, queue }) {
     if (provider === "sarvam") await repository.clearSarvamAgentContext(attempt.id, client);
 
     if (attempt.sessionId) {
+      // Schedule artifact retrieval for all connected Sarvam results, even
+      // when extraction is invalid. The same transaction keeps deduplication
+      // and persistence atomic; unexpected database failures still roll back.
+      if (provider === "sarvam" && event.interactionId) {
+        await queue.enqueue("sync_sarvam_artifacts", { callAttemptId: attempt.id, pollCount: 0 }, {
+          idempotencyKey: `sarvam-artifacts:${attempt.id}:0`, client,
+          runAt: new Date(Date.now() + 10_000),
+        });
+      }
+      const reviewReason = provider === "sarvam" && event.postCallResult?.stage
+        && event.postCallResult.stage !== attempt.stage
+        ? "sarvam_result_stage_mismatch"
+        : event.resultInvalid || (provider === "sarvam" && !event.postCallResult)
+          ? "sarvam_post_call_result_invalid" : null;
       if (attempt.callTargetRole === "care_manager") {
         const session = await repository.getAttendanceSession(attempt.sessionId, client);
         if (event.transcript) {
@@ -36,11 +50,11 @@ async function processChiefVoiceResult({ event, repository, queue }) {
             text: event.transcript,
           }, client);
         }
-        if (event.resultInvalid) {
+        if (reviewReason) {
           await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
-            reason: "sarvam_post_call_result_invalid", callAttemptId: attempt.id,
+            reason: reviewReason, callAttemptId: attempt.id,
           }, client);
-          return { duplicate: false, reviewRequired: true };
+          return { duplicate: false, reviewRequired: true, reviewReason };
         }
         const result = event.postCallResult || {};
         if (result.stage && result.stage !== attempt.stage) {
@@ -62,12 +76,6 @@ async function processChiefVoiceResult({ event, repository, queue }) {
             runAt: new Date(Date.now() + 10_000),
           });
         }
-        if (provider === "sarvam" && event.interactionId) {
-          await queue.enqueue("sync_sarvam_artifacts", { callAttemptId: attempt.id, pollCount: 0 }, {
-            idempotencyKey: `sarvam-artifacts:${attempt.id}:0`, client,
-            runAt: new Date(Date.now() + 10_000),
-          });
-        }
         return { duplicate: false, careManagerAttempt: true };
       }
       const session = await repository.getAttendanceSession(attempt.sessionId, client);
@@ -80,11 +88,11 @@ async function processChiefVoiceResult({ event, repository, queue }) {
           text: event.transcript,
         }, client);
       }
-      if (event.resultInvalid) {
+      if (reviewReason) {
         await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
-          reason: "sarvam_post_call_result_invalid", callAttemptId: attempt.id,
+          reason: reviewReason, callAttemptId: attempt.id,
         }, client);
-        return { duplicate: false, reviewRequired: true };
+        return { duplicate: false, reviewRequired: true, reviewReason };
       }
       const result = event.postCallResult;
       const outcome = {
@@ -118,12 +126,6 @@ async function processChiefVoiceResult({ event, repository, queue }) {
       if (provider === "chiefvoice") {
         await queue.enqueue("sync_chiefvoice_artifacts", { callAttemptId: attempt.id, pollCount: 0 }, {
           idempotencyKey: `chiefvoice-artifacts:${attempt.id}:0`, client,
-          runAt: new Date(Date.now() + 10_000),
-        });
-      }
-      if (provider === "sarvam" && event.interactionId) {
-        await queue.enqueue("sync_sarvam_artifacts", { callAttemptId: attempt.id, pollCount: 0 }, {
-          idempotencyKey: `sarvam-artifacts:${attempt.id}:0`, client,
           runAt: new Date(Date.now() + 10_000),
         });
       }
