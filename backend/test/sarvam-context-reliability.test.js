@@ -14,10 +14,13 @@ test("normalizes Indian mobile trunk prefix without accepting invalid numbers", 
 });
 
 test("context lookup does not choose among multiple active attempts", async () => {
-  const repository = new PostgresRepository({ query: async (sql, params) => {
-    assert.match(sql, /LIMIT 2/);
-    assert.deepEqual(params, ["+916000000001"]);
-    return { rows: [{ attempt_id: "one" }, { attempt_id: "two" }] };
-  } });
+  const repository = new PostgresRepository({
+    connect: async () => assert.fail("Context lookup should use pool.query"),
+    query: async (sql, params) => {
+      assert.match(sql, /LIMIT 2/);
+      assert.deepEqual(params, ["+916000000001"]);
+      return { rows: [{ attempt_id: "one" }, { attempt_id: "two" }] };
+    },
+  });
   assert.equal(await repository.getSarvamCallContextForPhone("+916000000001"), null);
 });
