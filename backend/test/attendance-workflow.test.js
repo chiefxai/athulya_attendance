@@ -267,14 +267,17 @@ test("outbound attendance request stays within ChiefVoice's combined context lim
 
 
 test("Dev mock-call allowlist permits only the configured Mock Caregiver and manager", (t) => {
-  const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES };
+  const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES, mode: process.env.DEV_CALL_RECIPIENT_MODE };
   t.after(() => {
+    if (previous.mode === undefined) delete process.env.DEV_CALL_RECIPIENT_MODE;
+    else process.env.DEV_CALL_RECIPIENT_MODE = previous.mode;
     if (previous.environment === undefined) delete process.env.ENVIRONMENT;
     else process.env.ENVIRONMENT = previous.environment;
     if (previous.allowed === undefined) delete process.env.DEV_CALL_ALLOWED_PHONES;
     else process.env.DEV_CALL_ALLOWED_PHONES = previous.allowed;
   });
   process.env.ENVIRONMENT = "dev";
+  process.env.DEV_CALL_RECIPIENT_MODE = "allowlist";
   process.env.DEV_CALL_ALLOWED_PHONES = "+916384670687, +919999900001";
   assert.equal(isAllowedDevCallRecipient("+916384670687"), true);
   assert.equal(isAllowedDevCallRecipient("+919999900001"), true);
@@ -284,9 +287,9 @@ test("Dev mock-call allowlist permits only the configured Mock Caregiver and man
 });
 
 test("Dev placement suppresses an unapproved caregiver before requesting a provider call", async (t) => {
-  const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES, provider: process.env.CALL_PROVIDER };
+  const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES, mode: process.env.DEV_CALL_RECIPIENT_MODE, provider: process.env.CALL_PROVIDER };
   t.after(() => {
-    for (const [name, value] of [["ENVIRONMENT", previous.environment], ["DEV_CALL_ALLOWED_PHONES", previous.allowed], ["CALL_PROVIDER", previous.provider]]) {
+    for (const [name, value] of [["ENVIRONMENT", previous.environment], ["DEV_CALL_ALLOWED_PHONES", previous.allowed], ["CALL_PROVIDER", previous.provider], ["DEV_CALL_RECIPIENT_MODE", previous.mode]]) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
@@ -326,6 +329,16 @@ test("Dev placement suppresses an unapproved caregiver before requesting a provi
   assert.equal(placementFailure, true);
   assert.equal(statusChanges.at(-1).status, "review");
   assert.equal(statusChanges.at(-1).patch.reason, "dev_recipient_not_allowlisted");
+});
+
+test("Dev live recipient mode accepts valid Indian mobiles outside the test allowlist", () => {
+  const env = { ENVIRONMENT: "dev", DEV_CALL_RECIPIENT_MODE: "live" };
+  assert.equal(isAllowedDevCallRecipient("+919876543210", env), true);
+  assert.equal(isAllowedDevCallRecipient("+916000000002", env), true);
+  assert.equal(isAllowedDevCallRecipient("invalid", env), false);
+  assert.equal(isAllowedDevCallRecipient("+15551234567", env), false);
+  assert.equal(isAllowedDevCallRecipient("+919876543210", { ...env, DEV_CALL_RECIPIENT_MODE: "typo" }), false);
+  assert.equal(isAllowedDevCallRecipient("+919876543210", { ENVIRONMENT: "dev" }), false);
 });
 
 test("check-out callback_needed schedules the agreed caregiver callback", () => {
