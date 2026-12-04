@@ -425,10 +425,12 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     queryKey: ["attendance", "schedule-detail", selectedSchedule?.id, selectedDate],
     enabled: Boolean(selectedSchedule),
     queryFn: async () => {
-      const ids = [selectedSchedule?.athulyaScheduleId, selectedSchedule?.athulyaSchedulePk].filter((value): value is string => Boolean(value));
+      const schedule = selectedSchedule;
+      if (!schedule) return [];
+      const ids = [schedule.athulyaScheduleId, schedule.athulyaSchedulePk].filter((value): value is string => Boolean(value));
       const matches = (await Promise.all(ids.map((search) => fetchAttendance({ search, limit: 500, fromDate: selectedDate, toDate: selectedDate })))).flat()
         .filter((record) => ids.includes(record.assignmentId));
-      return [...new Map(matches.map((record) => [record.sessionId, record])).values()];
+      return [...new Map(matchingAttendance(schedule, matches).map((record) => [record.sessionId, record])).values()];
     },
     refetchInterval: selectedSchedule ? 15_000 : (false as const),
   });
