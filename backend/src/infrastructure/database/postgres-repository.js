@@ -1481,7 +1481,7 @@ class PostgresRepository {
     const sql = [
       "WITH followups AS (",
       "SELECT t.id AS task_id,t.assignment_session_id AS session_id,t.organization_id,t.stage,t.active_context AS stage_context",
-      "FROM attendance_stage_tasks t WHERE t.status IN ('follow_up','retry','escalated')",
+      "FROM attendance_stage_tasks t JOIN attendance_sessions s ON s.id=t.assignment_session_id WHERE t.status IN ('follow_up','retry','escalated') AND s.session_status NOT IN ('completed','cancelled')",
       ")",
       "SELECT f.task_id, f.session_id, f.organization_id, f.stage, f.stage_context->>'reason' AS reason, f.stage_context->>'nextCallAt' AS due_at,",
       "COALESCE(NULLIF(f.stage_context->>'careManagerMaxAttempts','')::int,0) AS care_manager_max_attempts,",
@@ -1497,6 +1497,7 @@ class PostgresRepository {
       "FROM followups f",
       "WHERE NULLIF(f.stage_context->>'nextCallAt','') IS NOT NULL AND (f.stage_context->>'nextCallAt')::timestamptz <= NOW()",
       "AND NOT EXISTS(SELECT 1 FROM attendance_call_attempts a WHERE a.session_id=f.session_id AND a.stage=f.stage AND a.call_target_role=CASE WHEN f.stage_context->>'status'='escalated' THEN 'care_manager' ELSE 'employee' END AND a.ended_at IS NULL AND LOWER(REPLACE(REPLACE(REPLACE(a.status,'-',''),'_',''),' ','')) IN ('placing','starting','ringing','calling','answered','inprogress','timeoutunknown'))",
+      "AND NOT EXISTS(SELECT 1 FROM attendance_jobs j WHERE j.job_type='place_call' AND j.payload->>'sessionId'=f.session_id::text AND j.payload->>'stage'=f.stage AND j.dispatch_state IN ('pending','legacy_unverified'))",
       "ORDER BY (f.stage_context->>'nextCallAt')::timestamptz LIMIT $1",
     ].join(" ");
     const { rows } = await this.pool.query(sql, [safeLimit]);
@@ -1897,6 +1898,46 @@ class PostgresRepository {
     );
     return { activeCalls: result.rows[0]?.active_calls || 0, activeDispatches: result.rows[0]?.active_dispatches || 0 };
   }
+  async expireStaleSarvamCalls({ olderThanMinutes = 20, limit = 100, client }) {
+    if (!client) throw new Error("A transaction is required for Sarvam timeout reconciliation");
+    const result = await client.query(
+      `WITH stale AS (
+         SELECT id FROM attendance_call_attempts
+         WHERE provider='sarvam' AND status IN ('starting','ringing') AND ended_at IS NULL
+           AND updated_at<=NOW()-($1*INTERVAL '1 minute')
+         ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT $2
+       )
+       UPDATE attendance_call_attempts a SET status='timeout_unknown',
+         raw_provider_event=COALESCE(a.raw_provider_event,'{}'::jsonb)
+           || jsonb_build_object('staleCallTimeout',true,'requiresReconciliation',true),updated_at=NOW()
+       FROM stale WHERE a.id=stale.id
+       RETURNING a.id,a.session_id,a.stage,a.organization_id`, [olderThanMinutes, limit],
+    );
+    for (const attempt of result.rows) {
+      // Only the currently tracked attempt may change its attendance stage.
+      // Do not regress a confirmed/cancelled stage or a newer call.
+      const current = await client.query(
+        `SELECT session_status,check_in_status,check_out_status,active_context
+         FROM attendance_sessions WHERE id=$1 FOR UPDATE`, [attempt.session_id],
+      );
+      const session = current.rows[0];
+      const status = session?.[attempt.stage === "check_in" ? "check_in_status" : "check_out_status"];
+      const context = session?.active_context?.[attempt.stage === "check_in" ? "checkIn" : "checkOut"] || {};
+      if (session && !["completed","cancelled"].includes(session.session_status)
+        && ["calling","escalated"].includes(status) && context.currentCallAttemptId === attempt.id) {
+        await this.setStageStatus(attempt.session_id, attempt.stage, "review", {
+          reason: "sarvam_terminal_webhook_missing", callAttemptId: attempt.id, nextCallAt: null,
+        }, client);
+      }
+      await client.query(
+        `INSERT INTO attendance_audit_events(organization_id,session_id,event_type,event_data)
+         VALUES($1,$2,'call_provider.reconciliation_required',jsonb_build_object('callAttemptId',$3::text,'stage',$4::text))`,
+        [attempt.organization_id, attempt.session_id, attempt.id, attempt.stage],
+      );
+    }
+    return result.rows;
+  }
+
   async releaseRejectedCallPlacementReservations({ olderThanMinutes = 1, limit = 100, client = this.pool } = {}) {
     const result = await client.query(
       `WITH rejected AS (
@@ -1931,7 +1972,7 @@ class PostgresRepository {
     const result = await client.query(
       `WITH stale AS (
          SELECT id FROM attendance_call_attempts
-         WHERE status IN ('starting','ringing') AND answered_at IS NULL
+         WHERE provider<>'sarvam' AND status IN ('starting','ringing') AND answered_at IS NULL
            AND updated_at <= NOW() - ($1 * INTERVAL '1 minute')
          ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT $2
        ), expired AS (

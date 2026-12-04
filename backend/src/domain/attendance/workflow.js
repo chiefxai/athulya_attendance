@@ -145,7 +145,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     const attempt = await repository.createCallAttempt({
       organizationId: session.organizationId, sessionId, stage, attemptNumber,
       callTargetRole, scheduledAt: new Date(), consecutiveNoAnswer, maxConsecutiveNoAnswer,
-      recoveringDispatch, maxTechnicalAttempts: Math.max(1, Number(process.env.CHIEFVOICE_CALL_FAILURE_MAX_ATTEMPTS) || 2),
+      recoveringDispatch: cloudTask || recoveringDispatch, maxTechnicalAttempts: Math.max(1, Number(process.env.CHIEFVOICE_CALL_FAILURE_MAX_ATTEMPTS) || 2),
     });
     if (!attempt) return;
     if (attempt.blockedReason) {

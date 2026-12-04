@@ -27,6 +27,12 @@ function createScheduledMaintenanceHandler({ repository, queue, callRetry, sched
         });
       }
     }
+    if (repository.expireStaleSarvamCalls) {
+      const olderThanMinutes = Math.max(1, Number(process.env.CALL_STALE_NO_ANSWER_MINUTES) || 20);
+      const unknown = await queue.transaction(client =>
+        repository.expireStaleSarvamCalls({ olderThanMinutes, limit: 100, client }));
+      if (unknown.length) console.warn("[attendance-worker] Sarvam terminal results require reconciliation", { count: unknown.length });
+    }
     if (scheduleClient) {
       const pendingSchedules = await queue.claimScheduleOutbox(50);
       for (const pending of pendingSchedules) {

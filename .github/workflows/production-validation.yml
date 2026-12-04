@@ -27,6 +27,36 @@ jobs:
         working-directory: frontend
         run: npm ci && npm run build
 
+  dispatch-database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: dispatch-test
+          POSTGRES_DB: attendance_dispatch_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d attendance_dispatch_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:dispatch-test@localhost:5432/attendance_dispatch_test
+      DISPATCH_TEST_DATABASE_URL: postgresql://postgres:dispatch-test@localhost:5432/attendance_dispatch_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Apply migrations and test concurrent dispatch against PostgreSQL
+        working-directory: backend
+        run: npm ci && npm run migrate && node --test test/dispatch-db.test.js
+
   terraform:
     runs-on: ubuntu-latest
     strategy:
