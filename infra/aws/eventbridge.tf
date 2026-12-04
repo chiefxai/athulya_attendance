@@ -56,6 +56,7 @@ resource "aws_cloudwatch_event_rule" "attendance_tick" {
   name                = "attendance-${var.environment}-scheduled-maintenance"
   description         = "Wake the durable attendance job queue once per minute"
   schedule_expression = "rate(1 minute)"
+  is_enabled          = true
 }
 
 resource "aws_sqs_queue" "scheduler_dlq" {
