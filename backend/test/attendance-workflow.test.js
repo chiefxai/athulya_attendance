@@ -295,6 +295,7 @@ test("Dev placement suppresses an unapproved caregiver before requesting a provi
     }
   });
   process.env.ENVIRONMENT = "dev";
+  process.env.DEV_CALL_RECIPIENT_MODE = "allowlist";
   process.env.DEV_CALL_ALLOWED_PHONES = "+916384670687,+919999900001";
   process.env.CALL_PROVIDER = "sarvam";
   const statusChanges = [];
