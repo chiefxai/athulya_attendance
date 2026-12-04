@@ -14,6 +14,7 @@ import SupervisorAccountRoundedIcon from "@mui/icons-material/SupervisorAccountR
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
 import LockResetRoundedIcon from "@mui/icons-material/LockResetRounded";
 import ScienceRoundedIcon from "@mui/icons-material/ScienceRounded";
+import PhoneInTalkRoundedIcon from "@mui/icons-material/PhoneInTalkRounded";
 import { ApiAccessPage } from "./pages/ApiAccessPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -36,6 +37,7 @@ const navigation: Array<{ label: string; path: string; icon: ReactNode; adminOnl
   { label: "Care Givers", path: "/staff", icon: <PersonSearchRoundedIcon /> },
   { label: "Patients", path: "/patients", icon: <ElderlyRoundedIcon /> },
   { label: "Attendance", path: "/attendance", icon: <FactCheckRoundedIcon /> },
+  { label: "Scheduled calls", path: "/scheduled-calls", icon: <PhoneInTalkRoundedIcon />, adminOnly: true },
   { label: "Mock schedules", path: "/mock-schedules", icon: <ScienceRoundedIcon />, adminOnly: true, mockOnly: true },
 ];
 
