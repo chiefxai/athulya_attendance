@@ -248,6 +248,7 @@ export async function fetchAthulyaSyncRuns() {
 
 export interface ScheduledAthulyaCallItem {
   sessionId: string;
+  taskId: string;
   assignmentId: string;
   schedulePk: string;
   caregiverId: string;
@@ -273,6 +274,26 @@ export interface ScheduledAthulyaCallItem {
 export async function fetchScheduledAthulyaCalls(date: string) {
   const response = await api.get<{ date: string; timeZone: string; items: ScheduledAthulyaCallItem[] }>("/scheduled-calls", { params: { date } });
   return response.data;
+}
+
+export async function retryAttendanceTasksNow(taskIds: string[]) {
+  const uniqueTaskIds = [...new Set(taskIds)];
+  if (!uniqueTaskIds.length) throw new Error("Select at least one call to retry.");
+  const enqueued: Array<{ taskId: string; stage: string; attemptId: string; jobId: string | null }> = [];
+  for (let offset = 0; offset < uniqueTaskIds.length; offset += 8) {
+    const taskIdsBatch = uniqueTaskIds.slice(offset, offset + 8);
+    try {
+      const response = await api.post<{ enqueued: typeof enqueued }>("/attendance-tasks/retry", {
+        taskIds: taskIdsBatch,
+        confirmedTaskIds: taskIdsBatch,
+      });
+      enqueued.push(...response.data.enqueued);
+    } catch (error) {
+      const detail = axios.isAxiosError(error) ? error.response?.data?.error || error.message : error instanceof Error ? error.message : "Request failed";
+      throw new Error(enqueued.length ? `Started ${enqueued.length} calls before the next batch failed: ${detail}` : detail);
+    }
+  }
+  return { enqueued };
 }
 
 export async function fetchAthulyaSchedules(params: { fromDate?: string; toDate?: string } = {}) {

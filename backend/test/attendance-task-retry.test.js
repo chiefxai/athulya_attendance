@@ -10,7 +10,8 @@ function makeRepository({ task = {}, attempts = [], pendingJob = false } = {}) {
       if (sql.includes("FROM attendance_stage_tasks t") && sql.includes("FOR UPDATE OF t,s")) {
         return { rows: task.missing ? [] : [{
           id: values[0], assignment_session_id: "session-1", stage: "check_in",
-          status: "review", session_status: "active", ...task,
+          status: "review", session_status: "active",
+          scheduled_at: "2026-12-01T12:00:00.000Z", next_call_at: null, ...task,
         }] };
       }
       if (sql.includes("FROM attendance_call_attempts")) return { rows: attempts };
@@ -51,5 +52,41 @@ test("task retry dry run rejects closed sessions", async () => {
   const repository = makeRepository({ task: { session_status: "cancelled" }, attempts: [failedAttempt] });
   const [result] = await repository.inspectAttendanceTaskRetries("org-1", ["task-1"]);
   assert.equal(result.eligible, false);
-  assert.equal(result.reason, "session_not_active");
+  assert.equal(result.reason, "session_not_retryable");
+});
+
+
+test("task retry accepts a review task after an answered call that needs another check", async () => {
+  const repository = makeRepository({
+    task: { status: "review", session_status: "exception" },
+    attempts: [{ id: "attempt-review", attempt_number: 2, status: "completed", provider_call_id: "provider-call-2" }],
+  });
+  const [result] = await repository.inspectAttendanceTaskRetries("org-1", ["task-1"]);
+  assert.equal(result.eligible, true);
+  assert.equal(result.nextAttemptNumber, 3);
+});
+
+test("task retry accepts failed tasks after the scheduled time", async () => {
+  const repository = makeRepository({
+    task: { status: "failed", session_status: "active" },
+    attempts: [{ id: "attempt-failed", attempt_number: 1, status: "failed", provider_call_id: null }],
+  });
+  const [result] = await repository.inspectAttendanceTaskRetries("org-1", ["task-1"]);
+  assert.equal(result.eligible, true);
+});
+
+test("task retry rejects future tasks and future callbacks", async () => {
+  const futureTask = makeRepository({
+    task: { scheduled_at: "2026-12-05T12:00:00.000Z" },
+    attempts: [failedAttempt],
+  });
+  const [notDue] = await futureTask.inspectAttendanceTaskRetries("org-1", ["task-1"]);
+  assert.equal(notDue.reason, "task_not_retryable");
+
+  const futureCallback = makeRepository({
+    task: { next_call_at: new Date(Date.now() + 60_000).toISOString() },
+    attempts: [failedAttempt],
+  });
+  const [notYet] = await futureCallback.inspectAttendanceTaskRetries("org-1", ["task-1"]);
+  assert.equal(notYet.reason, "retry_scheduled_in_future");
 });

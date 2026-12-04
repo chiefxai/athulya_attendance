@@ -999,6 +999,7 @@ class PostgresRepository {
     for (const taskId of taskIds) {
       const taskResult = await client.query(
         `SELECT t.id,t.assignment_session_id,t.stage,t.status,t.scheduled_at,
+                NULLIF(t.active_context->>'nextCallAt','')::timestamptz AS next_call_at,
                 s.session_status
          FROM attendance_stage_tasks t
          JOIN attendance_sessions s ON s.id=t.assignment_session_id
@@ -1030,16 +1031,24 @@ class PostgresRepository {
       ]);
       const attempts = attemptsResult.rows;
       const latest = attempts[0] || null;
-      const attemptWithProviderCall = attempts.find((attempt) => attempt.provider_call_id) || null;
-      const pendingAttempt = attempts.find((attempt) => ["scheduled", "placing", "calling"].includes(String(attempt.status).toLowerCase())) || null;
-      const reason = task.session_status !== "active"
-        ? "session_not_active"
-        : task.status !== "review" ? "task_not_in_review"
-          : !latest ? "no_call_attempt"
-            : latest.status !== "placement_failed" ? "latest_attempt_not_placement_failed"
-              : attemptWithProviderCall ? "provider_call_already_exists"
-                : pendingAttempt || pendingJobsResult.rowCount ? "retry_already_pending"
-                  : null;
+      const latestStatus = String(latest?.status || "").toLowerCase().replaceAll(/[_-]/g, " ");
+      const taskStatus = String(task.status || "").toLowerCase().replaceAll(/[_-]/g, " ");
+      const scheduledAt = new Date(task.scheduled_at).getTime();
+      const nextCallAt = task.next_call_at ? new Date(task.next_call_at).getTime() : null;
+      const pendingAttempt = attempts.find((attempt) =>
+        ["scheduled", "placing", "starting", "calling", "ringing", "answered", "in progress", "inprogress"].includes(
+          String(attempt.status).toLowerCase().replaceAll(/[_-]/g, " "),
+        )) || null;
+      const ambiguousPlacementWithProviderId = latestStatus === "placement failed" && Boolean(latest?.provider_call_id);
+      const retryableTask = Number.isFinite(scheduledAt) && scheduledAt < Date.now()
+        && !["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in progress"].includes(taskStatus);
+      const reason = !["active", "exception"].includes(String(task.session_status || "").toLowerCase())
+        ? "session_not_retryable"
+        : nextCallAt != null && Number.isFinite(nextCallAt) && nextCallAt > Date.now() ? "retry_scheduled_in_future"
+          : !retryableTask ? "task_not_retryable"
+            : ambiguousPlacementWithProviderId ? "provider_call_already_exists"
+              : pendingAttempt || pendingJobsResult.rowCount ? "retry_already_pending"
+                : null;
       results.push({
         taskId: task.id,
         sessionId: task.assignment_session_id,
@@ -1579,7 +1588,7 @@ class PostgresRepository {
 
   async listScheduledAthulyaCallItems(organizationId, { date, timeZone = process.env.APP_TIMEZONE || "Asia/Kolkata" }) {
     const { rows } = await this.pool.query(
-      `SELECT s.id AS session_id,s.external_assignment_id AS assignment_id,
+      `SELECT s.id AS session_id,t.id AS task_id,s.external_assignment_id AS assignment_id,
         s.assignment_metadata->>'athulyaSchedulePk' AS schedule_pk,
         s.assignment_metadata->>'athulyaCaregiverId' AS caregiver_id,
         s.employee->>'name' AS caregiver_name,s.patient->>'name' AS patient_name,
@@ -1620,7 +1629,7 @@ class PostgresRepository {
       [organizationId,date,timeZone],
     );
     return rows.map((row) => ({
-      sessionId: row.session_id, assignmentId: row.assignment_id, schedulePk: row.schedule_pk || "",
+      sessionId: row.session_id, taskId: row.task_id, assignmentId: row.assignment_id, schedulePk: row.schedule_pk || "",
       caregiverId: row.caregiver_id || "", caregiverName: row.caregiver_name || "Caregiver",
       patientName: row.patient_name || "", stage: row.stage, taskStatus: row.task_status,
       scheduledAt: row.scheduled_at, deliveryStatus: row.delivery_status,
