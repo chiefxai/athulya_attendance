@@ -75,7 +75,7 @@ function canRetryCall(row: Row) {
   const scheduledAt = new Date(item.scheduledAt).getTime();
   if (!Number.isFinite(scheduledAt) || scheduledAt >= Date.now()) return false;
   if (item.nextCallAt && new Date(item.nextCallAt).getTime() > Date.now()) return false;
-  const latest = String(item.latestAttemptStatus || "").toLowerCase().replaceAll(/[\\s_-]/g, "");
+  const latest = String(item.latestAttemptStatus || "").toLowerCase().replaceAll(/[\s_-]/g, "");
   if (["scheduled", "placing", "calling", "ringing", "answered", "inprogress"].includes(latest)) return false;
   const taskStatus = String(item.taskStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
   if (["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in progress"].includes(taskStatus)) return false;
