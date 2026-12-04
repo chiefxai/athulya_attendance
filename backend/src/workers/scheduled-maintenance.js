@@ -64,9 +64,9 @@ function createScheduledMaintenanceHandler({ repository, queue, callRetry, sched
       if (due.hasRunningJob || due.hasPendingDispatch) continue;
       // Existing queued jobs own their attempt number and retry budget.
       if (due.queuedJobId) { await queue.reschedule(due.queuedJobId, new Date()); continue; }
-      const noAnswerCount = retryCountForStage(due);
+      const noAnswerCount = due.lastAttemptStatus === "scheduled" ? due.lastNoAnswerBefore : retryCountForStage(due);
       const settings = repository.getOrganizationCallSettings ? await repository.getOrganizationCallSettings(due.organizationId) : {};
-      const retryLimit = settings.callRetry?.maxConsecutiveNoAnswer || callRetry.maxConsecutiveNoAnswer || 3;
+      const retryLimit = settings.callRetry?.maxConsecutiveNoAnswer || (due.callTargetRole === "care_manager" && due.careManagerMaxAttempts) || callRetry.maxConsecutiveNoAnswer || 3;
       if (due.callTargetRole === "care_manager" && noAnswerCount >= retryLimit) {
         await repository.setStageStatus(due.sessionId, due.stage, "unresolved", {
           reason: "care_manager_retry_limit_reached", careManagerAttemptNumber: noAnswerCount,
@@ -90,6 +90,7 @@ function createScheduledMaintenanceHandler({ repository, queue, callRetry, sched
       const payload = {
         sessionId: due.sessionId, taskId: due.taskId, stage: due.stage, attemptNumber,
         callTargetRole: due.callTargetRole, consecutiveNoAnswer,
+        technicalFailureRetry: due.reason === "chiefvoice_call_failed_retry",
       };
       await queue.enqueue("place_call", payload, {
         idempotencyKey: `call:${due.sessionId}:${due.stage}:${due.callTargetRole}:${attemptNumber}`,

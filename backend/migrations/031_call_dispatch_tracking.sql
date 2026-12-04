@@ -22,3 +22,8 @@ WHERE j.job_type='place_call' AND j.status='done' AND j.dispatch_state IS NULL
       AND a.call_target_role=COALESCE(j.payload->>'callTargetRole','employee')
       AND (a.provider_call_id IS NOT NULL OR a.status NOT IN ('scheduled','placing'))
   );
+
+-- Only one newly dispatched task may be awaiting execution per stage.
+CREATE UNIQUE INDEX IF NOT EXISTS attendance_jobs_one_pending_dispatch_idx
+  ON attendance_jobs ((payload->>'sessionId'),(payload->>'stage'))
+  WHERE job_type='place_call' AND dispatch_state='pending';

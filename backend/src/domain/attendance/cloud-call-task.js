@@ -14,7 +14,7 @@ async function executeCloudCallTask({ jobId, queue, placeCallHandler }) {
   try {
     // The authenticated delivery identifies a persisted job. Never take the
     // recipient, attempt count, stage or callback URL from its HTTP body.
-    await placeCallHandler(claim.payload, { cloudTask: true });
+    await placeCallHandler(claim.payload, { cloudTask: true, recoveringDispatch: claim.reclaimed === true });
   } catch (error) {
     const consumed = error.safeToRetry === false;
     await queue.finishCallDispatch(jobId, owner, consumed);

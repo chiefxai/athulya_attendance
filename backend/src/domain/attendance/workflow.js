@@ -123,7 +123,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
   if (missing.length) throw new Error(`Attendance workflow dependencies required: ${missing.join(", ")}`);
   const taskFor = (session, stage) => stage === "check_in" ? session?.checkInTask : session?.checkOutTask;
 
-  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false }, { cloudTask = false } = {}) {
+  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false }, { cloudTask = false, recoveringDispatch = false } = {}) {
     if (!["check_in","check_out"].includes(stage) || !["employee","care_manager"].includes(callTargetRole)
       || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) return;
     const session = await repository.getAttendanceSession(sessionId);
@@ -145,10 +145,11 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     const attempt = await repository.createCallAttempt({
       organizationId: session.organizationId, sessionId, stage, attemptNumber,
       callTargetRole, scheduledAt: new Date(), consecutiveNoAnswer, maxConsecutiveNoAnswer,
+      recoveringDispatch, maxTechnicalAttempts: Math.max(1, Number(process.env.CHIEFVOICE_CALL_FAILURE_MAX_ATTEMPTS) || 2),
     });
     if (!attempt) return;
     if (attempt.blockedReason) {
-      await repository.setStageStatus(sessionId, stage, "review", { reason: attempt.blockedReason });
+      await repository.setStageStatus(sessionId, stage, "review", { reason: attempt.blockedReason, ...(attempt.id ? { callAttemptId: attempt.id } : {}) });
       return;
     }
     consecutiveNoAnswer = attempt.consecutiveNoAnswerBefore ?? consecutiveNoAnswer;
@@ -229,7 +230,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         await repository.releaseProviderDispatchLease(attempt.id);
         const runAt = new Date(Date.now() + 15_000);
         await repository.setStageStatus(sessionId, stage, stageStatus, {
-          ...stageContextBefore, nextCallAt: runAt.toISOString(),
+          ...stageContextBefore, status: stageStatus, nextCallAt: runAt.toISOString(),
         });
         if (cloudTask) throw Object.assign(new Error("Recipient already has an active call"), { status: 429, safeToRetry: true });
         const nextWait = capacityWaitCount + 1;

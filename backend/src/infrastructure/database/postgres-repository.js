@@ -1634,7 +1634,7 @@ class PostgresRepository {
     }));
   }
 
-  async createCallAttempt({ organizationId, sessionId, stage, attemptNumber, callTargetRole = "employee", scheduledAt, consecutiveNoAnswer = 0, maxConsecutiveNoAnswer = 3 }) {
+  async createCallAttempt({ organizationId, sessionId, stage, attemptNumber, callTargetRole = "employee", scheduledAt, consecutiveNoAnswer = 0, maxConsecutiveNoAnswer = 3, maxTechnicalAttempts = 2, recoveringDispatch = false }) {
     if (!["check_in","check_out"].includes(stage) || !["employee","care_manager"].includes(callTargetRole)
       || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) return null;
     const client = await this.pool.connect();
@@ -1651,7 +1651,7 @@ class PostgresRepository {
       const context = session?.active_context?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
       const allowed = session && !["completed","cancelled"].includes(session.session_status)
         && (callTargetRole === "care_manager" ? stageStatus === "escalated" : ["scheduled","retry","follow_up"].includes(stageStatus));
-      if (!allowed || (context.nextCallAt && Date.parse(context.nextCallAt)>Date.now())) {
+      if (!session || ["completed","cancelled"].includes(session.session_status)) {
         await client.query("COMMIT"); return null;
       }
       const existing = await client.query(
@@ -1660,6 +1660,19 @@ class PostgresRepository {
       );
       const latest = existing.rows.find(a => a.call_target_role === callTargetRole);
       const same = latest?.attempt_number === attemptNumber ? latest : null;
+      // If a previous request lost its execution lease during placement,
+      // absence of a provider ID is not proof that the provider never dialled.
+      if (recoveringDispatch && same?.status === "placing" && !same.provider_call_id
+        && ["calling","escalated","scheduled","retry","follow_up"].includes(stageStatus)) {
+        await client.query("COMMIT"); return { id: same.id, blockedReason: "call_placement_reconciliation_required" };
+      }
+      if (same?.provider_call_id && !same.outcome && same.provider === "chiefvoice"
+        && ["calling","escalated","processing"].includes(stageStatus)) {
+        await client.query("COMMIT"); return { ...this.mapAttempt(same), shouldPlace: false };
+      }
+      if (!allowed || (context.nextCallAt && Date.parse(context.nextCallAt)>Date.now())) {
+        await client.query("COMMIT"); return null;
+      }
       const active = existing.rows.some(a => a.id !== same?.id &&
         ["scheduled","placing","starting","ringing","calling","answered","in-progress","in_progress","inprogress","timeout_unknown"].includes(a.status));
       if (active || (same && (same.status !== "scheduled" || same.provider_call_id))
@@ -1671,7 +1684,8 @@ class PostgresRepository {
       const count = same ? same.consecutive_no_answer_before || 0 : latest
         ? retryCountForStage({ reason: context.reason, lastAttemptStatus: latest.status, lastNoAnswerBefore: latest.consecutive_no_answer_before })
         : 0;
-      if (count >= maxConsecutiveNoAnswer) {
+      if (count >= maxConsecutiveNoAnswer
+        || (context.reason === "chiefvoice_call_failed_retry" && attemptNumber > maxTechnicalAttempts)) {
         await client.query("COMMIT"); return { blockedReason: "call_retry_budget_exhausted" };
       }
       if (same) {
@@ -1792,7 +1806,15 @@ class PostgresRepository {
     );
   }
   async markCallPlacing(id) {
-    const r = await this.pool.query("UPDATE attendance_call_attempts SET status='placing',updated_at=NOW() WHERE id=$1 AND status='scheduled' RETURNING id", [id]);
+    const r = await this.pool.query(
+      `UPDATE attendance_call_attempts a SET status='placing',updated_at=NOW()
+       FROM attendance_sessions s WHERE a.id=$1 AND a.status='scheduled' AND a.session_id=s.id
+         AND s.session_status NOT IN ('completed','cancelled')
+         AND CASE WHEN a.call_target_role='care_manager'
+           THEN (CASE WHEN a.stage='check_in' THEN s.check_in_status ELSE s.check_out_status END)='escalated'
+           ELSE (CASE WHEN a.stage='check_in' THEN s.check_in_status ELSE s.check_out_status END) IN ('scheduled','retry','follow_up')
+         END RETURNING a.id`, [id],
+    );
     return r.rowCount === 1;
   }
   async reserveOutboundCallSlot({ callAttemptId, organizationId, maxConcurrentCalls, maxConcurrentDispatches = 4, maxCallsPerSecond = 0.25, providerKey = "sarvam", ttlMinutes = 180 }) {
