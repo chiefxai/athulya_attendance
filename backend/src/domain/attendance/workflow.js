@@ -82,6 +82,9 @@ function validateReportedTime(value, now = new Date()) {
 
 function isAllowedDevCallRecipient(phoneNumber, environment = process.env) {
   if (String(environment.ENVIRONMENT || "").toLowerCase() !== "dev") return true;
+  // Live mode is an explicit infrastructure opt-in; retain the allowlist as
+  // the default if the deployment setting is missing or unrecognized.
+  if (environment.DEV_CALL_RECIPIENT_MODE === "live") return Boolean(normalizeIndianMobile(phoneNumber));
   const allowlist = String(environment.DEV_CALL_ALLOWED_PHONES || "")
     .split(",")
     .map((value) => normalizeIndianMobile(value))
