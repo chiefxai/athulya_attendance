@@ -43,6 +43,25 @@ async function main() {
     }
   });
 
+  // Direct Cloud Scheduler invocation is protected by Cloud Run IAM. Do not
+  // expose this route through the public API gateway or grant public invoker.
+  // The restricted batch never enqueues maintenance or dispatches calls.
+  app.post("/api/call-service/internal/worker/import-tick", async (_req, res) => {
+    if (process.env.ENVIRONMENT !== "dev") return res.status(404).send();
+    try {
+      const batch = await processDueJobs({
+        queue: runtime.queue,
+        handlers: { sync_athulya_schedules: runtime.handlers.sync_athulya_schedules },
+        jobTypes: ["sync_athulya_schedules"],
+        maxJobs: 1,
+      });
+      return res.status(200).json({ accepted: true, ...batch });
+    } catch (error) {
+      console.error("[attendance-worker] import batch failed", { code: String(error.code || "import_batch_failed").slice(0, 40) });
+      return res.status(500).json({ error: "Import worker batch failed" });
+    }
+  });
+
   const port = Number(process.env.PORT || 3000);
   const host = process.env.API_BIND_HOST || "0.0.0.0";
   const server = app.listen(port, host, () => console.log(`[attendance-worker] listening on ${host}:${port}`));
