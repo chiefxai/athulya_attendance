@@ -3,6 +3,18 @@
 const { mapChiefVoiceAttendanceResult } = require("../../infrastructure/integrations/chiefvoice-webhook");
 const { isNoAnswerFailureCode } = require("./call-failure");
 
+function hasExplicitNoCallerSpeech(transcript) {
+  const text = String(transcript || "").trim();
+  if (!text) return false;
+  const turns = text.split(/\\r?\\n/).map((line) => {
+    const match = line.trim().match(/^([^:]{1,40}):\\s*(.*)$/);
+    return match ? { speaker: match[1].trim().toLowerCase(), utterance: match[2].trim() } : null;
+  }).filter((turn) => turn && turn.utterance);
+  if (!turns.length) return false;
+  const callerLabels = new Set(["customer", "caller", "user", "caregiver", "employee", "human", "patient", "contact", "callee"]);
+  return !turns.some((turn) => callerLabels.has(turn.speaker));
+}
+
 async function processChiefVoiceResult({ event, repository, queue }) {
   const provider = event.provider || "chiefvoice";
   return queue.transaction(async (client) => {
@@ -34,10 +46,16 @@ async function processChiefVoiceResult({ event, repository, queue }) {
           runAt: new Date(Date.now() + 10_000),
         });
       }
+      const noHumanSpeech = provider === "sarvam" && hasExplicitNoCallerSpeech(event.transcript);
+      if (noHumanSpeech && (event.resultInvalid || !event.postCallResult)) {
+        console.info("[sarvam-webhook] invalid result with no caller speech; routing to no-answer workflow", {
+          callAttemptId: attempt.id,
+        });
+      }
       const reviewReason = provider === "sarvam" && event.postCallResult?.stage
         && event.postCallResult.stage !== attempt.stage
         ? "sarvam_result_stage_mismatch"
-        : event.resultInvalid || (provider === "sarvam" && !event.postCallResult)
+        : (event.resultInvalid || (provider === "sarvam" && !event.postCallResult)) && !noHumanSpeech
           ? "sarvam_post_call_result_invalid" : null;
       if (attempt.callTargetRole === "care_manager") {
         const session = await repository.getAttendanceSession(attempt.sessionId, client);
@@ -94,7 +112,7 @@ async function processChiefVoiceResult({ event, repository, queue }) {
         }, client);
         return { duplicate: false, reviewRequired: true, reviewReason };
       }
-      const result = event.postCallResult;
+      const result = event.postCallResult || {};
       const outcome = {
         ...result,
         employeeIntent: result.employeeIntent ?? result.employee_intent,
