@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { Pool } = require("pg");
 const { PostgresJobQueue } = require("../src/infrastructure/database/postgres-queue");
 const { PostgresRepository } = require("../src/infrastructure/database/postgres-repository");
+const { processDueJobs } = require("../src/workers/worker-runner");
 const { randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -106,5 +107,14 @@ test("import-only worker claims only due sync jobs, not calls or maintenance", {
   assert.equal(rows.length,4);
   assert.ok(rows.every(row=>row.status==="queued" && row.attempts===0));
   assert.equal(await queue.claim("import-3",options),null);
+  const next = await enqueue("sync_athulya_schedules");
+  await pool.query("UPDATE attendance_jobs SET status='running', lease_owner='expired', lease_until=NOW()-INTERVAL '1 minute' WHERE id=ANY($1::uuid[])",[[next.id,call.id]]);
+  const handled = [];
+  const batch = await processDueJobs({queue,jobTypes:options.jobTypes,maxJobs:1,handlers:{
+    sync_athulya_schedules: async (_payload,{job})=>handled.push(job.id),
+  }});
+  assert.deepEqual(handled,[next.id]);
+  assert.deepEqual(batch,{processed:1,failed:0,maxJobs:1});
+  assert.equal((await pool.query("SELECT lease_owner FROM attendance_jobs WHERE id=$1",[call.id])).rows[0].lease_owner,"expired");
   await assert.rejects(queue.claim("invalid",{jobTypes:[]}));
 });
