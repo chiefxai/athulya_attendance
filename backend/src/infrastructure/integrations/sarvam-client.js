@@ -25,14 +25,22 @@ function createSarvamClient({
   const root = "https://apps.sarvam.ai";
   const circuitKey = `sarvam:${orgId}:${workspaceId}`;
 
-  async function createOutboundCall({ to, from, callAttemptId, callbackToken, webhookBaseUrl: callbackBaseUrl }) {
+  async function createOutboundCall({ to, from, callAttemptId, callbackToken }) {
     if (!/^\+[1-9]\d{7,14}$/.test(String(to || ""))) throw new Error("Sarvam recipient phone number must be E.164");
-    const callbackUrlBase = callbackBaseUrl || webhookBaseUrl;
-    if (!callbackUrlBase || !/^https:\/\//i.test(callbackUrlBase)) throw new Error("SARVAM_WEBHOOK_BASE_URL must be an HTTPS URL");
+    // Only deployment configuration may select the callback destination.
+    // Legacy queued task payloads must never override it.
+    let webhookUrl;
+    try {
+      webhookUrl = new URL(webhookBaseUrl);
+      if (webhookUrl.protocol !== "https:" || webhookUrl.username || webhookUrl.password || webhookUrl.search || webhookUrl.hash) throw new Error("Invalid callback URL");
+    } catch {
+      const error = new Error("SARVAM_WEBHOOK_BASE_URL must be a configured HTTPS URL");
+      error.retryable = false; // no provider request was made
+      throw error;
+    }
     if (!callAttemptId || !callbackToken) throw new Error("Sarvam webhook correlation credentials are required");
     const callerNumber = String(from || agentPhoneNumber).trim();
     if (!/^\+[1-9]\d{7,14}$/.test(callerNumber)) throw new Error("Sarvam caller phone number must be E.164");
-    const webhookUrl = new URL(callbackUrlBase);
     webhookUrl.pathname = `${webhookUrl.pathname.replace(/\/$/, "")}/${encodeURIComponent(callAttemptId)}/${encodeURIComponent(callbackToken)}`;
     return withCircuitBreaker(circuitKey, async () => {
       const controller = new AbortController();

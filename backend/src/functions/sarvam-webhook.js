@@ -32,6 +32,7 @@ async function sarvamWebhook(req, res) {
     const expected = Buffer.from(String(process.env.SARVAM_CONTEXT_TOKEN || ""));
     const supplied = Buffer.from(String(req.get("x-sarvam-context-token") || ""));
     if (expected.length < 32 || expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+      console.warn("[sarvam-context] authentication rejected", { code: expected.length < 32 ? "context_token_not_configured" : supplied.length === 0 ? "context_token_missing" : "context_token_mismatch" });
       return res.status(401).json({ error: "Invalid context credentials" });
     }
     const phoneNumber = normalizeIndianMobile(req.body?.user_identifier || req.body?.user_phone_number || req.body?.phone_number);
@@ -60,7 +61,10 @@ async function sarvamWebhook(req, res) {
   try {
     const { repository, queue } = await getDependencies();
     const tokenHash = crypto.createHash("sha256").update(callbackToken).digest("hex");
-    if (!await repository.verifySarvamWebhookToken(callAttemptId, tokenHash)) return res.status(401).json({ error: "Invalid callback credential" });
+    if (!await repository.verifySarvamWebhookToken(callAttemptId, tokenHash)) {
+      console.warn("[sarvam-webhook] authentication rejected", { code: "callback_token_mismatch" });
+      return res.status(401).json({ error: "Invalid callback credential" });
+    }
     const event = await authenticateSarvamEvent({ payload: req.body, callAttemptId, repository });
     const result = event.failure
       ? await processChiefVoiceFailure({ event, repository, queue })

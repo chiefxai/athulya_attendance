@@ -97,6 +97,11 @@ jobs:
           printf 'bucket = "%s"\nprefix = "attendance/dev/gcp"\n' "$GCP_STATE_BUCKET" > "$RUNNER_TEMP/gcp.backend.hcl"
           printf 'bucket = "%s"\nkey = "attendance/dev/aws-eventbridge.tfstate"\nregion = "%s"\nencrypt = true\nuse_lockfile = true\n' "$AWS_STATE_BUCKET" "$AWS_REGION" > "$RUNNER_TEMP/aws.backend.hcl"
           terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/gcp.backend.hcl"
+          GATEWAY_HOST="$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+          test -n "$GATEWAY_HOST"
+          GATEWAY_ORIGIN="https://$GATEWAY_HOST"
+          jq --arg origin "$GATEWAY_ORIGIN" '.sarvam_gateway_origin=$origin' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           terraform -chdir=infra/aws init -input=false -backend-config="$RUNNER_TEMP/aws.backend.hcl"
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
       - name: Keep running application image versions
