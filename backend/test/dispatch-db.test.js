@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { Pool } = require("pg");
 const { PostgresJobQueue } = require("../src/infrastructure/database/postgres-queue");
 const { PostgresRepository } = require("../src/infrastructure/database/postgres-repository");
+const { processDueJobs } = require("../src/workers/worker-runner");
 const { randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -83,4 +84,37 @@ test("PostgreSQL dispatch migration, concurrent claims, sequence guards and miss
   await pool.query("UPDATE attendance_call_attempts SET status='busy',ended_at=NOW(),consecutive_no_answer_before=2 WHERE id=$1",[missed.id]);
   await repository.setStageStatus(limitSession.id,"check_in","retry",{reason:"not_answered",nextCallAt:new Date(Date.now()-10_000).toISOString()});
   assert.equal((await repository.createCallAttempt({...limitArgs,attemptNumber:2,consecutiveNoAnswer:0,maxConsecutiveNoAnswer:3})).blockedReason,"call_retry_budget_exhausted");
+});
+
+test("import-only worker claims only due sync jobs, not calls or maintenance", {skip: !url}, async (t) => {
+  assert.equal(new URL(url).pathname, "/attendance_dispatch_test");
+  const pool = new Pool({connectionString:url,max:4});
+  t.after(()=>pool.end());
+  const queue = new PostgresJobQueue(pool);
+  const enqueue = (type, runAt = new Date()) => queue.enqueue(type, {}, {idempotencyKey:randomUUID(),runAt});
+  const call = await enqueue("place_call");
+  const maintenance = await enqueue("scheduled_maintenance");
+  const artifact = await enqueue("sync_sarvam_artifacts");
+  const future = await enqueue("sync_athulya_schedules", new Date(Date.now()+600_000));
+  const sync = await enqueue("sync_athulya_schedules");
+  const options = {jobTypes:["sync_athulya_schedules"]};
+  const claims = await Promise.all([queue.claim("import-1",options),queue.claim("import-2",options)]);
+  assert.equal(claims.filter(Boolean).length,1);
+  const claimed = claims.find(Boolean);
+  assert.equal(claimed.id,sync.id);
+  await queue.complete(sync.id,claimed.lease_owner);
+  const rows=(await pool.query("SELECT id,status,attempts FROM attendance_jobs WHERE id=ANY($1::uuid[])",[[call.id,maintenance.id,artifact.id,future.id]])).rows;
+  assert.equal(rows.length,4);
+  assert.ok(rows.every(row=>row.status==="queued" && row.attempts===0));
+  assert.equal(await queue.claim("import-3",options),null);
+  const next = await enqueue("sync_athulya_schedules");
+  await pool.query("UPDATE attendance_jobs SET status='running', lease_owner='expired', lease_until=NOW()-INTERVAL '1 minute' WHERE id=ANY($1::uuid[])",[[next.id,call.id]]);
+  const handled = [];
+  const batch = await processDueJobs({queue,jobTypes:options.jobTypes,maxJobs:1,handlers:{
+    sync_athulya_schedules: async (_payload,{job})=>handled.push(job.id),
+  }});
+  assert.deepEqual(handled,[next.id]);
+  assert.deepEqual(batch,{processed:1,failed:0,maxJobs:1});
+  assert.equal((await pool.query("SELECT lease_owner FROM attendance_jobs WHERE id=$1",[call.id])).rows[0].lease_owner,"expired");
+  await assert.rejects(queue.claim("invalid",{jobTypes:[]}));
 });

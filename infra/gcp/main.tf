@@ -1456,6 +1456,38 @@ resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker" {
   member   = "serviceAccount:${google_service_account.api_gateway.email}"
 }
 
+# Dev-only manual-import wakeup. No EventBridge dependency and no call dispatch.
+resource "google_cloud_run_v2_service_iam_member" "scheduler_invokes_import_worker" {
+  count    = var.environment == "dev" ? 1 : 0
+  project  = var.project_id
+  name     = google_cloud_run_v2_service.worker.name
+  location = google_cloud_run_v2_service.worker.location
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.cloud_scheduler.email}"
+}
+
+resource "google_cloud_scheduler_job" "import_worker" {
+  count            = var.environment == "dev" ? 1 : 0
+  project          = var.project_id
+  name             = "attendance-${var.environment}-import-worker"
+  description      = "Drain due manual Athulya import jobs without running outbound call dispatch or maintenance."
+  region           = var.region
+  schedule         = "* * * * *"
+  time_zone        = "Asia/Kolkata"
+  attempt_deadline = "120s"
+  http_target {
+    http_method = "POST"
+    uri         = "${google_cloud_run_v2_service.worker.uri}/api/call-service/internal/worker/import-tick"
+    body        = base64encode("{}")
+    headers     = { "Content-Type" = "application/json" }
+    oidc_token {
+      service_account_email = google_service_account.cloud_scheduler.email
+      audience              = google_cloud_run_v2_service.worker.uri
+    }
+  }
+  depends_on = [google_cloud_run_v2_service_iam_member.scheduler_invokes_import_worker]
+}
+
 resource "google_monitoring_alert_policy" "service_5xx" {
   for_each     = toset(["attendance-${var.environment}-api", "attendance-${var.environment}-worker", "attendance-${var.environment}-sarvam-webhook"])
   display_name = "${each.value} sustained HTTP 5xx responses"
