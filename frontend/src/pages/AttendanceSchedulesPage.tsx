@@ -271,7 +271,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDa
     <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
       {scheduledTimeLabel}
     </Typography>
-    {canAssessCall && <StatusChip compact status={overdue ? "call not placed" : "upcoming"} />}
+    {canAssessCall && <StatusChip compact status={overdue ? "not attempted" : "upcoming"} />}
   </Stack>;
 
   return <Stack spacing={compact ? 0.35 : 0.65}>
@@ -288,7 +288,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDa
       const wasNotPlaced = recordOverdue && attemptCount === 0 && stageStatus.status === "scheduled";
       let displayStatus = stageStatus.status;
       if (stageStatus.status === "confirmed") displayStatus = stageName;
-      else if (stageStatus.status === "scheduled") displayStatus = wasNotPlaced ? "call not placed" : attemptCount > 0 ? "call scheduled" : "upcoming";
+      else if (stageStatus.status === "scheduled") displayStatus = wasNotPlaced ? "not attempted" : attemptCount > 0 ? "call scheduled" : "upcoming";
       else if (employeeRequestedDelay) displayStatus = "delayed";
       else if (stageStatus.status === "retry") displayStatus = "retry";
       else if (stageStatus.status === "escalated") displayStatus = "escalated";
@@ -315,6 +315,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDa
             ? <Chip size="small" color={stageStatus.status === "escalated" ? "warning" : "error"} label={stageStatus.status === "escalated" ? "Escalation" : "Review"} clickable onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
             : <StatusChip compact status={displayStatus} />}
         </Stack>
+        {wasNotPlaced && <Typography variant="caption" color="error.main" sx={{ fontSize: 11, lineHeight: 1.2 }}>No call attempt is recorded for this overdue stage. Check schedule dispatch and worker logs.</Typography>}
         {hint && <Typography variant="caption" color={hint.startsWith("Retry") ? "error.main" : hint.startsWith("Care manager") ? "warning.dark" : hint.includes("follow-up") ? "error.main" : "text.secondary"} sx={{ fontSize: 11, lineHeight: 1.2 }}>{hint}</Typography>}
       </Stack>;
     })}
@@ -324,7 +325,7 @@ function AttendanceStage({ records, caregivers, stage, scheduleDate, referenceDa
       <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
         <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>{scheduledTimeLabel}</Typography>
         {scheduledDayHint && <Typography variant="caption" color="text.secondary" fontWeight={650}>{scheduledDayHint}</Typography>}
-        {canAssessCall && <StatusChip compact status={overdue ? "call not placed" : "upcoming"} />}
+        {canAssessCall && <StatusChip compact status={overdue ? "not attempted" : "upcoming"} />}
       </Stack>
     </Stack>)}
   </Stack>;

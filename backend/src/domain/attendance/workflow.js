@@ -977,14 +977,23 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     }
     if (!reportedTimeError || reportedTimeError === "reported_time_invalid") {
       if (outcome.employeeIntent === (attempt.stage === "check_in" ? "arrival_confirmed" : "departure_confirmed") && outcome[stageTimeMentionedField] === false) {
-        const scheduledDate = !isCallbackCall && scheduledStageTime ? new Date(scheduledStageTime) : null;
-        const safeScheduledDate = scheduledDate && Number.isFinite(scheduledDate.getTime()) && scheduledDate <= now ? scheduledDate : null;
-        outcome[stageTimeField] = safeScheduledDate ? safeScheduledDate.toISOString() : callEndedAt;
-        outcome[`${stageTimeField}Source`] = safeScheduledDate ? "scheduled_time_fallback" : isCallbackCall ? "callback_call_time_fallback" : "call_time_fallback";
-        const fallbackTimeError = validateReportedTime(outcome[stageTimeField], now);
-        if (fallbackTimeError) {
-          outcome.exceptionCode = fallbackTimeError === "future_reported_time" ? "scheduled_time_in_future" : fallbackTimeError;
+        if (attempt.stage === "check_out") {
+          // Checkout requires the caregiver's actual departure time. A
+          // scheduled time or call-end time is not evidence of when they left.
+          outcome[stageTimeField] = null;
+          outcome[stageTimeMentionedField] = false;
+          outcome.exceptionCode = "reported_departure_time_missing";
           outcome.employeeIntent = "unclear";
+        } else {
+          const scheduledDate = !isCallbackCall && scheduledStageTime ? new Date(scheduledStageTime) : null;
+          const safeScheduledDate = scheduledDate && Number.isFinite(scheduledDate.getTime()) && scheduledDate <= now ? scheduledDate : null;
+          outcome[stageTimeField] = safeScheduledDate ? safeScheduledDate.toISOString() : callEndedAt;
+          outcome[`${stageTimeField}Source`] = safeScheduledDate ? "scheduled_time_fallback" : isCallbackCall ? "callback_call_time_fallback" : "call_time_fallback";
+          const fallbackTimeError = validateReportedTime(outcome[stageTimeField], now);
+          if (fallbackTimeError) {
+            outcome.exceptionCode = fallbackTimeError === "future_reported_time" ? "scheduled_time_in_future" : fallbackTimeError;
+            outcome.employeeIntent = "unclear";
+          }
         }
       }
     }

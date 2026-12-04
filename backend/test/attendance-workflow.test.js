@@ -56,6 +56,30 @@ test("check-out while still on duty requests a follow-up instead of completing a
   assert.equal(decision.runAt, "2026-11-17T04:05:00.000Z");
 });
 
+test("check-out without an explicitly reported exact time requires review", async () => {
+  const attempt = {
+    id: "attempt-checkout-no-time", sessionId: "session-checkout-no-time", stage: "check_out",
+    provider: "sarvam", status: "completed", endedAt: "2026-12-04T12:00:00.000Z",
+    outcome: { employeeIntent: "departure_confirmed", dutyComplete: true, reportedDepartureTimeMentioned: false },
+  };
+  const saved = [];
+  const queued = [];
+  const repository = {
+    getCallAttempt: async () => attempt,
+    getAttendanceSession: async () => ({ id: attempt.sessionId, scheduledEndAt: "2026-12-04T11:55:00.000Z", activeContext: {} }),
+    getTranscriptForCall: async () => ({ text: "customer: Yes, I checked out." }),
+    saveCallOutcome: async (_id, outcome) => saved.push(outcome),
+  };
+  const handlers = createAttendanceHandlers({ repository, queue: { enqueue: async (...args) => queued.push(args) }, chiefvoice: {}, backend: {} });
+
+  await handlers.extract_intent({ callAttemptId: attempt.id });
+
+  assert.equal(saved[0].employeeIntent, "unclear");
+  assert.equal(saved[0].reportedDepartureTime, null);
+  assert.equal(saved[0].exceptionCode, "reported_departure_time_missing");
+  assert.equal(queued[0][0], "evaluate_attendance");
+});
+
 test("callback time can be inferred from an English transcript", () => {
   const reference = new Date("2026-11-17T04:00:00.000Z");
   assert.equal(

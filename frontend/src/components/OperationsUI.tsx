@@ -76,6 +76,7 @@ export function StatusChip({ status, compact = false }: { status: string; compac
     "attention required": "Review",
     "needs review": "Review",
     "call not placed": "Not placed",
+    "not attempted": "Not attempted",
     "call scheduled": "Scheduled",
     "not placed": "Not placed",
     "not answered": "No answer",
@@ -96,7 +97,7 @@ export function StatusChip({ status, compact = false }: { status: string; compac
   };
   const label = compact ? compactLabels[normalized] || normalized : ["not placed", "call not placed"].includes(normalized) ? "Call Not Placed" : normalized === "call scheduled" ? "Call Scheduled" : normalized === "not answered" ? "Not Answered" : normalized === "unresolved" ? "Needs manual follow-up" : normalized === "check in" ? "Check-in" : normalized === "check out" ? "Check-out" : normalized;
   const color = ["verified", "confirmed", "completed", "checked in", "active", "synced", "delivered", "check in", "check out"].includes(normalized) ? "success"
-    : ["not placed", "not answered", "no answer", "call not placed", "missed", "needs review", "attention required", "critical", "failed", "exception", "unreachable", "retry", "retry scheduled", "unresolved", "missing check out"].includes(normalized) ? "error"
+    : ["not placed", "not attempted", "not answered", "no answer", "call not placed", "missed", "needs review", "attention required", "critical", "failed", "exception", "unreachable", "retry", "retry scheduled", "unresolved", "missing check out"].includes(normalized) ? "error"
       : ["delayed", "late", "retrying", "retry scheduled", "call scheduled", "escalated", "pending", "pending check in", "queued", "in progress", "calling", "processing", "high"].includes(normalized) ? "warning" : "default";
   const escalationColors = normalized === "retry" || normalized === "retry scheduled" || normalized === "unresolved"
     ? { bgcolor: "#DC2626", color: "#fff", "&.MuiChip-filled": { bgcolor: "#DC2626" } }
