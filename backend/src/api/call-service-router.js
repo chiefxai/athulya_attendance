@@ -8,6 +8,7 @@ const { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAt
 const { verifyChiefVoiceSignature, normalizeChiefVoiceWebhook, normalizeChiefVoiceFailureWebhook } = require("../infrastructure/integrations/chiefvoice-webhook");
 const { authenticateSarvamEvent } = require("../infrastructure/integrations/sarvam-webhook");
 const { processChiefVoiceResult, processChiefVoiceFailure } = require("../domain/attendance/chiefvoice-result");
+const { executeCloudCallTask } = require("../domain/attendance/cloud-call-task");
 
 function createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler = null }) {
   if (!express?.Router) throw new Error("An Express-compatible module is required");
@@ -113,14 +114,12 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       return res.status(401).json({ error: "Invalid task credentials" });
     }
     if (typeof placeCallHandler !== "function") return res.status(503).json({ error: "Call task handler is unavailable" });
-    const payload = req.body?.payload;
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return res.status(400).json({ error: "Invalid task payload" });
     try {
-      await placeCallHandler(payload);
-      return res.status(204).send();
+      const status = await executeCloudCallTask({ jobId: req.body?.jobId, queue, placeCallHandler });
+      if (status === 503) console.warn("[attendance-task] dispatch unavailable or legacy", { code: "dispatch_reconciliation_required" });
+      return res.status(status).send();
     } catch (error) {
-      if (error.safeToRetry === false) return res.status(204).send();
-      if (error.status === 429) return res.status(429).send();
+      console.error("[attendance-task] dispatch processing failed", { code: "dispatch_processing_failed" });
       return res.status(500).json({ error: "Call task processing failed" });
     }
   });

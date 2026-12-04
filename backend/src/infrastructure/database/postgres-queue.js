@@ -169,6 +169,48 @@ class PostgresJobQueue {
     } finally { client.release(); }
   }
 
+  // Persist the delivery intent before the external createTask call. A crash
+  // after creation is retried with the same deterministic Cloud Tasks name.
+  async beginCallDispatch(jobId, workerId) {
+    const result = await this.pool.query(
+      `UPDATE attendance_jobs SET
+         dispatch_state=COALESCE(dispatch_state,'pending'),
+         dispatch_started_at=COALESCE(dispatch_started_at,NOW()),updated_at=NOW()
+       WHERE id=$1 AND job_type='place_call' AND status='running' AND lease_owner=$2
+         AND (dispatch_state IS NULL OR dispatch_state IN ('pending','consumed','cancelled'))
+       RETURNING dispatch_state`, [jobId, workerId],
+    );
+    if (!result.rowCount) throw new Error("Call dispatch job lease or state is invalid");
+    return result.rows[0].dispatch_state === "pending";
+  }
+
+  async claimCallDispatch(jobId, owner) {
+    const result = await this.pool.query(
+      `UPDATE attendance_jobs SET dispatch_owner=$2,
+         dispatch_lease_until=NOW()+INTERVAL '5 minutes',updated_at=NOW()
+       WHERE id=$1 AND job_type='place_call' AND dispatch_state='pending'
+         AND (dispatch_owner IS NULL OR dispatch_lease_until<=NOW())
+       RETURNING payload`, [jobId, owner],
+    );
+    if (result.rowCount) return { state: "claimed", payload: result.rows[0].payload };
+    const existing = await this.pool.query(
+      "SELECT dispatch_state FROM attendance_jobs WHERE id=$1 AND job_type='place_call'", [jobId],
+    );
+    const state = existing.rows[0]?.dispatch_state;
+    return { state: ["consumed", "cancelled"].includes(state) ? state : "unavailable" };
+  }
+
+  async finishCallDispatch(jobId, owner, consumed) {
+    const result = await this.pool.query(
+      `UPDATE attendance_jobs SET dispatch_state=CASE WHEN $3 THEN 'consumed' ELSE 'pending' END,
+         dispatch_finished_at=CASE WHEN $3 THEN NOW() ELSE NULL END,
+         dispatch_owner=NULL,dispatch_lease_until=NULL,updated_at=NOW()
+       WHERE id=$1 AND dispatch_owner=$2 AND dispatch_state='pending' RETURNING id`,
+      [jobId, owner, consumed],
+    );
+    if (!result.rowCount) throw new Error("Call dispatch execution lease was lost");
+  }
+
   async complete(jobId, workerId) {
     await this.transaction(async (client) => {
       const result = await client.query(

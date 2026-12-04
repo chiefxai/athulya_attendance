@@ -38,5 +38,5 @@ test("Cloud Tasks strips legacy callback URL from job payload", async () => {
   };
   const dispatcher = createCloudTasksDispatcher({ client, projectId: "test-project", targetUrl: "https://api.example.com/internal/tasks/place-call", serviceAccountEmail: "test@example.com", sharedSecret: "test" });
   await dispatcher.dispatch({ id: "job", payload: { sessionId: "session", stage: "check_in", sarvamWebhookBaseUrl: stale } });
-  assert.deepEqual(JSON.parse(Buffer.from(task.httpRequest.body, "base64").toString()), { payload: { sessionId: "session", stage: "check_in" } });
+  assert.deepEqual(JSON.parse(Buffer.from(task.httpRequest.body, "base64").toString()), { jobId: "job", payload: { sessionId: "session", stage: "check_in" } });
 });
