@@ -16,8 +16,11 @@ function normalizeSarvamWebhook(payload, { eventId, routeAttemptId } = {}) {
       return text ? `${role || "speaker"}: ${text}` : "";
     }).filter(Boolean).join("\n").slice(0, 1_000_000) || null
     : null;
-  const sourceResult = payload.final_agent_variables || payload.output_agent_variables || {};
-  if (!sourceResult || typeof sourceResult !== "object" || Array.isArray(sourceResult)) throw new Error("Sarvam webhook final_agent_variables must be an object");
+  // Extraction is not the transport envelope. Preserve the terminal event
+  // even if the provider's analysis is missing or malformed.
+  const suppliedResult = payload.final_agent_variables ?? payload.output_agent_variables;
+  const malformedResult = suppliedResult == null || typeof suppliedResult !== "object" || Array.isArray(suppliedResult);
+  const sourceResult = malformedResult ? {} : suppliedResult;
   const allowedResultFields = new Set([
     "schema_version", "stage", "outcome", "reported_at", "callback_at", "exception_code", "summary", "transcript_summary", "identity",
     "escalation_message_delivered",
@@ -36,6 +39,7 @@ function normalizeSarvamWebhook(payload, { eventId, routeAttemptId } = {}) {
   // Sarvam's builder exposes output variables as flat string/enum fields, while
   // the app's versioned attendance contract keeps identity checks nested and
   // boolean. Normalize those fields here so the webhook contract stays stable.
+  let malformedFields = false;
   const asBoolean = (value) => {
     if (typeof value === "boolean") return value;
     if (typeof value !== "string") return undefined;
@@ -44,7 +48,11 @@ function normalizeSarvamWebhook(payload, { eventId, routeAttemptId } = {}) {
     return undefined;
   };
   for (const field of ["attendance_confirmed", "escalation_message_delivered", "caregiver_name_matches", "patient_name_matches", "patient_address_matches"]) {
-    if (field in result) result[field] = asBoolean(result[field]);
+    if (field in result) {
+      const normalized = asBoolean(result[field]);
+      if (result[field] != null && normalized === undefined) malformedFields = true;
+      result[field] = normalized;
+    }
   }
   if (!result.identity && ("patient_name_matches" in result || "patient_address_matches" in result || "caregiver_name_matches" in result)) {
     result.identity = {
@@ -91,16 +99,16 @@ function normalizeSarvamWebhook(payload, { eventId, routeAttemptId } = {}) {
     resultInvalid = true;
   }
   if (typeof result.arrival_status === "string" && !["arrived", "not_arrived", "unclear"].includes(result.arrival_status)) {
-    throw new Error("Sarvam webhook arrival_status is unsupported");
+    resultInvalid = true;
   }
   for (const field of ["identity_verified", "follow_up_required", "employeeNameConfirmed", "employee_name_confirmed", "patientNameConfirmed", "patient_name_confirmed", "addressConfirmed", "address_confirmed", "employeeVerified", "employee_verified", "clientVerified", "client_verified", "reachedPatient", "reached_patient", "dutyComplete", "duty_complete"]) {
-    if (result[field] != null && typeof result[field] !== "boolean") throw new Error(`Sarvam webhook ${field} must be a boolean`);
+    if (result[field] != null && typeof result[field] !== "boolean") resultInvalid = true;
   }
   for (const field of ["attendance_confirmed", "escalation_message_delivered"]) {
-    if (result[field] != null && typeof result[field] !== "boolean") throw new Error(`Sarvam webhook ${field} must be a boolean`);
+    if (result[field] != null && typeof result[field] !== "boolean") resultInvalid = true;
   }
   for (const field of ["patient_name_stated", "patient_address_stated"]) {
-    if (result[field] != null && typeof result[field] !== "string") throw new Error(`Sarvam webhook ${field} must be a string or null`);
+    if (result[field] != null && typeof result[field] !== "string") resultInvalid = true;
   }
   const metadata = payload.webhook_config?.metadata;
   const echoedAttemptId = String(metadata?.call_attempt_id || "").trim();
@@ -123,7 +131,7 @@ function normalizeSarvamWebhook(payload, { eventId, routeAttemptId } = {}) {
     provider: "sarvam", eventId: attemptId, eventType: "call.completed", providerCallId: attemptId,
     status: "completed", durationSeconds: payload.duration == null ? null : Math.round(payload.duration),
     endedAt: new Date().toISOString(), postCallResult: result, transcript,
-    resultInvalid,
+    resultInvalid: resultInvalid || malformedResult || malformedFields,
     transcriptLanguage: null,
     interactionId: payload.interaction_id == null ? null : String(payload.interaction_id).slice(0, 200),
     rawEvent: { StartTime: null, EndTime: new Date().toISOString(), channelProvider: String(channel.channel_provider || "").slice(0, 40) },
