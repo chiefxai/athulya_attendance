@@ -80,6 +80,29 @@ test("check-out without an explicitly reported exact time requires review", asyn
   assert.equal(queued[0][0], "evaluate_attendance");
 });
 
+test("agent-only Sarvam transcript is treated as no caller speech", async () => {
+  const attempt = {
+    id: "attempt-agent-only", sessionId: "session-agent-only", stage: "check_in",
+    provider: "sarvam", status: "completed", endedAt: "2026-12-04T12:00:00.000Z",
+    outcome: { employeeIntent: "unclear", requestedCallbackAt: null },
+  };
+  const saved = [];
+  const queued = [];
+  const repository = {
+    getCallAttempt: async () => attempt,
+    getAttendanceSession: async () => ({ id: attempt.sessionId, scheduledStartAt: "2026-12-04T11:55:00.000Z", activeContext: {} }),
+    getTranscriptForCall: async () => ({ text: "agent: Hello, Mock Caregiver. Have you reached the patient's house?" }),
+    saveCallOutcome: async (_id, outcome) => saved.push(outcome),
+  };
+  const handlers = createAttendanceHandlers({ repository, queue: { enqueue: async (...args) => queued.push(args) }, chiefvoice: {}, backend: {} });
+
+  await handlers.extract_intent({ callAttemptId: attempt.id });
+
+  assert.equal(saved[0].employeeIntent, "no_human_answer");
+  assert.equal(saved[0].reportedArrivalTime, null);
+  assert.equal(queued[0][0], "evaluate_attendance");
+});
+
 test("callback time can be inferred from an English transcript", () => {
   const reference = new Date("2026-11-17T04:00:00.000Z");
   assert.equal(
