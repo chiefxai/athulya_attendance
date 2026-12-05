@@ -24,7 +24,7 @@ export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:
  const data=live.isSuccess?live.data:null, counts=delivery.isSuccess?delivery.data:null;
  const latest=data?.syncRuns[0];
  const rate=counts?.total?Math.round(1000*counts.synced/counts.total)/10:null;
- return <Stack spacing={1.5}>
+ return <Stack spacing={{xs:1,sm:1.5}}>
   <Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Integration Monitoring</Typography>
   {live.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void live.refetch()}>Retry</Button>}>Current integration activity unavailable.</Alert>}
   {needsDelivery&&delivery.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void delivery.refetch()}>Retry</Button>}>Attendance delivery statistics unavailable.</Alert>}
@@ -63,7 +63,7 @@ export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:
    </SectionCard></DashboardWidget>}
   </DashboardWidgetGrid>
   <Dialog open={history} onClose={()=>setHistory(false)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
-   <DialogTitle>Recent synchronization runs</DialogTitle><DialogContent dividers><Stack spacing={1.5}>{data?.syncRuns.map(run=><Box key={run.id} sx={{border:"1px solid",borderColor:"divider",borderRadius:1.5,p:1.5}}><Stack direction="row" justifyContent="space-between" spacing={1}><Typography variant="body2" fontWeight={700}>{stamp(run.startedAt)}</Typography><StatusChip status={run.status}/></Stack><Line label="Source / scope" value={(run.syncSource||"Unknown")+" / "+(run.syncScope||"Unknown")}/><Line label="Received / upserted" value={run.recordsReceived+" / "+run.recordsUpserted}/><Line label="Completed" value={stamp(run.completedAt)}/></Box>)}{!data?.syncRuns.length&&<Typography color="text.secondary">No sync runs recorded.</Typography>}</Stack></DialogContent><DialogActions><Button onClick={()=>setHistory(false)}>Close</Button><Button component={RouterLink} to="/settings/athulya">Open integration settings</Button></DialogActions>
+   <DialogTitle>Recent synchronization runs</DialogTitle><DialogContent dividers><Stack spacing={{xs:1,sm:1.5}}>{data?.syncRuns.map(run=><Box key={run.id} sx={{border:"1px solid",borderColor:"divider",borderRadius:1.5,p:1.5}}><Stack direction="row" justifyContent="space-between" spacing={1}><Typography variant="body2" fontWeight={700}>{stamp(run.startedAt)}</Typography><StatusChip status={run.status}/></Stack><Line label="Source / scope" value={(run.syncSource||"Unknown")+" / "+(run.syncScope||"Unknown")}/><Line label="Received / upserted" value={run.recordsReceived+" / "+run.recordsUpserted}/><Line label="Completed" value={stamp(run.completedAt)}/></Box>)}{!data?.syncRuns.length&&<Typography color="text.secondary">No sync runs recorded.</Typography>}</Stack></DialogContent><DialogActions><Button onClick={()=>setHistory(false)}>Close</Button><Button component={RouterLink} to="/settings/athulya">Open integration settings</Button></DialogActions>
   </Dialog>
   <Dialog open={Boolean(selection)} onClose={()=>setSelection(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
    <DialogTitle>{selection?.title}<Typography variant="caption" display="block" color="text.secondary">{selection?.date} · IST</Typography></DialogTitle>

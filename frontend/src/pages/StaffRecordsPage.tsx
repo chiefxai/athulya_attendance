@@ -107,7 +107,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     setEditOpen(false);
   };
 
-  return <Stack spacing={{ xs: 1.5, md: 1.75 }} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 360, sm: 320 }, pb: { xs: 1, md: 0 } }}>
+  return <Stack spacing={{xs:1,sm:1.5,md:1.75}} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 360, sm: 320 }, pb: { xs: 1, md: 0 } }}>
     <PageHeader eyebrow="WORKFORCE / ATTENDANCE ASSIGNMENTS" title="Care Givers" description="Manage care giver profiles and review their attendance assignments." />
     {query.isError && <Alert severity="error">Could not load care giver records from the backend.</Alert>}
     <Card sx={operationsListCardSx}>
@@ -127,7 +127,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       {query.isLoading && <LinearProgress />}
       {isMobile ? <Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map((row) => <DirectoryMobileCard key={`${row.id}:${row.assignmentId}`}>
-          <Stack spacing={1.5}>
+          <Stack spacing={{xs:1,sm:1.5}}>
             <Stack spacing={0.4}>
               <Typography variant="subtitle1" fontWeight={750} sx={{ lineHeight: 1.25, overflowWrap: "anywhere" }}>{row.name}</Typography>
               <Typography variant="caption" color="text.secondary">Staff ID · {row.id}</Typography>
@@ -159,9 +159,9 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     <Dialog open={canEdit && editOpen} onClose={closeEditDialog} fullWidth maxWidth="sm">
       <DialogTitle>Edit caregiver record</DialogTitle>
       <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
+        <Stack spacing={{xs:1,sm:2}} sx={{ pt: 1 }}>
           {updateMutation.isError && <Alert severity="error">{errorMessage(updateMutation.error)}</Alert>}
-          <Grid container spacing={1.5}>
+          <Grid container spacing={{xs:1,sm:1.5}}>
             <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required label="Staff ID" value={staffForm.id} InputProps={{ readOnly: true }} /></Grid>
             <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required label="Full name" value={staffForm.name} onChange={(event) => setStaffForm((current) => ({ ...current, name: event.target.value }))} /></Grid>
             <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth label="Company / vendor name" value={staffForm.companyName || "ATHULYA"} onChange={(event) => setStaffForm((current) => ({ ...current, companyName: event.target.value }))} helperText="N/A is treated as ATHULYA." /></Grid>
@@ -173,8 +173,8 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={closeEditDialog} disabled={updateMutation.isPending}>Cancel</Button><Button variant="contained" onClick={saveStaff} disabled={updateMutation.isPending || !staffForm.id.trim() || !staffForm.name.trim() || !staffForm.phoneNumber.trim() || !staffForm.address.trim()}>Update staff</Button></DialogActions>
     </Dialog>
-    <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>{selected && <><DialogTitle>Caregiver profile · {selected.name}</DialogTitle><DialogContent dividers><Stack spacing={2.5} sx={{ pt: 1 }}>
-      <Grid container spacing={1.5}>
+    <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>{selected && <><DialogTitle>Caregiver profile · {selected.name}</DialogTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
+      <Grid container spacing={{xs:1,sm:1.5}}>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Staff ID</Typography><Typography>{selected.id}</Typography></Grid>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Mobile number</Typography><Typography><DirectoryPhone phone={selected.phoneNumber} masked={selected.phoneMasked} /></Typography></Grid>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Company / vendor</Typography><Typography>{displayCompanyName(selected.companyName)}</Typography></Grid>

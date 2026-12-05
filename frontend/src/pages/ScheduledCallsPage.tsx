@@ -234,7 +234,7 @@ export function ScheduledCallsPage() {
   const statusCell = (row: Row) => <><StatusChip status={row.queueStatus} />{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}{row.queueStatus === "needs attention" && row.systemItem?.latestAttemptStatus ? " · " + row.systemItem.latestAttemptStatus.replaceAll(/[_-]/g, " ") : ""}</Typography> : null}</>;
   const nextCell = (row: Row) => row.systemItem?.queueRunAt && row.queueStatus === "queued" ? <><Typography variant="body2" fontWeight={650}>{timeLabel(row.systemItem.queueRunAt)}</Typography><Typography variant="caption" color="text.secondary" display="block">{dateLabel(appDateKey(row.systemItem.queueRunAt))}</Typography></> : <Typography variant="body2">{row.callTime}</Typography>;
   const emptyMessage = rows.length ? "No call items match these filters." : "No calls are scheduled for " + dateText + ".";
-  return <Stack spacing={{xs:1.5,md:1.75}} sx={{height:{xs:"calc(100dvh - 176px)",sm:"calc(100dvh - 152px)"},minHeight:{xs:360,sm:320},pb:{xs:1,md:0},minWidth:0}}>
+  return <Stack spacing={{xs:1,sm:1.5,md:1.75}} sx={{height:{xs:"calc(100dvh - 176px)",sm:"calc(100dvh - 152px)"},minHeight:{xs:360,sm:320},pb:{xs:1,md:0},minWidth:0}}>
     <PageHeader title="Scheduled Calls" actions={<Stack direction="row" spacing={1} alignItems="center" sx={{ width: { xs: "100%", sm: "auto" } }}>
       <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={event => selectDate(event.target.value || todayInIndia())} InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 }, flex: { xs: 1, sm: "initial" } }} />
       <Button size="small" onClick={() => selectDate(todayInIndia())} disabled={selectedDate === todayInIndia()}>Today</Button>
@@ -265,7 +265,7 @@ export function ScheduledCallsPage() {
       </OperationsTable>}
       {isMobile&&<Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map(row => <DirectoryMobileCard key={row.key}>
-          <Stack spacing={1.25}>
+          <Stack spacing={{xs:1,sm:1.25}}>
             <Stack direction="row" justifyContent="space-between" alignItems="flex-start">{patientCell(row)}{actionMenu(row)}</Stack>
             {caregiverCell(row)}
             <Grid container spacing={1}>
@@ -286,11 +286,11 @@ export function ScheduledCallsPage() {
         <DialogTitle>Scheduled Call Details<Typography variant="body2" color="text.secondary">{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk} · {selectedRow.stage}</Typography></DialogTitle>
         <Tabs value={detailsTab} onChange={(_, value) => setDetailsTab(value)} sx={{ px: 2 }}><Tab label="Overview" /><Tab label="Call History" /></Tabs>
         <DialogContent dividers>
-          <Stack spacing={2}>
+          <Stack spacing={{xs:1,sm:2}}>
             {detailsTab === 0 && <>
             <Box>
               <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Athulya duty</Typography>
-              <Grid container spacing={1.5}>
+              <Grid container spacing={{xs:1,sm:1.5}}>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Schedule ID</Typography><Typography>{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call stage</Typography><Typography>{selectedRow.stage}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Patient</Typography><Typography>{selectedRow.schedule.patient.name || "—"}</Typography></Grid>
@@ -303,11 +303,11 @@ export function ScheduledCallsPage() {
             <Box>
               <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Scheduling information</Typography>
               {selectedRow.systemItem?.sessionStatus === "cancelled" && <Alert severity="info" sx={{ mb: 1.5 }}>{attendanceClosureReason(selectedRow.systemItem, selectedRow.schedule.status)}{selectedRow.systemItem.closure?.closedAt ? ` Closed at ${fullDateTime(selectedRow.systemItem.closure.closedAt)} IST.` : ""}</Alert>}
-              <Grid container spacing={1.5}>
+              <Grid container spacing={{xs:1,sm:1.5}}>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call status</Typography><Box><StatusChip status={selectedRow.queueStatus} /></Box></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Next call</Typography><Typography>{selectedRow.callTime}</Typography></Grid>
               </Grid>
-              <Accordion disableGutters sx={{ mt: 2, boxShadow: "none", border: "1px solid", borderColor: "divider" }}><AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>Technical information</AccordionSummary><AccordionDetails><Grid container spacing={1.5}>
+              <Accordion disableGutters sx={{ mt: 2, boxShadow: "none", border: "1px solid", borderColor: "divider" }}><AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>Technical information</AccordionSummary><AccordionDetails><Grid container spacing={{xs:1,sm:1.5}}>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Queue job ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.queueJobId || "No active queue job"}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Internal session ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.sessionId || "No internal session found"}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Task status</Typography><Typography>{selectedRow.systemItem?.sessionStatus === "cancelled" && !["confirmed", "completed"].includes(selectedRow.systemItem.taskStatus) ? selectedRow.queueStatus : selectedRow.systemItem?.taskStatus || "No task created"}</Typography></Grid>
@@ -326,7 +326,7 @@ export function ScheduledCallsPage() {
               {selectedSessionId && artifactsQuery.isSuccess && (() => {
                 const attempts = artifactsQuery.data.callAttempts.filter((attempt) => attempt.stage === selectedRow.stageKey);
                 if (!attempts.length) return <Alert severity="info">No call attempts have been recorded for this stage yet. This section refreshes automatically.</Alert>;
-                return <Stack spacing={1.5}>
+                return <Stack spacing={{xs:1,sm:1.5}}>
                   {attempts.map((attempt) => {
                     const transcript = artifactsQuery.data.transcripts.find((item) => item.callAttemptId === attempt.id);
                     const transcriptSummary = typeof attempt.outcome?.transcript_summary === "string"
@@ -335,7 +335,7 @@ export function ScheduledCallsPage() {
                         ? attempt.outcome.transcriptSummary
                         : null;
                     return <Card key={attempt.id} variant="outlined" sx={{ p: 1.75, boxShadow: "none" }}>
-                      <Stack spacing={1.25}>
+                      <Stack spacing={{xs:1,sm:1.25}}>
                         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                           <Typography variant="body2" fontWeight={700}>Attempt {attempt.attemptNumber}</Typography>
                           <StatusChip status={attempt.status} />

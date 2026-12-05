@@ -32,7 +32,7 @@ export function CallOperationsDashboard({date,isToday,preferences}:{date:string;
  const hours=Array.from({length:24},(_,hour)=>analytics.data?.hourly.find(row=>row.hour===hour)||{hour,total:0,answered:0,no_answer:0,failed:0,other:0});
  const max=Math.max(1,...hours.map(h=>h.total));
  const metrics=[{label:"Total Attempts",value:s?s.total.toLocaleString():"—",hint:"Excludes unstarted scheduled attempts",Icon:PhoneRoundedIcon,filter:"all" as const},{label:"Answered Rate",value:s?percent(s.answered,s.total):"—",hint:s?s.answered+" answered · "+s.total+" attempts":"Answered / all attempts",Icon:PhoneInTalkRoundedIcon,filter:"answered" as const},{label:"Avg. Duration",value:duration(s?.average_duration),hint:s?s.duration_samples+" answered calls with duration":"Answered calls with recorded duration",Icon:TimerRoundedIcon,filter:"duration" as const}];
- return <Stack spacing={1.5}>
+ return <Stack spacing={{xs:1,sm:1.5}}>
    <Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Call Operations</Typography>
    {needsAnalytics&&analytics.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void analytics.refetch()}>Retry</Button>}>Call analytics unavailable for this date.</Alert>}
    {needsAnalytics&&analytics.isLoading&&<LinearProgress/>}
@@ -54,7 +54,7 @@ export function CallOperationsDashboard({date,isToday,preferences}:{date:string;
        <Stack direction="row" flexWrap="wrap" useFlexGap gap={1}>{outcomes.map(o=><Stack key={o.key} direction="row" alignItems="center" spacing={.5}><Box sx={{width:8,height:8,bgcolor:o.color}}/><Typography variant="caption">{o.label}</Typography></Stack>)}</Stack>
      </SectionCard></DashboardWidget>}
      {widgetVisible(preferences,"dispatch")&&<DashboardWidget size={widgetSize(preferences,"dispatch",5)}><SectionCard title="Dispatch performance" subtitle="Recorded job handoff, not provider dial time">
-       <Grid container spacing={2}>{[{label:"On-time handoff (≤60s)",value:d?percent(d.on_time,d.measured):"—"},{label:"Average handoff delay",value:duration(d?.average_delay)},{label:"Delayed handoffs",value:d?d.measured-d.on_time:"—"},{label:"Needs reconciliation · live",value:q?q.reconciliation:"—"}].map(m=><Grid key={m.label} size={6}><Typography variant="caption" color="text.secondary">{m.label}</Typography><Typography variant="h5" fontWeight={700}>{m.value}</Typography></Grid>)}</Grid>
+       <Grid container spacing={{xs:1,sm:2}}>{[{label:"On-time handoff (≤60s)",value:d?percent(d.on_time,d.measured):"—"},{label:"Average handoff delay",value:duration(d?.average_delay)},{label:"Delayed handoffs",value:d?d.measured-d.on_time:"—"},{label:"Needs reconciliation · live",value:q?q.reconciliation:"—"}].map(m=><Grid key={m.label} size={6}><Typography variant="caption" color="text.secondary">{m.label}</Typography><Typography variant="h5" fontWeight={700}>{m.value}</Typography></Grid>)}</Grid>
        <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:2}}>{d?d.measured+" jobs with recorded dispatch timestamps.":"No dispatch measurement available."} Actual provider dial delay and capacity wait are not inferred.</Typography>
      </SectionCard></DashboardWidget>}
    </DashboardWidgetGrid>
