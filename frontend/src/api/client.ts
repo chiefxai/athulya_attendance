@@ -654,6 +654,29 @@ export async function resetCallingSettings() {
   return response.data;
 }
 
+export type CallAnalyticsOutcome = "all" | "answered" | "no_answer" | "failed" | "other" | "duration";
+export interface CallAnalytics {
+  summary: {total:number;answered:number;no_answer:number;failed:number;other:number;duration_samples:number;average_duration:number|null};
+  hourly: {hour:number;total:number;answered:number;no_answer:number;failed:number;other:number}[];
+  dispatch: {measured:number;on_time:number;average_delay:number|null};
+}
+export interface CallAnalyticsAttempt {
+  id:string;created_at:string;scheduled_at:string;answered_at:string|null;duration_seconds:number|null;status:string;stage:string;attempt_number:number;provider:string;call_target_role:string;assignment_id:string;caregiver:string;patient:string;hour:number;outcome:Exclude<CallAnalyticsOutcome,"all"|"duration">;
+}
+export interface LiveCallQueue {
+  queue:{upcoming:number;due:number;overdue:number;pending_dispatch:number;unverified:number;retries:number;active:number;reconciliation:number};
+  capacity:{activeCalls:number;maxConcurrentCalls:number;activeDispatches:number;maxConcurrentDispatches:number};
+}
+export async function fetchCallAnalytics(date:string) {
+  return (await api.get<CallAnalytics>("/dashboard/call-analytics",{params:{date}})).data;
+}
+export async function fetchCallAnalyticsAttempts(params:{date:string;outcome:CallAnalyticsOutcome;hour?:number;page:number;limit:number}) {
+  return (await api.get<{items:CallAnalyticsAttempt[];total:number}>("/dashboard/call-analytics/attempts",{params})).data;
+}
+export async function fetchLiveCallQueue() {
+  return (await api.get<LiveCallQueue>("/dashboard/live-call-queue")).data;
+}
+
 export async function fetchOperationsSummary() {
   const response = await api.get<OperationsSummary>("/dashboard/summary");
   return response.data;

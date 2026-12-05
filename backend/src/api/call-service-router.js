@@ -597,6 +597,37 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     catch (error) { fail(res, error); }
   });
 
+  // Operational analytics include organization-wide queue state and shared
+  // provider capacity. Keep these admin-only, like Scheduled Calls.
+  router.get("/dashboard/call-analytics", async (req,res) => {
+    if (!requireAdmin(req,res)) return;
+    try {
+      const {parseCallAnalyticsQuery}=require("../infrastructure/database/call-analytics");
+      const options=parseCallAnalyticsQuery(req.query);
+      if(!options) return res.status(400).json({error:"Invalid analytics date or filter."});
+      const data=await repository.getCallAnalytics(org(req),{...options,timeZone:process.env.APP_TIMEZONE||"Asia/Kolkata"});
+      res.set("Cache-Control","private, no-store").json(data);
+    } catch(error){fail(res,error);}
+  });
+  router.get("/dashboard/call-analytics/attempts", async (req,res) => {
+    if (!requireAdmin(req,res)) return;
+    try {
+      const {parseCallAnalyticsQuery}=require("../infrastructure/database/call-analytics");
+      const options=parseCallAnalyticsQuery(req.query);
+      if(!options) return res.status(400).json({error:"Invalid analytics date or filter."});
+      const data=await repository.listCallAnalytics(org(req),{...options,timeZone:process.env.APP_TIMEZONE||"Asia/Kolkata"});
+      res.set("Cache-Control","private, no-store").json(data);
+    } catch(error){fail(res,error);}
+  });
+  router.get("/dashboard/live-call-queue", async (req,res) => {
+    if (!requireAdmin(req,res)) return;
+    try {
+      const [queue,settings]=await Promise.all([repository.getLiveCallQueue(org(req)),getEffectiveCallingSettings(org(req))]);
+      const {activeCalls,maxConcurrentCalls,activeDispatches,maxConcurrentDispatches}=settings.providerLimits;
+      res.set("Cache-Control","private, no-store").json({queue,capacity:{activeCalls,maxConcurrentCalls,activeDispatches,maxConcurrentDispatches}});
+    } catch(error){fail(res,error);}
+  });
+
   router.get("/dashboard/summary", async (req, res) => {
     try { res.json(await repository.getOperationsSummary(org(req), { careManagerExternalId: careManagerScope(req) })); } catch (error) { fail(res, error); }
   });

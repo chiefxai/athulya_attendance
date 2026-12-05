@@ -139,7 +139,7 @@ function App() {
           <Route path="/settings/api" element={user.role === "admin" ? <SettingsPage section="api" /> : <Navigate to="/" replace />} />
           <Route path="/settings/athulya" element={user.role === "admin" ? <SettingsPage section="athulya" /> : <Navigate to="/" replace />} />
           <Route path="/api-access" element={user.role === "admin" ? <ApiAccessPage section="docs" /> : <Navigate to="/" replace />} />
-          <Route path="*" element={<OverviewPage />} />
+          <Route path="*" element={<OverviewPage isAdmin={user.role === "admin"} />} />
         </Routes>
         </PageHeaderTargetContext.Provider>
       </Box>
