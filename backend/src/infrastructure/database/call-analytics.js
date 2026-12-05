@@ -70,7 +70,17 @@ async function getLiveCallQueue(pool,organizationId) {
      COUNT(*) FILTER(WHERE j.status='queued' AND j.run_at<NOW()-INTERVAL '60 seconds' AND COALESCE(j.dispatch_state,'') NOT IN ('pending','legacy_unverified','consumed','cancelled'))::int AS overdue,
      COUNT(*) FILTER(WHERE j.dispatch_state='pending')::int AS pending_dispatch,
      COUNT(*) FILTER(WHERE j.dispatch_state='legacy_unverified')::int AS unverified,
-     COUNT(*) FILTER(WHERE (j.status='queued' AND COALESCE(j.dispatch_state,'') NOT IN ('legacy_unverified','consumed','cancelled') OR j.dispatch_state='pending') AND j.payload->>'attemptNumber' ~ '^[0-9]+$' AND (j.payload->>'attemptNumber')::numeric>1)::int AS retries
+     COUNT(*) FILTER(WHERE (j.status='queued' AND COALESCE(j.dispatch_state,'') NOT IN ('legacy_unverified','consumed','cancelled') OR j.dispatch_state='pending') AND CASE WHEN j.payload->>'attemptNumber' ~ '^[0-9]+)::int AS retries
+     FROM attendance_jobs j JOIN attendance_sessions s ON s.id::text=j.payload->>'sessionId'
+     WHERE s.organization_id=$1 AND j.job_type='place_call' AND s.session_status NOT IN ('completed','cancelled')`,[organizationId]),
+   pool.query(`SELECT COUNT(*) FILTER(WHERE status IN ('placing','starting','ringing','calling','answered','in-progress','in_progress','inprogress') AND ended_at IS NULL)::int AS active,
+     COUNT(*) FILTER(WHERE status='timeout_unknown' OR (provider='sarvam' AND status IN ('starting','ringing') AND ended_at IS NULL AND updated_at<=NOW()-INTERVAL '20 minutes'))::int AS reconciliation
+     FROM attendance_call_attempts WHERE organization_id=$1`,[organizationId]),
+ ]);
+ return {...jobs.rows[0],...attempts.rows[0]};
+}
+module.exports={parseCallAnalyticsQuery,getCallAnalytics,listCallAnalytics,getLiveCallQueue};
+ THEN (j.payload->>'attemptNumber')::numeric>1 ELSE FALSE END)::int AS retries
      FROM attendance_jobs j JOIN attendance_sessions s ON s.id::text=j.payload->>'sessionId'
      WHERE s.organization_id=$1 AND j.job_type='place_call' AND s.session_status NOT IN ('completed','cancelled')`,[organizationId]),
    pool.query(`SELECT COUNT(*) FILTER(WHERE status IN ('placing','starting','ringing','calling','answered','in-progress','in_progress','inprogress') AND ended_at IS NULL)::int AS active,
