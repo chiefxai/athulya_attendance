@@ -12,7 +12,7 @@ import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchAthulyaSyncRuns, fetchCallingSettings, fetchServerClock, fetchSessionArtifacts, serverNow, startAthulyaSync, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
-import { PageHeader, StatusChip, OperationsTable, SearchFilterBar, attendanceClosureLabel, attendanceClosureReason } from "../components/OperationsUI";
+import { PageHeader, StatusChip, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, attendanceClosureLabel, attendanceClosureReason, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
 import { dutyBounds, scheduledInstant, matchingAttendance, unifiedAttendanceStatus, caregiverMatchesAttendance, type AttendanceStatus } from "../utils/attendanceDuty";
 
@@ -486,7 +486,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     return `${key}_${nextDirection}` as ScheduleSort;
   });
 
-  return <Stack spacing={{ xs: 1.5, md: 1.75 }} sx={{ height: { xs: "auto", md: "calc(100dvh - 152px)" }, minHeight: { xs: 0, md: 440 }, pb: { xs: 1, md: 0 }, minWidth: 0, overflow: { md: "hidden" } }}>
+  return <Stack spacing={{ xs: 1.5, md: 1.75 }} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 520, sm: 440 }, pb: { xs: 1, md: 0 }, minWidth: 0, overflow: { md: "hidden" } }}>
     <PageHeader title="Attendance" titleActions={<Tooltip title={scheduleSync.isPending ? "Starting refresh…" : activeScheduleSync ? "Syncing schedules…" : "Refresh schedules"}><span style={{display:"inline-flex"}}><IconButton size="small" aria-label="Refresh schedules for selected date" aria-busy={scheduleSync.isPending || Boolean(activeScheduleSync)} disabled={scheduleSync.isPending || Boolean(activeScheduleSync)} onClick={() => scheduleSync.mutate()} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><SyncRoundedIcon fontSize="small" sx={scheduleSync.isPending || activeScheduleSync ? {animation:"attendanceRefreshSpin 1.2s linear infinite","@keyframes attendanceRefreshSpin":{"0%":{transform:"rotate(0deg)"},"100%":{transform:"rotate(360deg)"}},"@media (prefers-reduced-motion: reduce)":{animation:"none"}} : undefined}/></IconButton></span></Tooltip>} actions={<Stack direction="row" spacing={1} alignItems="center" sx={{ width: { xs: "100%", sm: "auto" } }}>
       <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={(event) => selectDate(event.target.value || today)} InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 }, flex: { xs: 1, sm: "initial" } }} />
       <Button size="small" onClick={() => selectDate(today)} disabled={selectedDate === today}>Today</Button>
@@ -506,7 +506,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         </Box>
       </Card>)}
     </Box>
-    <Card sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: { xs: 400, md: 0 }, overflow: "hidden" }}>
+    <Card sx={operationsListCardSx}>
       {schedules.isLoading && <LinearProgress />}
       {schedules.isError && <Alert severity="error" sx={{ m: 2 }}>Scheduled duties could not be loaded.</Alert>}
       {attendance.isError && <Alert severity="warning" sx={{ m: 2 }}>Attendance updates could not be loaded.</Alert>}
@@ -530,19 +530,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         </>} />
 
       </Box>
-      {isMobile && <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap sx={{ px: 1, py: 0.75, flexShrink: 0, borderBottom: "1px solid #e8edf3", bgcolor: "#fff" }}>
-        <TextField select size="small" label="Rows/page" value={rowsPerPage} onChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} sx={{ width: 94 }}>
-          {[5, 10, 25].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
-        </TextField>
-        <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
-          {sortedSchedules.length ? `${safePage * rowsPerPage + 1}–${Math.min((safePage + 1) * rowsPerPage, sortedSchedules.length)} of ${sortedSchedules.length}` : "0 of 0"}
-        </Typography>
-        <Stack direction="row" spacing={0.5}>
-          <Button size="small" variant="outlined" disabled={safePage === 0} onClick={() => setPage((current) => Math.max(0, current - 1))} sx={{ minWidth: 56 }}>Prev</Button>
-          <Button size="small" variant="outlined" disabled={(safePage + 1) * rowsPerPage >= sortedSchedules.length} onClick={() => setPage((current) => current + 1)} sx={{ minWidth: 56 }}>Next</Button>
-        </Stack>
-      </Stack>}
-      {isMobile && <Stack spacing={1} sx={{ p: 1.25, flex: "1 1 auto", minHeight: 0, overflowY: "auto", "& > *": { flexShrink: 0 } }}>
+      {isMobile && <Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map(({ schedule, localTasks, status }) => {
           const claimed = new Set<string>();
           const rows: Array<{ key: string; caregiver: AthulyaSchedule["caregivers"][number] | null; employee: AttendanceRecord["employee"] | null; records: AttendanceRecord[] }> = schedule.caregivers.map((caregiver, index) => {
@@ -555,7 +543,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           localTasks.filter((record) => !claimed.has(record.sessionId)).forEach((record) => rows.push({ key: "attendance:" + record.sessionId, caregiver: null, employee: record.employee, records: [record] }));
           if (!rows.length) rows.push({ key: "none", caregiver: null, employee: null, records: [] });
           const emptyLabel = attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—";
-          return <Card key={schedule.id} variant="outlined" sx={{ borderColor: "#e3e9ef", borderRadius: 1.5, overflow: "hidden" }}>
+          return <DirectoryMobileCard key={schedule.id}>
             <Stack spacing={1.25} sx={{ p: 1.5 }}>
               <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
                 <Box sx={{ minWidth: 0 }}>
@@ -591,18 +579,18 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
               </Stack>
               <Button size="small" variant="outlined" onClick={() => openDetails(schedule)} sx={{ alignSelf: "flex-start", minHeight: 40 }}>View details</Button>
             </Stack>
-          </Card>;
+          </DirectoryMobileCard>;
         })}
         {schedules.isSuccess && sortedSchedules.length === 0 && <Alert severity="info">{schedulesData.length ? "No duties match the selected filters." : "No schedules found for " + dateLabel + "."}</Alert>}
       </Stack>}
       {!isMobile && <>
-      <OperationsTable sx={{ flex: 1, minHeight: { xs: 250, md: 0 }, maxHeight: { xs: "55dvh", md: "none" }, overflow: "auto" }}>
+      <OperationsTable sx={operationsListTableSx}>
         <Table size="small" stickyHeader sx={{ minWidth: 850 }} aria-label="Attendance and schedules">
           <TableHead><TableRow>
-            {([{ key: "patient", label: "Patient" }, { key: "caregivers", label: "Caregiver" }, { key: "service", label: "Service" }, { key: "check_in", label: "Check-in" }, { key: "check_out", label: "Check-out" }, { key: "status", label: "Duty status" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? activeSortDirection : false} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>
+            {([{ key: "patient", label: "Patient" }, { key: "caregivers", label: "Caregiver" }, { key: "service", label: "Service" }, { key: "check_in", label: "Check-in" }, { key: "check_out", label: "Check-out" }, { key: "status", label: "Duty status" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? activeSortDirection : false}>
               <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? activeSortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
             </TableCell>)}
-            <TableCell sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>Details</TableCell>
+            <TableCell>Actions</TableCell>
           </TableRow></TableHead>
           <TableBody>
             {pageRows.map(({ schedule, localTasks, status }) => {
@@ -642,8 +630,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     transition: "background-color .12s ease",
                   };
                   return <TableRow key={caregiverRow.key} sx={{
-                    "& > .MuiTableCell-root": { borderBottom: caregiverIndex === caregiverRows.length - 1 ? "2px solid #d9e2ec" : "1px solid #edf1f5" },
-                    bgcolor: caregiverIndex % 2 === 0 ? "#fff" : "#fcfdff",
+                    "& > .MuiTableCell-root": { borderBottomColor: "divider" },
                   }}>
                     {caregiverIndex === 0 && <TableCell
                       rowSpan={caregiverRows.length}
@@ -690,7 +677,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact externalStatus={schedule.status} stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={dutyBounds(schedule).end?.toISOString() || schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                   </TableCell>
                   {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><Stack spacing={0.5} alignItems="flex-start"><StatusChip compact status={status} />{matchesStageFilter(schedule, "overnight", selectedDate) && <Typography variant="caption" color="text.secondary">Overnight</Typography>}</Stack></TableCell>}
-                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><Button size="small" onClick={() => openDetails(schedule)}>Details</Button></TableCell>}
+                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><DirectoryActions name={schedule.patient.name || "Duty"} actions={[{label:"View details",onClick:()=>openDetails(schedule)}]} /></TableCell>}
                 </TableRow>;})}
               </Fragment>;
             })}
@@ -698,8 +685,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           </TableBody>
         </Table>
       </OperationsTable>
-      <TablePagination component="div" count={sortedSchedules.length} page={safePage} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Schedules per page"} sx={isMobile ? { overflowX: "auto", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 52 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12 } } : { flexShrink: 0 }} />
       </>}
+      <TablePagination component="div" count={sortedSchedules.length} page={safePage} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Schedules per page"} sx={operationsListPaginationSx} />
     </Card>
 
     <Dialog open={Boolean(selectedSchedule)} onClose={closeDetails} fullWidth maxWidth={false} aria-labelledby="attendance-details-title" sx={{ "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } }} PaperProps={{ sx: { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0, display: "flex", flexDirection: "column" } }}>

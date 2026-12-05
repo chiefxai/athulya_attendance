@@ -42,7 +42,7 @@ export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:
       <Button size="small" disabled={!data} onClick={()=>setHistory(true)}>Recent sync history</Button>
     </Stack>
    </SectionCard></DashboardWidget>}
-   {widgetVisible(preferences,"sarvam-provider")&&<DashboardWidget size={widgetSize(preferences,"sarvam-provider",4)}><SectionCard title="Sarvam provider" subtitle="Configuration and recorded activity · live" action={<Button size="small" component={RouterLink} to="/settings/calling">Settings</Button>}>
+   {widgetVisible(preferences,"sarvam-provider")&&<DashboardWidget size={widgetSize(preferences,"sarvam-provider",4)}><SectionCard title="ChiefVoice provider" subtitle="Configuration and recorded activity · live" action={<Button size="small" component={RouterLink} to="/settings/calling">Settings</Button>}>
     <Stack spacing={1.2}>
       <Box><StatusChip status={data?(data.provider.configured?"configured":"not configured"):"unavailable"}/></Box>
       <Line label="Last recorded provider status" value={stamp(data?.provider.lastRecordedStatus)}/>

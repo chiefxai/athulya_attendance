@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
-import { PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileField, directoryProfileDialogSx, directoryProfilePaperSx } from "../components/OperationsUI";
+import { PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileField, directoryProfileDialogSx, directoryProfilePaperSx, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 
 import { appDateKey } from "../utils/dateTime";
 import { dutyStageInstants, shiftCallDate, stageFallsOnDate } from "../utils/scheduledCallDates";
@@ -111,6 +112,8 @@ export function ScheduledCallsPage() {
   const [stageFilter, setStageFilter] = useState("all");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
+  const isMobile=useMediaQuery(theme=>theme.breakpoints.down("sm"));
+  useEffect(()=>{setRowsPerPage(isMobile?5:25);setPage(0);},[isMobile]);
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
   const [detailsTab, setDetailsTab] = useState(0);
   const [search, setSearch] = useState("");
@@ -231,12 +234,12 @@ export function ScheduledCallsPage() {
   const statusCell = (row: Row) => <><StatusChip status={row.queueStatus} />{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}{row.queueStatus === "needs attention" && row.systemItem?.latestAttemptStatus ? " · " + row.systemItem.latestAttemptStatus.replaceAll(/[_-]/g, " ") : ""}</Typography> : null}</>;
   const nextCell = (row: Row) => row.systemItem?.queueRunAt && row.queueStatus === "queued" ? <><Typography variant="body2" fontWeight={650}>{timeLabel(row.systemItem.queueRunAt)}</Typography><Typography variant="caption" color="text.secondary" display="block">{dateLabel(appDateKey(row.systemItem.queueRunAt))}</Typography></> : <Typography variant="body2">{row.callTime}</Typography>;
   const emptyMessage = rows.length ? "No call items match these filters." : "No calls are scheduled for " + dateText + ".";
-  return <Stack spacing={2.5} sx={{ height: { xs: "auto", md: "calc(100dvh - 152px)" }, minHeight: { xs: 0, md: 440 }, minWidth: 0, overflow: { md: "hidden" } }}>
+  return <Stack spacing={{xs:1.5,md:1.75}} sx={{height:{xs:"calc(100dvh - 176px)",sm:"calc(100dvh - 152px)"},minHeight:{xs:360,sm:320},pb:{xs:1,md:0},minWidth:0}}>
     <PageHeader title="Scheduled Calls" actions={<Stack direction="row" spacing={1} alignItems="center" sx={{ width: { xs: "100%", sm: "auto" } }}>
       <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={event => selectDate(event.target.value || todayInIndia())} InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 }, flex: { xs: 1, sm: "initial" } }} />
       <Button size="small" onClick={() => selectDate(todayInIndia())} disabled={selectedDate === todayInIndia()}>Today</Button>
     </Stack>} />
-    <Card sx={{ display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
+    <Card sx={operationsListCardSx}>
       {(schedulesQuery.isLoading || systemCallsQuery.isFetching) && <LinearProgress sx={{ flexShrink: 0 }} />}
       {schedulesQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not load Athulya schedules. Check the Athulya sync status in Settings.</Alert>}
       {systemCallsQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not verify the system call queue. Queue status is not available.</Alert>}
@@ -247,9 +250,9 @@ export function ScheduledCallsPage() {
           <FormControl size="small" fullWidth><InputLabel id="scheduled-stage-label">Call stage</InputLabel><Select labelId="scheduled-stage-label" value={stageFilter} label="Call stage" onChange={event => { setStageFilter(event.target.value); setPage(0); }}><MenuItem value="all">All stages</MenuItem><MenuItem value="check_in">Check-in</MenuItem><MenuItem value="check_out">Check-out</MenuItem></Select></FormControl>
           <FormControl size="small" fullWidth><InputLabel id="scheduled-status-label">Call status</InputLabel><Select labelId="scheduled-status-label" value={statusFilter} label="Call status" onChange={event => { setStatusFilter(event.target.value); setPage(0); }}><MenuItem value="all">All statuses</MenuItem>{["queued", "processing", "calling", "completed", "not queued", "needs attention", "cancelled", "call skipped", "verification stopped", "completed in Athulya", "cancelled in Athulya", "queue unavailable"].map(status => <MenuItem key={status} value={status} sx={{ textTransform: "capitalize" }}>{status}</MenuItem>)}</Select></FormControl>
         </>} />
-      <OperationsTable sx={{ display: { xs: "none", md: "block" }, flex: "1 1 auto", minHeight: 0, overflow: "auto" }}>
+      {!isMobile&&<OperationsTable sx={operationsListTableSx}>
         <Table stickyHeader size="small" sx={{ minWidth: 900 }} aria-label="Scheduled calls">
-          <TableHead><TableRow>{["Patient", "Caregiver", "Call stage", "Duty time", "Call status", "Next call", "Actions"].map(label => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableRow></TableHead>
+          <TableHead><TableRow>{["Patient", "Caregiver", "Call stage", "Duty time", "Call status", "Next call", "Actions"].map(label => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>
           <TableBody>
             {pageRows.map(row => <TableRow key={row.key} hover>
               <TableCell>{patientCell(row)}</TableCell><TableCell>{caregiverCell(row)}</TableCell>
@@ -259,8 +262,8 @@ export function ScheduledCallsPage() {
             {schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !filtered.length && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}>{emptyMessage}</TableCell></TableRow>}
           </TableBody>
         </Table>
-      </OperationsTable>
-      <Stack spacing={1.25} sx={{ display: { xs: "flex", md: "none" }, p: 1.5 }}>
+      </OperationsTable>}
+      {isMobile&&<Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map(row => <DirectoryMobileCard key={row.key}>
           <Stack spacing={1.25}>
             <Stack direction="row" justifyContent="space-between" alignItems="flex-start">{patientCell(row)}{actionMenu(row)}</Stack>
@@ -274,8 +277,8 @@ export function ScheduledCallsPage() {
           </Stack>
         </DirectoryMobileCard>)}
         {schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !filtered.length && <Typography color="text.secondary" textAlign="center" sx={{ py: 4 }}>{emptyMessage}</Typography>}
-      </Stack>
-      <TablePagination component="div" sx={{ flexShrink: 0, borderTop: "1px solid #e8edf3", overflowX: "auto" }} count={filtered.length} page={safePage} onPageChange={(_, next) => setPage(next)} rowsPerPage={rowsPerPage} onRowsPerPageChange={event => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Rows per page" />
+      </Stack>}
+      <TablePagination component="div" sx={operationsListPaginationSx} count={filtered.length} page={safePage} onPageChange={(_, next) => setPage(next)} rowsPerPage={rowsPerPage} onRowsPerPageChange={event => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile?[5,10,25]:[10,25,50,100]} labelRowsPerPage={isMobile?"Rows":"Rows per page"} />
     </Card>
 
     <Dialog open={Boolean(selectedRow)} onClose={() => setSelectedRowKey(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>

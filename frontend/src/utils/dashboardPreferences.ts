@@ -1,7 +1,7 @@
 export const dashboardSections=[
  {id:"attendance",label:"Attendance Overview",widgets:[{id:"duty-kpis",label:"Duty KPI cards",fixed:true},{id:"confirmation",label:"Check-in / check-out progress",fixed:true},{id:"attendance-trend",label:"Attendance trend",fixed:false},{id:"duty-status",label:"Duty status",fixed:false},{id:"attention",label:"Requires attention",fixed:false}]},
  {id:"calls",label:"Call Operations",widgets:[{id:"call-kpis",label:"Call KPI cards",fixed:true},{id:"call-outcomes",label:"Call outcomes",fixed:false},{id:"live-queue",label:"Live call queue",fixed:false},{id:"hourly-calls",label:"Hourly call activity",fixed:false},{id:"dispatch",label:"Dispatch performance",fixed:false}]},
- {id:"integrations",label:"Integration Monitoring",widgets:[{id:"athulya-sync",label:"Athulya synchronization",fixed:false},{id:"sarvam-provider",label:"Sarvam provider",fixed:false},{id:"attendance-delivery",label:"Attendance delivery",fixed:false}]},
+ {id:"integrations",label:"Integration Monitoring",widgets:[{id:"athulya-sync",label:"Athulya synchronization",fixed:false},{id:"sarvam-provider",label:"ChiefVoice provider",fixed:false},{id:"attendance-delivery",label:"Attendance delivery",fixed:false}]},
  {id:"performance",label:"Performance Analytics",widgets:[{id:"branch",label:"Branch-wise attendance",fixed:false},{id:"manager",label:"Care manager performance",fixed:false},{id:"retries",label:"Retries and escalations",fixed:false},{id:"language",label:"Call performance by language",fixed:false}]},
 ] as const;
 export type DashboardSectionId=typeof dashboardSections[number]["id"];
