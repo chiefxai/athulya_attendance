@@ -1,8 +1,8 @@
-import { DashboardSectionCard as SectionCard } from "../components/DashboardUI";
+import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
 import {useMemo,useState} from "react";
 import {useQuery} from "@tanstack/react-query";
-import {Alert,Box,Button,Dialog,DialogActions,DialogContent,DialogTitle,Grid,LinearProgress,Stack,Table,TableBody,TableCell,TableHead,TablePagination,TableRow,Typography} from "@mui/material";
+import {Alert,Box,Button,Dialog,DialogActions,DialogContent,DialogTitle,LinearProgress,Stack,Table,TableBody,TableCell,TableHead,TablePagination,TableRow,Typography} from "@mui/material";
 import {fetchPerformanceAnalytics} from "../api/client";
 import type {buildAttendanceDashboard} from "../utils/dashboardAttendance";
 import {buildPerformanceGroups,type PerformanceGroup} from "../utils/dashboardPerformance";
@@ -30,21 +30,21 @@ export function PerformanceAnalyticsDashboard({date,isToday,model,ready,onOpenDu
  const openDuty=(title:string,duties:Duty[])=>{setGroupView(null);onOpenDuties(title,duties);};
  return <Stack spacing={1.5}>
   <Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Performance Analytics</Typography>
-  <Grid container spacing={1.5} alignItems="flex-start">
-    {([{label:"Branch-wise attendance",key:"branch",groups:branches},{label:"Care manager performance",key:"manager",groups:managers}] as const).filter(item=>widgetVisible(preferences,item.key)).map(item=><Grid key={item.key} size={widgetSize(preferences,item.key,6)}><SectionCard title={item.label} subtitle="Selected-date duties and confirmed caregiver stages · attention first" action={<Button size="small" disabled={!ready} onClick={()=>openGroup(item.key)}>View all</Button>}>{ready?<GroupTable groups={item.groups.slice(0,5)} onOpen={openDuty}/>:<Typography variant="body2" color="text.secondary" sx={{py:3}}>Attendance data unavailable.</Typography>}</SectionCard></Grid>)}
-  </Grid>
+  <DashboardWidgetGrid>
+    {([{label:"Branch-wise attendance",key:"branch",groups:branches},{label:"Care manager performance",key:"manager",groups:managers}] as const).filter(item=>widgetVisible(preferences,item.key)).map(item=><DashboardWidget key={item.key} size={widgetSize(preferences,item.key,6)}><SectionCard title={item.label} subtitle="Selected-date duties and confirmed caregiver stages · attention first" action={<Button size="small" disabled={!ready} onClick={()=>openGroup(item.key)}>View all</Button>}>{ready?<GroupTable groups={item.groups.slice(0,5)} onOpen={openDuty}/>:<Typography variant="body2" color="text.secondary" sx={{py:3}}>Attendance data unavailable.</Typography>}</SectionCard></DashboardWidget>)}
+  </DashboardWidgetGrid>
   {needsCallPerformance&&query.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void query.refetch()}>Retry</Button>}>Call performance data unavailable.</Alert>}
   {needsCallPerformance&&query.isLoading&&<LinearProgress/>}
-  <Grid container spacing={1.5} alignItems="flex-start">
-   {widgetVisible(preferences,"retries")&&<Grid size={widgetSize(preferences,"retries",6)}><SectionCard title="Retries and escalations" subtitle="Call attempts created on selected date · answered is not attendance confirmed">
+  <DashboardWidgetGrid>
+   {widgetVisible(preferences,"retries")&&<DashboardWidget size={widgetSize(preferences,"retries",6)}><SectionCard title="Retries and escalations" subtitle="Call attempts created on selected date · answered is not attendance confirmed">
     <Stack spacing={1.5}>{(["first","retry","manager","other"] as const).filter(key=>key!=="other"||data?.retries.some(row=>row.cohort===key)).map(key=>{const item=data?.retries.find(row=>row.cohort===key);return <Box key={key}><Stack direction="row" justifyContent="space-between" alignItems="baseline"><Typography variant="body2" fontWeight={650}>{cohortLabels[key]}</Typography><Typography variant="body2" fontWeight={700}>{data?rate(item?.answered||0,item?.total||0):"—"}</Typography></Stack><LinearProgress variant="determinate" value={item?.total?100*item.answered/item.total:0} sx={{height:7,borderRadius:1,my:.5}}/><Typography variant="caption" color="text.secondary">{data?(item?.answered||0)+" / "+(item?.total||0)+" answered · "+(item?.stages||0)+" distinct session stages":"No statistics"}</Typography></Box>;})}</Stack>
     <Typography variant="caption" color="text.secondary" display="block" sx={{mt:1.5}}>Care manager call attempts are evidence of escalation calls, not all escalation events. Retry answer rate is not the rate of attendance recovery.</Typography>
-   </SectionCard></Grid>}
-   {widgetVisible(preferences,"language")&&<Grid size={widgetSize(preferences,"language",6)}><SectionCard title="Call performance by language" subtitle="Configured session language · selected-date attempts">
+   </SectionCard></DashboardWidget>}
+   {widgetVisible(preferences,"language")&&<DashboardWidget size={widgetSize(preferences,"language",6)}><SectionCard title="Call performance by language" subtitle="Configured session language · selected-date attempts">
     {data?<OperationsTable sx={{overflow:"auto",maxHeight:320}}><Table stickyHeader size="small" sx={{minWidth:420}}><TableHead><TableRow>{["Language","Attempts","Answered","No answer / busy","Failed"].map(label=><TableCell key={label} align={label==="Language"?"left":"right"}>{label}</TableCell>)}</TableRow></TableHead><TableBody>{data.languages.map(row=><TableRow key={row.language}><TableCell>{languageLabel(row.language)}</TableCell><TableCell align="right">{row.total}</TableCell><TableCell align="right"><Typography variant="body2" fontWeight={650}>{rate(row.answered,row.total)}</Typography><Typography variant="caption" color="text.secondary">{row.answered}/{row.total}</Typography></TableCell><TableCell align="right">{row.no_answer}</TableCell><TableCell align="right">{row.failed}</TableCell></TableRow>)}{!data.languages.length&&<TableRow><TableCell colSpan={5} align="center">No call attempts</TableCell></TableRow>}</TableBody></Table></OperationsTable>:<Typography variant="body2" color="text.secondary" sx={{py:3}}>Call data unavailable.</Typography>}
     <Typography variant="caption" color="text.secondary" display="block" sx={{mt:1}}>Configured language is not detected conversation language. Pending/other attempts are included in the denominator.</Typography>
-   </SectionCard></Grid>}
-  </Grid>
+   </SectionCard></DashboardWidget>}
+  </DashboardWidgetGrid>
   <Dialog open={Boolean(groupView)} onClose={()=>setGroupView(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
    <DialogTitle>{groupView==="branch"?"Branch attendance":"Care manager performance"}<Typography variant="caption" display="block">{date} · IST</Typography></DialogTitle>
    <DialogContent dividers><GroupTable groups={all.slice(safePage*limit,(safePage+1)*limit)} onOpen={openDuty}/><TablePagination component="div" count={all.length} page={safePage} onPageChange={(_,v)=>setPage(v)} rowsPerPage={limit} onRowsPerPageChange={event=>{setLimit(Number(event.target.value));setPage(0);}} rowsPerPageOptions={[10,25,50]}/></DialogContent><DialogActions><Button onClick={()=>setGroupView(null)}>Close</Button></DialogActions>

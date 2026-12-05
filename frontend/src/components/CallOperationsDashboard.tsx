@@ -1,4 +1,4 @@
-import { DashboardSectionCard as SectionCard, dashboardKpiSx } from "../components/DashboardUI";
+import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget, dashboardKpiSx } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences,type DashboardWidgetId} from "../utils/dashboardPreferences";
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
@@ -36,28 +36,28 @@ export function CallOperationsDashboard({date,isToday,preferences}:{date:string;
    <Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Call Operations</Typography>
    {needsAnalytics&&analytics.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void analytics.refetch()}>Retry</Button>}>Call analytics unavailable for this date.</Alert>}
    {needsAnalytics&&analytics.isLoading&&<LinearProgress/>}
-   {widgetVisible(preferences,"call-kpis")&&<Grid container spacing={1.25}>{metrics.map(({label,value,hint,Icon,filter})=><Grid key={label} size={{xs:12,sm:4}}><Card component="button" disabled={!s} onClick={()=>open(label,filter)} sx={{...dashboardKpiSx,height:"100%",cursor:s?"pointer":"default"}}><Stack direction="row" justifyContent="space-between"><Typography variant="caption" color="text.secondary" fontWeight={650}>{label}</Typography><Icon color="action" fontSize="small"/></Stack><Typography fontWeight={750} sx={{fontSize:24,my:.5,fontVariantNumeric:"tabular-nums"}}>{value}</Typography><Typography variant="caption" color="text.secondary">{hint}</Typography></Card></Grid>)}</Grid>}
-   <Grid container spacing={1.5} alignItems="flex-start">
-     {widgetVisible(preferences,"call-outcomes")&&<Grid size={widgetSize(preferences,"call-outcomes",6)}><SectionCard title="Call outcomes" subtitle="Attempts created on the selected date · not attendance outcomes">
+   {widgetVisible(preferences,"call-kpis")&&<DashboardWidgetGrid kind="kpi">{metrics.map(({label,value,hint,Icon,filter})=><DashboardWidget key={label} size={{xs:12,sm:4}}><Card component="button" disabled={!s} onClick={()=>open(label,filter)} sx={{...dashboardKpiSx,cursor:s?"pointer":"default"}}><Stack direction="row" justifyContent="space-between"><Typography variant="caption" color="text.secondary" fontWeight={650}>{label}</Typography><Icon color="action" fontSize="small"/></Stack><Typography fontWeight={750} sx={{fontSize:24,my:.5,fontVariantNumeric:"tabular-nums"}}>{value}</Typography><Typography variant="caption" color="text.secondary">{hint}</Typography></Card></DashboardWidget>)}</DashboardWidgetGrid>}
+   <DashboardWidgetGrid>
+     {widgetVisible(preferences,"call-outcomes")&&<DashboardWidget size={widgetSize(preferences,"call-outcomes",6)}><SectionCard title="Call outcomes" center subtitle="Attempts created on the selected date · not attendance outcomes">
        {outcomes.map(o=><Box key={o.key} sx={{mb:1}}><Button fullWidth color="inherit" disabled={!s} onClick={()=>open(o.label,o.key)} sx={{justifyContent:"space-between",textTransform:"none",px:0}}><Typography variant="body2">{o.label}</Typography><Typography variant="body2" fontWeight={700}>{s?s[o.key]:"—"}</Typography></Button><LinearProgress variant="determinate" value={s?.total?100*s[o.key]/s.total:0} sx={{height:7,borderRadius:1,"& .MuiLinearProgress-bar":{bgcolor:o.color}}}/></Box>)}
-     </SectionCard></Grid>}
-     {widgetVisible(preferences,"live-queue")&&<Grid size={widgetSize(preferences,"live-queue",6)}><SectionCard title="Live call queue" subtitle="Current organization queue · independent of date" action={<Button component={RouterLink} to="/scheduled-calls" size="small">Scheduled calls</Button>}>
+     </SectionCard></DashboardWidget>}
+     {widgetVisible(preferences,"live-queue")&&<DashboardWidget size={widgetSize(preferences,"live-queue",6)}><SectionCard title="Live call queue" subtitle="Current organization queue · independent of date" action={<Button component={RouterLink} to="/scheduled-calls" size="small">Scheduled calls</Button>}>
        {live.isError&&<Alert severity="error">Live queue unavailable.</Alert>}
        <Typography variant="caption" color="text.secondary">Shared provider reservations / effective call limit</Typography>
        <Typography variant="h5" fontWeight={750}>{capacity?capacity.activeCalls+" / "+capacity.maxConcurrentCalls:"—"}</Typography>
        <LinearProgress variant="determinate" value={capacity&&capacity.maxConcurrentCalls>0?Math.min(100,100*capacity.activeCalls/capacity.maxConcurrentCalls):0} sx={{height:7,borderRadius:1,mb:1.5}}/>
        <Typography variant="caption" color="text.secondary">{capacity?capacity.activeDispatches+" / "+capacity.maxConcurrentDispatches+" shared dispatch leases":"Dispatch lease data unavailable"}</Typography>
        <Stack spacing={.75} sx={{mt:1}}>{([{label:"Active attempts",key:"active"},{label:"Due queued jobs",key:"due"},{label:"Upcoming queued jobs",key:"upcoming"},{label:"Overdue (>60s, subset of due)",key:"overdue"},{label:"Pending Cloud dispatch",key:"pending_dispatch"},{label:"Legacy unverified jobs",key:"unverified"},{label:"Queued retries / pending dispatch",key:"retries"}] as const).map(item=><Stack direction="row" justifyContent="space-between" key={item.key}><Typography variant="body2" color="text.secondary">{item.label}</Typography><Typography variant="body2" fontWeight={700}>{q?q[item.key]:"—"}</Typography></Stack>)}</Stack>
-     </SectionCard></Grid>}
-     {widgetVisible(preferences,"hourly-calls")&&<Grid size={widgetSize(preferences,"hourly-calls",7)}><SectionCard title="Hourly call activity" subtitle="Attempt creation hour · IST · select an hour for details">
+     </SectionCard></DashboardWidget>}
+     {widgetVisible(preferences,"hourly-calls")&&<DashboardWidget size={widgetSize(preferences,"hourly-calls",7)}><SectionCard title="Hourly call activity" center subtitle="Attempt creation hour · IST · select an hour for details">
        {s?<Box sx={{overflowX:"auto",pb:1}}><Box sx={{display:"grid",gridTemplateColumns:"repeat(24,minmax(18px,1fr))",gap:.3,minWidth:490,height:172,alignItems:"end"}}>{hours.map(h=><Box key={h.hour} component="button" onClick={()=>open("Call attempts · "+hourLabel(h.hour),"all",h.hour)} aria-label={hourLabel(h.hour)+": "+h.total+" attempts"} title={hourLabel(h.hour)+": "+h.total+" attempts"} sx={{height:"100%",border:0,bgcolor:"transparent",p:0,display:"flex",flexDirection:"column",justifyContent:"flex-end",alignItems:"center",cursor:"pointer",minWidth:0}}><Box sx={{width:"78%",height:Math.max(2,h.total/max*135),display:"flex",flexDirection:"column-reverse",borderRadius:"2px",overflow:"hidden",bgcolor:h.total?"transparent":"#e8edf3"}}>{outcomes.map(o=><Box key={o.key} sx={{height:h.total?h[o.key]/h.total*100+"%":0,bgcolor:o.color}}/>)}</Box><Typography variant="caption" sx={{fontSize:9,whiteSpace:"nowrap",mt:.5}}>{h.hour%3===0?hourLabel(h.hour):" "}</Typography></Box>)}</Box></Box>:<Typography color="text.secondary" sx={{py:5}}>Hourly data unavailable.</Typography>}
        <Stack direction="row" flexWrap="wrap" useFlexGap gap={1}>{outcomes.map(o=><Stack key={o.key} direction="row" alignItems="center" spacing={.5}><Box sx={{width:8,height:8,bgcolor:o.color}}/><Typography variant="caption">{o.label}</Typography></Stack>)}</Stack>
-     </SectionCard></Grid>}
-     {widgetVisible(preferences,"dispatch")&&<Grid size={widgetSize(preferences,"dispatch",5)}><SectionCard title="Dispatch performance" subtitle="Recorded job handoff, not provider dial time">
+     </SectionCard></DashboardWidget>}
+     {widgetVisible(preferences,"dispatch")&&<DashboardWidget size={widgetSize(preferences,"dispatch",5)}><SectionCard title="Dispatch performance" subtitle="Recorded job handoff, not provider dial time">
        <Grid container spacing={2}>{[{label:"On-time handoff (≤60s)",value:d?percent(d.on_time,d.measured):"—"},{label:"Average handoff delay",value:duration(d?.average_delay)},{label:"Delayed handoffs",value:d?d.measured-d.on_time:"—"},{label:"Needs reconciliation · live",value:q?q.reconciliation:"—"}].map(m=><Grid key={m.label} size={6}><Typography variant="caption" color="text.secondary">{m.label}</Typography><Typography variant="h5" fontWeight={700}>{m.value}</Typography></Grid>)}</Grid>
        <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:2}}>{d?d.measured+" jobs with recorded dispatch timestamps.":"No dispatch measurement available."} Actual provider dial delay and capacity wait are not inferred.</Typography>
-     </SectionCard></Grid>}
-   </Grid>
+     </SectionCard></DashboardWidget>}
+   </DashboardWidgetGrid>
    <Dialog open={Boolean(selection)} onClose={()=>setSelection(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
      <DialogTitle>{selection?.title}<Typography variant="caption" display="block" color="text.secondary">{selection?.date} · IST</Typography></DialogTitle>
      <DialogContent dividers sx={{display:"flex",flexDirection:"column",minHeight:0}}>
