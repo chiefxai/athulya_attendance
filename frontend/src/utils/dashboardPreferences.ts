@@ -27,3 +27,11 @@ export function widgetSize(p:DashboardPreferences,id:DashboardWidgetId,base:numb
 export function moveDashboardSection(p:DashboardPreferences,id:DashboardSectionId,delta:-1|1):DashboardPreferences{const order=[...p.order],from=order.indexOf(id),to=from+delta;if(from<0||to<0||to>=order.length)return p;[order[from],order[to]]=[order[to],order[from]];return {...p,order};}
 export function dashboardStorageKey(userId:string){return "attendance.dashboard.v1:"+encodeURIComponent(userId);}
 export function loadDashboardPreferences(userId:string,storage:Pick<Storage,"getItem">):DashboardPreferences{try{return normalizeDashboardPreferences(JSON.parse(storage.getItem(dashboardStorageKey(userId))||"null"));}catch{return defaultDashboardPreferences();}}
+
+export const dashboardGridHeights={kpi:100,confirmation:132,widget:352} as const;
+export type DashboardGridKind=keyof typeof dashboardGridHeights;
+export type DashboardGridSpan={xs:number;sm?:number;md?:number;lg?:number;xl?:number};
+export function dashboardGridColumn(span:DashboardGridSpan){
+ const column=(n:number)=>"span "+n;
+ return {xs:column(span.xs),...(span.sm!==undefined?{sm:column(span.sm)}:{}),...(span.md!==undefined?{md:column(span.md)}:{}),...(span.lg!==undefined?{lg:column(span.lg)}:{}),...(span.xl!==undefined?{xl:column(span.xl)}:{})};
+}
