@@ -23,7 +23,7 @@ export function normalizeDashboardPreferences(input:unknown):DashboardPreference
 }
 export function widgetVisible(p:DashboardPreferences,id:DashboardWidgetId){return !p.hidden.includes(id);}
 export function sectionVisible(p:DashboardPreferences,id:DashboardSectionId){return dashboardSections.find(s=>s.id===id)?.widgets.some(w=>widgetVisible(p,w.id))??false;}
-export function widgetSize(p:DashboardPreferences,id:DashboardWidgetId,base:number){const v=p.widths[id];return {xs:12,lg:v==="full"?12:v==="half"?6:base};}
+export function widgetSize(p:DashboardPreferences,id:DashboardWidgetId,base:number){const v=p.widths[id];return {xs:12,md:v==="full"?12:base===4&&v!=="half"?6:12,lg:v==="full"?12:v==="half"?6:base===4?6:base,xl:v==="full"?12:v==="half"?6:base};}
 export function moveDashboardSection(p:DashboardPreferences,id:DashboardSectionId,delta:-1|1):DashboardPreferences{const order=[...p.order],from=order.indexOf(id),to=from+delta;if(from<0||to<0||to>=order.length)return p;[order[from],order[to]]=[order[to],order[from]];return {...p,order};}
 export function dashboardStorageKey(userId:string){return "attendance.dashboard.v1:"+encodeURIComponent(userId);}
 export function loadDashboardPreferences(userId:string,storage:Pick<Storage,"getItem">):DashboardPreferences{try{return normalizeDashboardPreferences(JSON.parse(storage.getItem(dashboardStorageKey(userId))||"null"));}catch{return defaultDashboardPreferences();}}

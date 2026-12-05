@@ -21,13 +21,13 @@ const statusLabels: Record<AttendanceChartStatus, string> = {
   delayed: "Delayed",
 };
 
-function EmptyChart({ message = "No attendance data yet" }: { message?: string }) {
-  return <Box sx={{ height: 245, display: "grid", placeItems: "center" }}><Typography variant="body2" color="text.secondary">{message}</Typography></Box>;
+function EmptyChart({ message = "No attendance data yet", compact=false }: { message?: string;compact?:boolean }) {
+  return <Box sx={{ height: compact?140:245, display: "grid", placeItems: "center" }}><Typography variant="body2" color="text.secondary">{message}</Typography></Box>;
 }
 
-export function AttendanceTrendChart({ points, onSelectDay }: { points: TrendPoint[]; onSelectDay?: (dayKey: string) => void }) {
-  if (!points.some((point) => point.checkIns || point.checkOuts)) return <EmptyChart message="No confirmed attendance in the last 7 days" />;
-  const width = 640, height = 260, left = 42, right = 20, top = 20, bottom = 42;
+export function AttendanceTrendChart({ points, onSelectDay, compact=false }: { points: TrendPoint[]; onSelectDay?: (dayKey: string) => void;compact?:boolean }) {
+  if (!points.some((point) => point.checkIns || point.checkOuts)) return <EmptyChart message="No confirmed attendance in the last 7 days" compact={compact}/>;
+  const width = 640, height = compact?210:260, left = 42, right = 20, top = 20, bottom = 42;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
   const max = Math.max(1, ...points.flatMap((point) => [point.checkIns, point.checkOuts]));
   const coordinates = (value: number, index: number) => ({
@@ -37,7 +37,7 @@ export function AttendanceTrendChart({ points, onSelectDay }: { points: TrendPoi
   const checkInLine = points.map((point, index) => coordinates(point.checkIns, index));
   const checkOutLine = points.map((point, index) => coordinates(point.checkOuts, index));
   return <Box sx={{ width: "100%", minWidth: 0 }}>
-    <svg role="img" aria-label="Confirmed check-ins and check-outs over the last seven days" viewBox={`0 0 ${width} ${height}`} style={{ display: "block", width: "100%", height: "auto" }}>
+    <svg role="img" aria-label="Confirmed check-ins and check-outs over the last seven days" viewBox={`0 0 ${width} ${height}`} style={{ display: "block", width: "100%", height: "auto", maxHeight:compact?200:undefined }}>
       {[0, .5, 1].map((fraction) => {
         const y = top + plotHeight - fraction * plotHeight;
         return <g key={fraction}><line x1={left} x2={width - right} y1={y} y2={y} stroke="#e9edf2" /><text x={left - 10} y={y + 4} textAnchor="end" fontSize="11" fill="#758194">{Math.round(max * fraction)}</text></g>;

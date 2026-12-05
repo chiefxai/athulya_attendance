@@ -1,3 +1,4 @@
+import { DashboardSectionCard as SectionCard } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
 import {useMemo,useState} from "react";
 import {useQuery} from "@tanstack/react-query";
@@ -5,7 +6,7 @@ import {Alert,Box,Button,Dialog,DialogActions,DialogContent,DialogTitle,Grid,Lin
 import {fetchPerformanceAnalytics} from "../api/client";
 import type {buildAttendanceDashboard} from "../utils/dashboardAttendance";
 import {buildPerformanceGroups,type PerformanceGroup} from "../utils/dashboardPerformance";
-import {SectionCard,OperationsTable,directoryProfileDialogSx,directoryProfilePaperSx} from "./OperationsUI";
+import {OperationsTable,directoryProfileDialogSx,directoryProfilePaperSx} from "./OperationsUI";
 type Model=ReturnType<typeof buildAttendanceDashboard>;
 type Duty=Model["selected"][number];
 const rate=(confirmed:number,total:number)=>total?Math.round(1000*confirmed/total)/10+"%":"—";
@@ -17,7 +18,8 @@ function GroupTable({groups,onOpen}:{groups:PerformanceGroup[];onOpen:(title:str
 export function PerformanceAnalyticsDashboard({date,isToday,model,ready,onOpenDuties,preferences}:{date:string;isToday:boolean;model:Model;ready:boolean;onOpenDuties:(title:string,duties:Duty[])=>void;preferences:DashboardPreferences}) {
  const branches=useMemo(()=>buildPerformanceGroups(model,date,"branch"),[model,date]);
  const managers=useMemo(()=>buildPerformanceGroups(model,date,"manager"),[model,date]);
- const query=useQuery({queryKey:["dashboard-performance",date],queryFn:()=>fetchPerformanceAnalytics(date),refetchInterval:isToday?30_000:false});
+ const needsCallPerformance=widgetVisible(preferences,"retries")||widgetVisible(preferences,"language");
+ const query=useQuery({queryKey:["dashboard-performance",date],queryFn:()=>fetchPerformanceAnalytics(date),enabled:needsCallPerformance,staleTime:25_000,refetchInterval:isToday&&needsCallPerformance?30_000:false});
  const [groupView,setGroupView]=useState<"branch"|"manager"|null>(null);
  const [page,setPage]=useState(0);
  const [limit,setLimit]=useState(10);
@@ -27,13 +29,13 @@ export function PerformanceAnalyticsDashboard({date,isToday,model,ready,onOpenDu
  const openGroup=(type:"branch"|"manager")=>{setPage(0);setGroupView(type);};
  const openDuty=(title:string,duties:Duty[])=>{setGroupView(null);onOpenDuties(title,duties);};
  return <Stack spacing={1.5}>
-  <Typography variant="h6" fontWeight={750}>Performance Analytics</Typography>
-  <Grid container spacing={1.5}>
+  <Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Performance Analytics</Typography>
+  <Grid container spacing={1.5} alignItems="flex-start">
     {([{label:"Branch-wise attendance",key:"branch",groups:branches},{label:"Care manager performance",key:"manager",groups:managers}] as const).filter(item=>widgetVisible(preferences,item.key)).map(item=><Grid key={item.key} size={widgetSize(preferences,item.key,6)}><SectionCard title={item.label} subtitle="Selected-date duties and confirmed caregiver stages · attention first" action={<Button size="small" disabled={!ready} onClick={()=>openGroup(item.key)}>View all</Button>}>{ready?<GroupTable groups={item.groups.slice(0,5)} onOpen={openDuty}/>:<Typography variant="body2" color="text.secondary" sx={{py:3}}>Attendance data unavailable.</Typography>}</SectionCard></Grid>)}
   </Grid>
-  {query.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void query.refetch()}>Retry</Button>}>Call performance data unavailable.</Alert>}
-  {query.isFetching&&<LinearProgress/>}
-  <Grid container spacing={1.5}>
+  {needsCallPerformance&&query.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void query.refetch()}>Retry</Button>}>Call performance data unavailable.</Alert>}
+  {needsCallPerformance&&query.isLoading&&<LinearProgress/>}
+  <Grid container spacing={1.5} alignItems="flex-start">
    {widgetVisible(preferences,"retries")&&<Grid size={widgetSize(preferences,"retries",6)}><SectionCard title="Retries and escalations" subtitle="Call attempts created on selected date · answered is not attendance confirmed">
     <Stack spacing={1.5}>{(["first","retry","manager","other"] as const).filter(key=>key!=="other"||data?.retries.some(row=>row.cohort===key)).map(key=>{const item=data?.retries.find(row=>row.cohort===key);return <Box key={key}><Stack direction="row" justifyContent="space-between" alignItems="baseline"><Typography variant="body2" fontWeight={650}>{cohortLabels[key]}</Typography><Typography variant="body2" fontWeight={700}>{data?rate(item?.answered||0,item?.total||0):"—"}</Typography></Stack><LinearProgress variant="determinate" value={item?.total?100*item.answered/item.total:0} sx={{height:7,borderRadius:1,my:.5}}/><Typography variant="caption" color="text.secondary">{data?(item?.answered||0)+" / "+(item?.total||0)+" answered · "+(item?.stages||0)+" distinct session stages":"No statistics"}</Typography></Box>;})}</Stack>
     <Typography variant="caption" color="text.secondary" display="block" sx={{mt:1.5}}>Care manager call attempts are evidence of escalation calls, not all escalation events. Retry answer rate is not the rate of attendance recovery.</Typography>
