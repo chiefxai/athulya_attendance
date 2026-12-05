@@ -776,7 +776,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       onMouseLeave={leaveCaregiverRow}
                       onFocus={enterCaregiverRow}
                       onBlur={leaveCaregiverRow}
-                      sx={{ minWidth: 185, borderLeft: "2px solid #e5edf6", cursor: "default", ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
+                      sx={{ minWidth: 185, cursor: "default", ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
                     >
                       <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
                         <Box aria-hidden="true" sx={{ width: 25, height: 25, flexShrink: 0, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: isCaregiverHovered ? "#dfe3e8" : "#edf0f2", color: "#425b82", fontSize: 10, fontWeight: 750 }}>{caregiverIndex + 1}</Box>
