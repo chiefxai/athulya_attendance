@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const callAnalytics = require("./call-analytics");
 const { retryCountForStage } = require("../../domain/attendance/retry-policy");
 
 function json(value) { return typeof value === "string" ? JSON.parse(value) : value; }
@@ -1202,6 +1203,9 @@ class PostgresRepository {
     );
     return Number(rows[0]?.total || 0);
   }
+  async getCallAnalytics(organizationId, options) { return callAnalytics.getCallAnalytics(this.pool, organizationId, options); }
+  async listCallAnalytics(organizationId, options) { return callAnalytics.listCallAnalytics(this.pool, organizationId, options); }
+  async getLiveCallQueue(organizationId) { return callAnalytics.getLiveCallQueue(this.pool, organizationId); }
   async getOperationsSummary(organizationId, { careManagerExternalId = null } = {}) {
     const timezone = process.env.APP_TIMEZONE || "Asia/Kolkata";
     const [sessions, calls, jobs, workforce] = await Promise.all([
