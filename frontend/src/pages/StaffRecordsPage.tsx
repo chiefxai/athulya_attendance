@@ -15,7 +15,7 @@ import { INDIAN_MOBILE_ERROR, normalizeIndianMobile } from "../utils/phone";
 import { AddressFields } from "../components/AddressFields";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
 
-type StaffSortKey = "name" | "id" | "company" | "branch" | "phone" | "address" | "language";
+type StaffSortKey = "name" | "id" | "company" | "branch" | "phone" | "language";
 type StaffSort = `${StaffSortKey}_${"ascending" | "descending"}`;
 
 function errorMessage(error: unknown) { return error instanceof AxiosError ? error.response?.data?.error || error.message : error instanceof Error ? error.message : "Request failed"; }
@@ -79,7 +79,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     const valueFor = (row: StaffRecord) => ({
       name: row.name, id: row.id, company: displayCompanyName(row.companyName),
       branch: row.branch, phone: row.phoneNumber || row.phoneMasked || "",
-      address: row.address, language: row.language,
+      language: row.language,
     })[activeSortKey] || "";
     const comparison = valueFor(a).localeCompare(valueFor(b), undefined, { numeric: true, sensitivity: "base" });
     return sortDirection === "asc" ? comparison : -comparison;
@@ -150,7 +150,6 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
               <Grid size={{ xs: 6 }}><DirectoryMobileField label="Branch">{row.branch}</DirectoryMobileField></Grid>
               <Grid size={{ xs: 6 }}><DirectoryMobileField label="Mobile">{row.phoneNumber || row.phoneMasked || "Not supplied"}</DirectoryMobileField></Grid>
               <Grid size={{ xs: 6 }}><DirectoryMobileField label="Language">{row.language.toUpperCase()}</DirectoryMobileField></Grid>
-              <Grid size={12}><DirectoryMobileField label="Address">{row.address || "Not provided"}</DirectoryMobileField></Grid>
               {row.patientName && <Grid size={12}><DirectoryMobileField label="Current patient">{row.patientName}</DirectoryMobileField></Grid>}
             </Grid>
             <Stack direction="row" spacing={1} sx={{ pt: 0.25 }}>
@@ -160,15 +159,14 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
           </Stack>
         </DirectoryMobileCard>)}
         {query.isSuccess && filtered.length === 0 && <Typography color="text.secondary" align="center" sx={{ py: 5 }}>No care givers match these filters.</Typography>}
-      </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}><Table size="small" aria-label="Care giver directory" sx={{ minWidth: 900 }}>
-        <TableHead><TableRow>{([{ key: "name", label: "Staff name" }, { key: "company", label: "Company / vendor" }, { key: "branch", label: "Branch" }, { key: "phone", label: "Mobile number" }, { key: "address", label: "Address" }, { key: "language", label: "Language" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
+      </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}><Table size="small" aria-label="Care giver directory" sx={{ minWidth: 720 }}>
+        <TableHead><TableRow>{([{ key: "name", label: "Staff name" }, { key: "company", label: "Company / vendor" }, { key: "branch", label: "Branch" }, { key: "phone", label: "Mobile number" }, { key: "language", label: "Language" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
           <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
         </TableCell>)}<TableCell>Actions</TableCell></TableRow></TableHead>
         <TableBody>{pageRows.map((row) => <TableRow key={`${row.id}:${row.assignmentId}`} hover>
           <TableCell><Typography variant="body2" fontWeight={700}>{row.name}</Typography><Typography variant="caption" color="text.secondary">{row.id}</Typography></TableCell>
           <TableCell>{displayCompanyName(row.companyName)}</TableCell><TableCell>{row.branch || "—"}</TableCell>
           <TableCell>{row.phoneNumber || row.phoneMasked || "Not supplied"}</TableCell>
-          <TableCell sx={{ minWidth: 220, maxWidth: 320, whiteSpace: "normal" }}>{row.address || "Not provided"}</TableCell>
           <TableCell>{row.language.toUpperCase()}</TableCell>
           <TableCell><Stack direction="row" spacing={.5}><Button size="small" onClick={() => setSelected(row)}>View</Button>{canEdit && <Button size="small" startIcon={<EditRoundedIcon />} onClick={() => openEdit(row)}>Edit</Button>}</Stack></TableCell>
         </TableRow>)}</TableBody>
