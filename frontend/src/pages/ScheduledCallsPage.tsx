@@ -4,7 +4,7 @@ import { Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, D
 import EventNoteRoundedIcon from "@mui/icons-material/EventNoteRounded";
 import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
-import { PageHeader, StatusChip, OperationsTable } from "../components/OperationsUI";
+import { PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable } from "../components/OperationsUI";
 
 const ZONE = "Asia/Kolkata";
 
@@ -41,12 +41,15 @@ function dateLabel(value: string) {
 }
 
 function queueStatus(item: ScheduledAthulyaCallItem | undefined, schedule: AthulyaSchedule) {
-  if (["cancelled", "canceled"].includes(String(schedule.status || "").toLowerCase())) return "cancelled";
+  const task = String(item?.taskStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
+  if (["confirmed", "completed"].includes(task)) return "completed";
+  if (item?.sessionStatus === "cancelled") return item.attemptCount > 0 ? "verification stopped" : "call skipped";
+  const external = String(schedule.status || "").trim().toLowerCase();
+  if (["cancelled", "canceled"].includes(external)) return "cancelled in Athulya";
+  if (!item && ["completed", "complete"].includes(external)) return "completed in Athulya";
   if (item?.queueJobStatus === "queued") return "queued";
   if (item?.queueJobStatus === "running") return "processing";
   if (item?.activeCallStatus) return "calling";
-  const task = String(item?.taskStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
-  if (["confirmed", "completed"].includes(task)) return "completed";
   if (["review", "failed", "placement failed", "not answered", "no answer", "missed", "unresolved"].includes(task)) return "needs attention";
   if (["cancelled", "canceled"].includes(task)) return "cancelled";
   const latest = String(item?.latestAttemptStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
@@ -69,7 +72,7 @@ type Row = {
 
 function canRetryCall(row: Row) {
   const item = row.systemItem;
-  if (!item?.taskId || item.queueJobStatus || item.activeCallStatus || ["completed", "cancelled"].includes(row.queueStatus)) return false;
+  if (!item?.taskId || item.sessionStatus === "cancelled" || item.queueJobStatus || item.activeCallStatus || ["completed", "cancelled", "cancelled in Athulya", "completed in Athulya", "call skipped", "verification stopped"].includes(row.queueStatus)) return false;
   const scheduledAt = new Date(item.scheduledAt).getTime();
   if (!Number.isFinite(scheduledAt) || scheduledAt >= Date.now()) return false;
   if (item.nextCallAt && new Date(item.nextCallAt).getTime() > Date.now()) return false;
@@ -136,14 +139,16 @@ export function ScheduledCallsPage() {
         && call.caregiverId === caregiver.id
         && call.stage === stageKey);
       const actualQueueStatus = queueStatus(item, schedule);
-      const callTime = item?.queueRunAt
+      const callTime = item?.sessionStatus === "cancelled" || ["completed in Athulya", "cancelled in Athulya"].includes(actualQueueStatus)
+        ? "No further calls scheduled"
+        : item?.queueRunAt
         ? fullDateTime(item.queueRunAt)
         : item?.activeStartedAt
           ? `Started ${fullDateTime(item.activeStartedAt)}`
           : item?.nextCallAt
             ? `Expected ${fullDateTime(item.nextCallAt)} · no job queued`
             : "No queued run";
-      const attemptNumber = item?.queuedAttemptNumber || item?.activeAttemptNumber || item?.latestAttemptNumber || null;
+      const attemptNumber = item?.sessionStatus === "cancelled" ? item.latestAttemptNumber : item?.queuedAttemptNumber || item?.activeAttemptNumber || item?.latestAttemptNumber || null;
       return {
         key: `${schedule.id}:${caregiver.id || "unassigned"}:${stageKey}`,
         schedule, caregiverName: caregiver.name || caregiver.phone || "—",
@@ -167,7 +172,7 @@ export function ScheduledCallsPage() {
       <Stack direction={{ xs: "column", md: "row" }} spacing={1.25} alignItems={{ xs: "stretch", md: "center" }} sx={{ p: 2, flexShrink: 0, borderBottom: "1px solid #e8edf3" }}>
         <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value || todayInIndia()); setPage(0); }} InputLabelProps={{ shrink: true }} sx={{ minWidth: { md: 210 } }} />
         <FormControl size="small" sx={{ minWidth: 160 }}><InputLabel id="scheduled-stage-label">Call stage</InputLabel><Select labelId="scheduled-stage-label" value={stageFilter} label="Call stage" onChange={(event) => { setStageFilter(event.target.value); setPage(0); }}><MenuItem value="all">All stages</MenuItem><MenuItem value="check_in">Check-in</MenuItem><MenuItem value="check_out">Check-out</MenuItem></Select></FormControl>
-        <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel id="scheduled-status-label">System queue status</InputLabel><Select labelId="scheduled-status-label" value={statusFilter} label="System queue status" onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }}><MenuItem value="all">All statuses</MenuItem>{["queued", "processing", "calling", "completed", "not queued", "needs attention", "cancelled"].map((status) => <MenuItem key={status} value={status} sx={{ textTransform: "capitalize" }}>{status}</MenuItem>)}</Select></FormControl>
+        <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel id="scheduled-status-label">System queue status</InputLabel><Select labelId="scheduled-status-label" value={statusFilter} label="System queue status" onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }}><MenuItem value="all">All statuses</MenuItem>{["queued", "processing", "calling", "completed", "not queued", "needs attention", "cancelled", "call skipped", "verification stopped", "completed in Athulya", "cancelled in Athulya"].map((status) => <MenuItem key={status} value={status} sx={{ textTransform: "capitalize" }}>{status}</MenuItem>)}</Select></FormControl>
         <Chip label={`${filtered.length} call items`} variant="outlined" sx={{ alignSelf: { xs: "flex-start", md: "center" } }} />
       </Stack>
       <OperationsTable sx={{ flex: "1 1 auto", minHeight: 0, overflow: "auto" }}>
@@ -181,7 +186,7 @@ export function ScheduledCallsPage() {
               <TableCell>{row.schedule.service || "—"}</TableCell>
               <TableCell>{row.stage}</TableCell>
               <TableCell><Typography variant="body2">{row.dutyTime}</Typography>{row.schedule.date && <Typography variant="caption" color="text.secondary">{dateLabel(row.schedule.date)}</Typography>}</TableCell>
-              <TableCell><StatusChip status={row.queueStatus} />{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}</Typography> : null}</TableCell>
+              <TableCell><StatusChip status={row.queueStatus} />{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}</Typography> : null}</TableCell>
               <TableCell><Typography variant="body2">{row.callTime}</Typography></TableCell>
               <TableCell><Stack direction="row" spacing={0.5} flexWrap="wrap">
                 {canRetryCall(row) && <Button size="small" variant="contained" disabled={retryMutation.isPending} onClick={() => {
@@ -194,7 +199,7 @@ export function ScheduledCallsPage() {
               </Stack></TableCell>
             </TableRow>)}
             {schedulesQuery.isSuccess && schedules.length === 0 && <TableRow><TableCell colSpan={9} align="center" sx={{ py: 5 }}>No Athulya schedules were imported for {dateText}. Run a manual sync for this date in Settings.</TableCell></TableRow>}
-            {schedulesQuery.isSuccess && schedules.length > 0 && filtered.length === 0 && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 5 }}>No call items match these filters.</TableCell></TableRow>}
+            {schedulesQuery.isSuccess && schedules.length > 0 && filtered.length === 0 && <TableRow><TableCell colSpan={9} align="center" sx={{ py: 5 }}>No call items match these filters.</TableCell></TableRow>}
           </TableBody>
         </Table>
       </OperationsTable>
@@ -220,12 +225,13 @@ export function ScheduledCallsPage() {
             <Divider />
             <Box>
               <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Our call scheduling</Typography>
+              {selectedRow.systemItem?.sessionStatus === "cancelled" && <Alert severity="info" sx={{ mb: 1.5 }}>{attendanceClosureReason(selectedRow.systemItem, selectedRow.schedule.status)}{selectedRow.systemItem.closure?.closedAt ? ` Closed at ${fullDateTime(selectedRow.systemItem.closure.closedAt)} IST.` : ""}</Alert>}
               <Grid container spacing={1.5}>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Queue status</Typography><Box><StatusChip status={selectedRow.queueStatus} /></Box></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Next system call</Typography><Typography>{selectedRow.callTime}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Queue job ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.queueJobId || "No active queue job"}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Internal session ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.sessionId || "No internal session found"}</Typography></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Task status</Typography><Typography>{selectedRow.systemItem?.taskStatus || "No task created"}</Typography></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Task status</Typography><Typography>{selectedRow.systemItem?.sessionStatus === "cancelled" && !["confirmed", "completed"].includes(selectedRow.systemItem.taskStatus) ? selectedRow.queueStatus : selectedRow.systemItem?.taskStatus || "No task created"}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Delivery status</Typography><Typography>{selectedRow.systemItem?.deliveryStatus || "—"}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call attempts</Typography><Typography>{selectedRow.systemItem?.attemptCount ?? 0}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Latest attempt</Typography><Typography>{selectedRow.systemItem?.latestAttemptNumber ? `#${selectedRow.systemItem.latestAttemptNumber} · ${selectedRow.systemItem.latestAttemptStatus || "status unavailable"}` : "No attempts yet"}</Typography></Grid>
