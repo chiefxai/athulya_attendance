@@ -1149,7 +1149,7 @@ class PostgresRepository {
       updatedAt: row.updated_at,
     };
   }
-  async listAttendanceSessions(organizationId, { search = "", status = "all", limit = 100, offset = 0, fromDate = null, toDate = null, careManagerExternalId = null } = {}) {
+  async listAttendanceSessions(organizationId, { search = "", status = "all", limit = 100, offset = 0, fromDate = null, toDate = null, careManagerExternalId = null, dateMode = "stage" } = {}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
     const safeOffset = Math.max(Number(offset) || 0, 0);
     const timezone = process.env.APP_TIMEZONE || "Asia/Kolkata";
@@ -1171,14 +1171,17 @@ class PostgresRepository {
               OR COALESCE(s.patient->>'name','') ILIKE '%'||$2||'%' OR COALESCE(s.patient->>'id','') ILIKE '%'||$2||'%')
          AND ($3='all' OR s.check_in_status=$3 OR s.check_out_status=$3 OR s.session_status=$3)
          AND ($6::text IS NULL OR EXISTS (SELECT 1 FROM athulya_schedules aps WHERE aps.organization_id=s.organization_id AND aps.athulya_schedule_id=s.external_assignment_id AND aps.care_manager_external_id=$6))
-         AND (($7::date IS NULL AND $8::date IS NULL) OR EXISTS (
+         AND (CASE WHEN $10::boolean THEN
+           ($7::date IS NULL OR s.scheduled_end_at >= ($7::date::timestamp AT TIME ZONE $9))
+           AND ($8::date IS NULL OR s.scheduled_start_at < (($8::date + 1)::timestamp AT TIME ZONE $9))
+         ELSE (($7::date IS NULL AND $8::date IS NULL) OR EXISTS (
            SELECT 1 FROM attendance_stage_tasks stage_date
            WHERE stage_date.assignment_session_id=s.id
              AND ($7::date IS NULL OR stage_date.scheduled_at >= ($7::date::timestamp AT TIME ZONE $9))
              AND ($8::date IS NULL OR stage_date.scheduled_at < (($8::date + 1)::timestamp AT TIME ZONE $9))
-         ))
-       GROUP BY s.id ORDER BY GREATEST(s.scheduled_start_at,s.scheduled_end_at) DESC LIMIT $4 OFFSET $5`,
-      [organizationId, String(search || "").trim(), status, safeLimit, safeOffset, careManagerExternalId || null, fromDate, toDate, timezone],
+         )) END)
+       GROUP BY s.id ORDER BY GREATEST(s.scheduled_start_at,s.scheduled_end_at) DESC,s.id LIMIT $4 OFFSET $5`,
+      [organizationId, String(search || "").trim(), status, safeLimit, safeOffset, careManagerExternalId || null, fromDate, toDate, timezone, dateMode === "overlap"],
     );
     return r.rows.map((row) => this.mapAttendanceSummary(row));
   }

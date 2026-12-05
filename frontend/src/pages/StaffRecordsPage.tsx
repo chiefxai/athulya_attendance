@@ -5,12 +5,12 @@ import { Alert, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle,
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import { AxiosError } from "axios";
 import { fetchAttendance, fetchStaff, updateStaff, type AttendanceRecord, type CreateStaffPayload, type StaffRecord } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileField, DirectoryActions, DirectoryPhone, directoryProfileDialogSx, directoryProfilePaperSx, StatusChip, PageHeader, SearchFilterBar, OperationsTable } from "../components/OperationsUI";
+import { DirectoryMobileCard, DirectoryMobileField, DirectoryActions, DirectoryPhone, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, SearchFilterBar, OperationsTable } from "../components/OperationsUI";
 import { INDIAN_MOBILE_ERROR, normalizeIndianMobile } from "../utils/phone";
 import { AddressFields } from "../components/AddressFields";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
 
-type StaffSortKey = "name" | "id" | "company" | "branch" | "phone" | "language" | "duty";
+type StaffSortKey = "name" | "id" | "company" | "branch" | "phone" | "language";
 type StaffSort = `${StaffSortKey}_${"ascending" | "descending"}`;
 
 function errorMessage(error: unknown) { return error instanceof AxiosError ? error.response?.data?.error || error.message : error instanceof Error ? error.message : "Request failed"; }
@@ -36,7 +36,6 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   const [search, setSearch] = useState("");
   const [branch, setBranch] = useState("all");
   const [language, setLanguage] = useState("all");
-  const [status, setStatus] = useState("all");
   const [sortBy, setSortBy] = useState<StaffSort>("name_ascending");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
@@ -64,8 +63,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   const records = query.data || [];
   const filtered = records.filter((row) => (!search || `${row.name} ${displayCompanyName(row.companyName)} ${row.id} ${row.phoneNumber || ""} ${row.patientName} ${row.address}`.toLowerCase().includes(search.toLowerCase()))
     && (branch === "all" || row.branch === branch)
-    && (language === "all" || row.language.toLowerCase() === language)
-    && (status === "all" || row.dutyStatus === status));
+    && (language === "all" || row.language.toLowerCase() === language));
   const activeSortKey = sortBy.replace(/_(ascending|descending)$/, "") as StaffSortKey;
   const sortDirection = sortBy.endsWith("ascending") ? "asc" : "desc";
   const changeSort = (key: StaffSortKey) => setSortBy((current) => {
@@ -76,12 +74,12 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     const valueFor = (row: StaffRecord) => ({
       name: row.name, id: row.id, company: displayCompanyName(row.companyName),
       branch: row.branch, phone: row.phoneNumber || row.phoneMasked || "",
-      language: row.language, duty: row.dutyStatus,
+      language: row.language,
     })[activeSortKey] || "";
     const comparison = valueFor(a).localeCompare(valueFor(b), undefined, { numeric: true, sensitivity: "base" });
     return sortDirection === "asc" ? comparison : -comparison;
   });
-  useEffect(() => setPage(0), [search, branch, language, status, sortBy, records.length]);
+  useEffect(() => setPage(0), [search, branch, language, sortBy, records.length]);
   const pageRows = sortedStaff.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
   const branches = [...new Set(records.map((row) => row.branch || "").filter(Boolean))].sort();
   const languages = [...new Set(records.map((row) => row.language.toLowerCase()))];
@@ -98,7 +96,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     const payload = { ...staffForm, id: staffForm.id.trim(), name: staffForm.name.trim(), companyName: displayCompanyName(staffForm.companyName), phoneNumber, address: staffForm.address.trim() };
     updateMutation.mutate({ payload, id: payload.id });
   };
-  const activeFilters = Number(branch !== "all") + Number(language !== "all") + Number(status !== "all");
+  const activeFilters = Number(branch !== "all") + Number(language !== "all");
   const openEdit = (record: StaffRecord) => {
     if (!canEdit) return;
     setStaffForm({ id: record.id, name: record.name, companyName: displayCompanyName(record.companyName), phoneNumber: record.phoneNumber || "", address: record.address || "", language: record.language || "en" });
@@ -117,15 +115,14 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       <SearchFilterBar
         search={search}
         onSearchChange={(value) => { setSearch(value); setPage(0); }}
-        searchLabel="Search caregiver name, ID or mobile"
+        searchLabel="Search caregiver name, staff ID or mobile"
         activeFilters={activeFilters}
         resultCount={filtered.length}
         resultLabel="caregivers"
-        onClearFilters={() => { setBranch("all"); setLanguage("all"); setStatus("all"); }}
+        onClearFilters={() => { setBranch("all"); setLanguage("all"); }}
         filters={<>
           <FormControl size="small" fullWidth><InputLabel>Branch</InputLabel><Select label="Branch" value={branch} onChange={(event) => setBranch(event.target.value)}><MenuItem value="all">All branches</MenuItem>{branches.map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}</Select></FormControl>
           <FormControl size="small" fullWidth><InputLabel>Language</InputLabel><Select label="Language" value={language} onChange={(event) => setLanguage(event.target.value)}><MenuItem value="all">All languages</MenuItem>{languages.map((value) => <MenuItem key={value} value={value}>{value.toUpperCase()}</MenuItem>)}</Select></FormControl>
-          <FormControl size="small" fullWidth><InputLabel>Duty status</InputLabel><Select label="Duty status" value={status} onChange={(event) => setStatus(event.target.value)}><MenuItem value="all">All statuses</MenuItem>{["on duty", "unassigned", "exception", "completed", "cancelled"].map((value) => <MenuItem key={value} value={value} sx={{ textTransform: "capitalize" }}>{value}</MenuItem>)}</Select></FormControl>
         </>}
       />
       {query.isLoading && <LinearProgress />}
@@ -134,31 +131,29 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
           <Stack spacing={1.5}>
             <Stack spacing={0.4}>
               <Typography variant="subtitle1" fontWeight={750} sx={{ lineHeight: 1.25, overflowWrap: "anywhere" }}>{row.name}</Typography>
-              <Typography variant="caption" color="text.secondary">Care Giver ID · {row.id}</Typography>
+              <Typography variant="caption" color="text.secondary">Staff ID · {row.id}</Typography>
             </Stack>
             <Grid container spacing={1}>
               <Grid size={{ xs: 6 }}><DirectoryMobileField label="Company">{displayCompanyName(row.companyName)}</DirectoryMobileField></Grid>
               <Grid size={{ xs: 6 }}><DirectoryMobileField label="Branch">{row.branch}</DirectoryMobileField></Grid>
               <Grid size={{ xs: 6 }}><DirectoryMobileField label="Mobile"><DirectoryPhone phone={row.phoneNumber} masked={row.phoneMasked} /></DirectoryMobileField></Grid>
               <Grid size={{ xs: 6 }}><DirectoryMobileField label="Language">{row.language.toUpperCase()}</DirectoryMobileField></Grid>
-              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Duty status"><StatusChip compact status={row.dutyStatus} /></DirectoryMobileField></Grid>
             </Grid>
             <Stack direction="row" justifyContent="flex-end"><DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setSelected(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} /></Stack>
           </Stack>
         </DirectoryMobileCard>)}
         {query.isSuccess && filtered.length === 0 && <Typography color="text.secondary" align="center" sx={{ py: 5 }}>No care givers match these filters.</Typography>}
       </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}><Table size="small" stickyHeader aria-label="Care giver directory" sx={{ minWidth: 850 }}>
-        <TableHead><TableRow>{([{ key: "name", label: "Caregiver" }, { key: "phone", label: "Mobile number" }, { key: "company", label: "Company / Vendor" }, { key: "branch", label: "Branch" }, { key: "language", label: "Language" }, { key: "duty", label: "Duty status" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
+        <TableHead><TableRow>{([{ key: "name", label: "Caregiver" }, { key: "phone", label: "Mobile number" }, { key: "company", label: "Company / Vendor" }, { key: "branch", label: "Branch" }, { key: "language", label: "Language" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
           <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
         </TableCell>)}<TableCell>Actions</TableCell></TableRow></TableHead>
         <TableBody>{pageRows.map((row) => <TableRow key={`${row.id}:${row.assignmentId}`} hover>
-          <TableCell><Typography variant="body2" fontWeight={700}>{row.name}</Typography><Typography variant="caption" color="text.secondary">{row.id}</Typography></TableCell>
+          <TableCell><Typography variant="body2" fontWeight={700}>{row.name}</Typography><Typography variant="caption" color="text.secondary" display="block">Staff ID · {row.id || "—"}</Typography></TableCell>
           <TableCell><DirectoryPhone phone={row.phoneNumber} masked={row.phoneMasked} /></TableCell>
           <TableCell>{displayCompanyName(row.companyName)}</TableCell><TableCell>{row.branch || "—"}</TableCell>
           <TableCell>{({ ta: "Tamil", en: "English", ml: "Malayalam", te: "Telugu" } as Record<string, string>)[row.language.toLowerCase()] || row.language.toUpperCase()}</TableCell>
-          <TableCell><StatusChip compact status={row.dutyStatus} /></TableCell>
           <TableCell><DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setSelected(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} /></TableCell>
-        </TableRow>)}{query.isSuccess && filtered.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}>No caregivers match these filters.</TableCell></TableRow>}</TableBody>
+        </TableRow>)}{query.isSuccess && filtered.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No caregivers match these filters.</TableCell></TableRow>}</TableBody>
       </Table></OperationsTable>}
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Caregivers per page"} sx={isMobile ? { flexShrink: 0, overflowX: "auto", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 52 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12 } } : { flexShrink: 0 }} />
     </Card>

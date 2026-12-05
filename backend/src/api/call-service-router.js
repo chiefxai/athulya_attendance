@@ -612,6 +612,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       res.json(await repository.listAttendanceSessions(org(req), {
         search: req.query.search || "", status: req.query.status || "all",
         limit: req.query.limit || 100, offset: req.query.offset || 0, fromDate, toDate,
+        dateMode: req.query.dateMode === "overlap" ? "overlap" : "stage",
         careManagerExternalId: careManagerScope(req),
       }));
     } catch (error) { fail(res, error); }

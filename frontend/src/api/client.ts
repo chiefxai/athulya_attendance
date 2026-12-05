@@ -304,7 +304,7 @@ export async function retryAttendanceTasksNow(taskIds: string[]) {
   return { enqueued };
 }
 
-export async function fetchAthulyaSchedules(params: { fromDate?: string; toDate?: string } = {}) {
+export async function fetchAthulyaSchedules(params: { fromDate?: string; toDate?: string; limit?: number } = {}) {
   const response = await api.get<AthulyaSchedule[]>("/integrations/athulya/schedules", { params });
   return response.data;
 }
@@ -659,7 +659,7 @@ export async function fetchOperationsSummary() {
   return response.data;
 }
 
-export async function fetchAttendance(params: { search?: string; status?: string; limit?: number; offset?: number; fromDate?: string; toDate?: string } = {}) {
+export async function fetchAttendance(params: { search?: string; status?: string; limit?: number; offset?: number; fromDate?: string; toDate?: string; dateMode?: "stage" | "overlap" } = {}) {
   const response = await api.get<AttendanceRecord[]>("/assignments", { params });
   return response.data;
 }
