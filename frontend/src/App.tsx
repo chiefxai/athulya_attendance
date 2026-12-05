@@ -9,13 +9,11 @@ import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
 import PersonSearchRoundedIcon from "@mui/icons-material/PersonSearchRounded";
 import ElderlyRoundedIcon from "@mui/icons-material/ElderlyRounded";
 import SettingsRoundedIcon from "@mui/icons-material/SettingsRounded";
-import MenuBookRoundedIcon from "@mui/icons-material/MenuBookRounded";
 import SupervisorAccountRoundedIcon from "@mui/icons-material/SupervisorAccountRounded";
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
 import LockResetRoundedIcon from "@mui/icons-material/LockResetRounded";
 import ScienceRoundedIcon from "@mui/icons-material/ScienceRounded";
 import PhoneInTalkRoundedIcon from "@mui/icons-material/PhoneInTalkRounded";
-import { ApiAccessPage } from "./pages/ApiAccessPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { StaffRecordsPage } from "./pages/StaffRecordsPage";
@@ -87,11 +85,6 @@ function App() {
           <ListItemIcon sx={{ minWidth: 38, color: settingsSectionOpen ? "primary.main" : "inherit" }}><SettingsRoundedIcon /></ListItemIcon>
           <ListItemText primary="Settings" primaryTypographyProps={{ fontSize: 14, fontWeight: 650 }} />
         </ListItemButton>}
-        {user?.role === "admin" && <ListItemButton component={NavLink} to="/api-access" onClick={() => setMobileOpen(false)}
-          sx={{ borderRadius: 2.5, mb: 0.5, py: 1.15, color: "text.secondary", "&.active": { color: "primary.dark", bgcolor: "#eaf3ef", "& .MuiListItemIcon-root": { color: "primary.main" } } }}>
-          <ListItemIcon sx={{ minWidth: 38, color: "inherit" }}><MenuBookRoundedIcon /></ListItemIcon>
-          <ListItemText primary="API documentation" primaryTypographyProps={{ fontSize: 14, fontWeight: 650 }} />
-        </ListItemButton>}
       </List>
       <Box sx={{ flexGrow: 1 }} />
       <Divider sx={{ my: 2 }} />
@@ -138,7 +131,7 @@ function App() {
           <Route path="/settings/calling" element={user.role === "admin" ? <SettingsPage section="calling" /> : <Navigate to="/" replace />} />
           <Route path="/settings/api" element={user.role === "admin" ? <SettingsPage section="api" /> : <Navigate to="/" replace />} />
           <Route path="/settings/athulya" element={user.role === "admin" ? <SettingsPage section="athulya" /> : <Navigate to="/" replace />} />
-          <Route path="/api-access" element={user.role === "admin" ? <ApiAccessPage section="docs" /> : <Navigate to="/" replace />} />
+          <Route path="/api-access" element={<Navigate to="/" replace />} />
           <Route path="*" element={<OverviewPage key={user.id+":"+user.role} isAdmin={user.role === "admin"} userId={user.id} />} />
         </Routes>
         </PageHeaderTargetContext.Provider>

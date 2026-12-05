@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip, LinearProgress, Stack, TablePagination, TextField, Typography } from "@mui/material";
-import SummarizeOutlinedIcon from "@mui/icons-material/SummarizeOutlined";
+import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
 import { DashboardReportDialog } from "../components/DashboardReportDialog";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
 import { DashboardCustomizeDialog } from "../components/DashboardCustomizeDialog";
@@ -80,7 +80,7 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
   const attention=model.selected.filter(row=>row.category==="attention");
   const dateText=formatAppDate(dashboardDate+"T12:00:00+05:30");
   return <Stack spacing={2}>
-    <PageHeader title="Dashboard" titleActions={<Tooltip title="Generate report"><IconButton size="small" aria-label="Generate report" onClick={()=>setReportOpen(true)}><SummarizeOutlinedIcon fontSize="small"/></IconButton></Tooltip>} actions={<Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">{isAdmin&&<Button size="small" startIcon={<TuneRoundedIcon/>} onClick={()=>setCustomize(true)}>Customize</Button>}<TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={event=>selectDate(event.target.value)} InputLabelProps={{shrink:true}} inputProps={{max:today}} sx={{width:{xs:145,sm:175}}}/><Button size="small" onClick={()=>selectDate(today)} disabled={dashboardDate===today}>Today</Button></Stack>}/>
+    <PageHeader title="Dashboard" titleActions={<Tooltip title="Export report"><IconButton size="small" aria-label="Export report" onClick={()=>setReportOpen(true)} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><FileDownloadOutlinedIcon fontSize="small"/></IconButton></Tooltip>} actions={<Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">{isAdmin&&<Button size="small" startIcon={<TuneRoundedIcon/>} onClick={()=>setCustomize(true)}>Customize</Button>}<TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={event=>selectDate(event.target.value)} InputLabelProps={{shrink:true}} inputProps={{max:today}} sx={{width:{xs:145,sm:175}}}/><Button size="small" onClick={()=>selectDate(today)} disabled={dashboardDate===today}>Today</Button></Stack>}/>
     {needsAttendance && query.isError && <Alert severity="error" action={<Button color="inherit" onClick={()=>void query.refetch()}>Retry</Button>}>Could not load complete dashboard data.</Alert>}
     {needsAttendance && query.isLoading && <LinearProgress/>}
     {needsAttendance && dashboardDate!==today && <Typography variant="caption" color="text.secondary">Showing duties scheduled for {dateText} using their latest recorded status, not a historical snapshot.</Typography>}
