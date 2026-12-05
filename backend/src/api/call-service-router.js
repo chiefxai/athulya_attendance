@@ -635,6 +635,15 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     } catch(error){fail(res,error);}
   });
 
+  router.get("/dashboard/performance-analytics", async (req,res) => {
+    if (!requireAdmin(req,res)) return;
+    try {
+      const {parseCallAnalyticsQuery}=require("../infrastructure/database/call-analytics");
+      const options=parseCallAnalyticsQuery(req.query);
+      if(!options)return res.status(400).json({error:"Invalid performance analytics date."});
+      res.set("Cache-Control","private, no-store").json(await repository.getPerformanceAnalytics(org(req),{date:options.date,timeZone:process.env.APP_TIMEZONE||"Asia/Kolkata"}));
+    } catch(error){fail(res,error);}
+  });
   router.get("/dashboard/call-analytics", async (req,res) => {
     if (!requireAdmin(req,res)) return;
     try {

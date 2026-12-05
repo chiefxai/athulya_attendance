@@ -1207,6 +1207,7 @@ class PostgresRepository {
   async getIntegrationDelivery(organizationId, options) { return integrationMonitoring.getIntegrationDelivery(this.pool, organizationId, options); }
   async listIntegrationDelivery(organizationId, options) { return integrationMonitoring.listIntegrationDelivery(this.pool, organizationId, options); }
   async getIntegrationActivity(organizationId) { return integrationMonitoring.getIntegrationActivity(this.pool, organizationId); }
+  async getPerformanceAnalytics(organizationId, options) { return callAnalytics.getPerformanceAnalytics(this.pool, organizationId, options); }
   async getCallAnalytics(organizationId, options) { return callAnalytics.getCallAnalytics(this.pool, organizationId, options); }
   async listCallAnalytics(organizationId, options) { return callAnalytics.listCallAnalytics(this.pool, organizationId, options); }
   async getLiveCallQueue(organizationId) { return callAnalytics.getLiveCallQueue(this.pool, organizationId); }

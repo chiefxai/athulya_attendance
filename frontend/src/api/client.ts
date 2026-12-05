@@ -675,6 +675,14 @@ export async function fetchIntegrationDeliveryRecords(params:{date:string;status
  return (await api.get<{items:IntegrationDeliveryRecord[];total:number}>("/dashboard/integration-monitoring/delivery/records",{params})).data;
 }
 
+export interface PerformanceAnalytics {
+ languages:{language:string;total:number;answered:number;no_answer:number;failed:number}[];
+ retries:{cohort:"first"|"retry"|"manager"|"other";total:number;answered:number;stages:number}[];
+}
+export async function fetchPerformanceAnalytics(date:string) {
+ return (await api.get<PerformanceAnalytics>("/dashboard/performance-analytics",{params:{date}})).data;
+}
+
 export type CallAnalyticsOutcome = "all" | "answered" | "no_answer" | "failed" | "other" | "duration";
 export interface CallAnalytics {
   summary: {total:number;answered:number;no_answer:number;failed:number;other:number;duration_samples:number;average_duration:number|null};
