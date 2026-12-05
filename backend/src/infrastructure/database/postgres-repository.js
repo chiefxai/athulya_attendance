@@ -1628,7 +1628,7 @@ class PostgresRepository {
          SELECT a.status,a.attempt_number,a.created_at
          FROM attendance_call_attempts a
          WHERE a.session_id=s.id AND a.stage=t.stage
-           AND LOWER(REPLACE(REPLACE(REPLACE(a.status,'-',''),'_',''),' ','')) IN ('ringing','inprogress','answered','placing')
+           AND LOWER(REPLACE(REPLACE(REPLACE(a.status,'-',''),'_',''),' ','')) IN ('ringing','inprogress','answered','placing','starting','calling')
          ORDER BY a.created_at DESC LIMIT 1
        ) active ON TRUE
        LEFT JOIN LATERAL (
@@ -1638,8 +1638,17 @@ class PostgresRepository {
        ) attempts ON TRUE
        WHERE s.organization_id=$1
          AND s.assignment_metadata->>'source'='athulya_schedule_sync'
-         AND t.scheduled_at >= ($2::date::timestamp AT TIME ZONE $3)
-         AND t.scheduled_at < (($2::date + 1)::timestamp AT TIME ZONE $3)
+         AND (
+           (t.scheduled_at >= ($2::date::timestamp AT TIME ZONE $3)
+            AND t.scheduled_at < (($2::date + 1)::timestamp AT TIME ZONE $3))
+           OR (
+             t.scheduled_at < ($2::date::timestamp AT TIME ZONE $3)
+             AND s.session_status NOT IN ('completed','cancelled')
+             AND t.status NOT IN ('confirmed','completed','cancelled')
+             AND COALESCE(job.run_at, NULLIF(t.active_context->>'nextCallAt','')::timestamptz) >= ($2::date::timestamp AT TIME ZONE $3)
+             AND COALESCE(job.run_at, NULLIF(t.active_context->>'nextCallAt','')::timestamptz) < (($2::date + 1)::timestamp AT TIME ZONE $3)
+           )
+         )
        ORDER BY (s.session_status='cancelled'),t.scheduled_at,s.employee->>'name',t.stage,s.updated_at DESC
        LIMIT 5000`,
       [organizationId,date,timeZone],

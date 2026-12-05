@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "scripts": { "dev": "vite", "build": "tsc -b && vite build", "preview": "vite preview" },
+  "scripts": { "dev": "vite", "build": "tsc -b && vite build", "preview": "vite preview", "test": "node --test test/*.test.mjs" },
   "dependencies": {
     "@emotion/react": "^11.14.0", "@emotion/styled": "^11.14.0",
     "@mui/icons-material": "^7.3.0", "@mui/material": "^7.3.0",
