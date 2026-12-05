@@ -1,10 +1,13 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
-import EventNoteRoundedIcon from "@mui/icons-material/EventNoteRounded";
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
+import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
-import { PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable } from "../components/OperationsUI";
+import { PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileField, directoryProfileDialogSx, directoryProfilePaperSx } from "../components/OperationsUI";
+
+import { appDateKey } from "../utils/dateTime";
+import { dutyStageInstants, shiftCallDate, stageFallsOnDate } from "../utils/scheduledCallDates";
 
 const ZONE = "Asia/Kolkata";
 
@@ -47,9 +50,9 @@ function queueStatus(item: ScheduledAthulyaCallItem | undefined, schedule: Athul
   const external = String(schedule.status || "").trim().toLowerCase();
   if (["cancelled", "canceled"].includes(external)) return "cancelled in Athulya";
   if (!item && ["completed", "complete"].includes(external)) return "completed in Athulya";
+  if (item?.activeCallStatus) return "calling";
   if (item?.queueJobStatus === "queued") return "queued";
   if (item?.queueJobStatus === "running") return "processing";
-  if (item?.activeCallStatus) return "calling";
   if (["review", "failed", "placement failed", "not answered", "no answer", "missed", "unresolved"].includes(task)) return "needs attention";
   if (["cancelled", "canceled"].includes(task)) return "cancelled";
   const latest = String(item?.latestAttemptStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
@@ -61,6 +64,8 @@ type Row = {
   key: string;
   schedule: AthulyaSchedule;
   caregiverName: string;
+  caregiverId: string;
+  dutyDate: string;
   stage: "Check-in" | "Check-out";
   stageKey: "check_in" | "check_out";
   dutyTime: string;
@@ -77,7 +82,7 @@ function canRetryCall(row: Row) {
   if (!Number.isFinite(scheduledAt) || scheduledAt >= Date.now()) return false;
   if (item.nextCallAt && new Date(item.nextCallAt).getTime() > Date.now()) return false;
   const latest = String(item.latestAttemptStatus || "").toLowerCase().replaceAll(/[\s_-]/g, "");
-  if (["scheduled", "placing", "calling", "ringing", "answered", "inprogress"].includes(latest)) return false;
+  if (["scheduled", "placing", "starting", "calling", "ringing", "answered", "inprogress", "timeoutunknown"].includes(latest)) return false;
   const taskStatus = String(item.taskStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
   if (["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in progress"].includes(taskStatus)) return false;
   return true;
@@ -90,7 +95,9 @@ export function ScheduledCallsPage() {
   const [stageFilter, setStageFilter] = useState("all");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
-  const [selectedRow, setSelectedRow] = useState<Row | null>(null);
+  const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
+  const [detailsTab, setDetailsTab] = useState(0);
+  const [search, setSearch] = useState("");
   const [retryMessage, setRetryMessage] = useState("");
   const retryMutation = useMutation({
     mutationFn: (taskIds: string[]) => retryAttendanceTasksNow(taskIds),
@@ -106,7 +113,7 @@ export function ScheduledCallsPage() {
   });
   const schedulesQuery = useQuery({
     queryKey: ["admin-scheduled-calls", "athulya", selectedDate],
-    queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate }),
+    queryFn: () => fetchAthulyaSchedules({ fromDate: shiftCallDate(selectedDate, -1), toDate: selectedDate, limit: 5000 }),
     refetchInterval: 30_000,
   });
   const systemCallsQuery = useQuery({
@@ -115,6 +122,68 @@ export function ScheduledCallsPage() {
     refetchInterval: 10_000,
   });
 
+  const schedules = schedulesQuery.data || [];
+  const systemCalls = systemCallsQuery.data?.items || [];
+  const rows = useMemo<Row[]>(() => {
+    const result: Row[] = [];
+    const represented = new Set<string>();
+    const identity = (assignmentId: string, pk: string, caregiverId: string, stage: string, date: string) =>
+      JSON.stringify([assignmentId, pk || "", caregiverId, stage, date]);
+    const addRow = (schedule: AthulyaSchedule, caregiverId: string, caregiverName: string, stageKey: Row["stageKey"], instant: Date, item?: ScheduledAthulyaCallItem) => {
+      const dutyDate = appDateKey(instant);
+      const key = identity(schedule.athulyaScheduleId, schedule.athulyaSchedulePk, caregiverId, stageKey, dutyDate);
+      if (represented.has(key)) return;
+      represented.add(key);
+      const actualQueueStatus = !item && systemCallsQuery.isError ? "queue unavailable" : queueStatus(item, schedule);
+      const callTime = ["call skipped", "verification stopped", "completed in Athulya", "cancelled in Athulya", "cancelled"].includes(actualQueueStatus)
+        ? "No further calls"
+        : actualQueueStatus === "completed" ? "—"
+        : item?.activeCallStatus ? "Call in progress"
+        : item?.queueRunAt ? fullDateTime(item.queueRunAt)
+        : item?.nextCallAt ? "Expected " + fullDateTime(item.nextCallAt) + " · no job queued"
+        : "Not scheduled";
+      const attemptNumber = item?.sessionStatus === "cancelled" ? item.latestAttemptNumber : item?.activeAttemptNumber || item?.queuedAttemptNumber || item?.latestAttemptNumber || null;
+      result.push({ key, schedule, caregiverId, caregiverName, stage: stageKey === "check_in" ? "Check-in" : "Check-out", stageKey,
+        dutyDate, dutyTime: timeLabel(instant.toISOString()), queueStatus: actualQueueStatus, callTime, attemptNumber, systemItem: item });
+    };
+    for (const schedule of schedules) {
+      const instants = dutyStageInstants(schedule.date, schedule.startTime, schedule.endTime);
+      const caregivers = schedule.caregivers.length ? schedule.caregivers : [{ id: "", name: "No caregiver assigned", phone: "", status: "" }];
+      for (const caregiver of caregivers) {
+        for (const stageKey of ["check_in", "check_out"] as const) {
+          const instant = instants[stageKey];
+          if (!instant) continue;
+          const dutyDate = appDateKey(instant);
+          const item = systemCalls.find(call => call.assignmentId === schedule.athulyaScheduleId
+            && (!schedule.athulyaSchedulePk || call.schedulePk === schedule.athulyaSchedulePk)
+            && call.caregiverId === caregiver.id && call.stage === stageKey
+            && appDateKey(call.scheduledAt) === dutyDate);
+          if (!stageFallsOnDate(instant, selectedDate) && !item) continue;
+          addRow(schedule, caregiver.id, caregiver.name || caregiver.phone || "—", stageKey, instant, item);
+          if (item) represented.add(identity(item.assignmentId, item.schedulePk, item.caregiverId, item.stage, dutyDate));
+        }
+      }
+    }
+    // A retry may belong to a duty outside the imported date window. Keep
+    // the original task date and use the session's own patient/caregiver identity.
+    for (const item of systemCalls) {
+      const instant = new Date(item.scheduledAt);
+      if (!Number.isFinite(instant.getTime())) continue;
+      const key = identity(item.assignmentId, item.schedulePk, item.caregiverId, item.stage, appDateKey(instant));
+      if (represented.has(key)) continue;
+      const source = schedules.find(s => s.athulyaScheduleId === item.assignmentId && s.athulyaSchedulePk === item.schedulePk
+        && appDateKey(dutyStageInstants(s.date, s.startTime, s.endTime)[item.stage]) === appDateKey(instant));
+      const schedule: AthulyaSchedule = source || {
+        id: item.sessionId, athulyaScheduleId: item.assignmentId, athulyaSchedulePk: item.schedulePk,
+        patient: { id: "", uhid: "", name: item.patientName }, careManager: { id: "", name: "", phone: "" },
+        date: appDateKey(instant), startTime: null, endTime: null, status: "", service: "", carePlan: "", branch: "", vendorCompany: "",
+        caregivers: [], lastSyncedAt: "",
+      };
+      addRow(schedule, item.caregiverId, item.caregiverName, item.stage, instant, item);
+    }
+    return result;
+  }, [schedules, systemCalls, selectedDate, systemCallsQuery.isError]);
+  const selectedRow = rows.find(row => row.key === selectedRowKey) || null;
   const selectedSessionId = selectedRow?.systemItem?.sessionId || "";
   const artifactsQuery = useQuery({
     queryKey: ["session-artifacts", selectedSessionId],
@@ -123,112 +192,103 @@ export function ScheduledCallsPage() {
     retry: false,
     refetchInterval: selectedRow ? 10_000 : false,
   });
-  const schedules = schedulesQuery.data || [];
-  const systemCalls = systemCallsQuery.data?.items || [];
-  const rows = useMemo<Row[]>(() => schedules.flatMap((schedule) => {
-    const caregivers = schedule.caregivers.length
-      ? schedule.caregivers
-      : [{ id: "", name: "No caregiver assigned", phone: "", status: "" }];
-    return caregivers.flatMap((caregiver) => ([
-      { stage: "Check-in" as const, stageKey: "check_in" as const, dutyTime: timeLabel(schedule.startTime) },
-      { stage: "Check-out" as const, stageKey: "check_out" as const, dutyTime: timeLabel(schedule.endTime) },
-    ].map(({ stage, stageKey, dutyTime }) => {
-      const item = systemCalls.find((call) =>
-        call.assignmentId === schedule.athulyaScheduleId
-        && (!schedule.athulyaSchedulePk || call.schedulePk === schedule.athulyaSchedulePk)
-        && call.caregiverId === caregiver.id
-        && call.stage === stageKey);
-      const actualQueueStatus = queueStatus(item, schedule);
-      const callTime = item?.sessionStatus === "cancelled" || ["completed in Athulya", "cancelled in Athulya"].includes(actualQueueStatus)
-        ? "No further calls scheduled"
-        : item?.queueRunAt
-        ? fullDateTime(item.queueRunAt)
-        : item?.activeStartedAt
-          ? `Started ${fullDateTime(item.activeStartedAt)}`
-          : item?.nextCallAt
-            ? `Expected ${fullDateTime(item.nextCallAt)} · no job queued`
-            : "No queued run";
-      const attemptNumber = item?.sessionStatus === "cancelled" ? item.latestAttemptNumber : item?.queuedAttemptNumber || item?.activeAttemptNumber || item?.latestAttemptNumber || null;
-      return {
-        key: `${schedule.id}:${caregiver.id || "unassigned"}:${stageKey}`,
-        schedule, caregiverName: caregiver.name || caregiver.phone || "—",
-        stage, stageKey, dutyTime, queueStatus: actualQueueStatus, callTime, attemptNumber, systemItem: item,
-      };
-    })));
-  }), [schedules, systemCalls]);
 
-  const filtered = rows.filter((row) =>
+  const filtered = rows.filter(row =>
     (stageFilter === "all" || row.stageKey === stageFilter)
-    && (statusFilter === "all" || row.queueStatus === statusFilter));
+    && (statusFilter === "all" || row.queueStatus === statusFilter)
+    && [row.schedule.patient.name, row.schedule.patient.uhid, row.schedule.athulyaScheduleId, row.schedule.athulyaSchedulePk, row.caregiverName, row.caregiverId].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+  const safePage = Math.min(page, Math.max(0, Math.ceil(filtered.length / rowsPerPage) - 1));
+  const pageRows = filtered.slice(safePage * rowsPerPage, (safePage + 1) * rowsPerPage);
   const dateText = dateLabel(selectedDate);
-
-  return <Stack spacing={2.5} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 440, sm: 320 }, minWidth: 0 }}>
-    <PageHeader eyebrow="ATTENDANCE / CALL OPERATIONS" title="Scheduled calls" description="Review the check-in and check-out call jobs planned for the selected day." actions={<Chip icon={<EventNoteRoundedIcon />} label={dateText} variant="outlined" />} />
+  const selectDate = (value: string) => { setSelectedDate(value); setPage(0); setSelectedRowKey(null); };
+  const actionMenu = (row: Row) => <DirectoryActions name={row.caregiverName + " " + row.stage} actions={[
+    { label: "View details", onClick: () => { setSelectedRowKey(row.key); setDetailsTab(0); } },
+    ...(systemCallsQuery.isSuccess && canRetryCall(row) ? [{ label: "Retry now", disabled: retryMutation.isPending, onClick: () => {
+      if (window.confirm("Retry this " + row.stage.toLowerCase() + " call for " + row.caregiverName + " now?")) {
+        setRetryMessage(""); retryMutation.mutate([row.systemItem!.taskId]);
+      }
+    } }] : []),
+  ]} />;
+  const patientCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk || "—"}</Typography></>;
+  const caregiverCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.caregiverName}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.caregiverId ? "Staff ID · " + row.caregiverId : "—"}</Typography></>;
+  const dutyCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.dutyTime}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.dutyDate === todayInIndia() ? "Today · " : ""}{dateLabel(row.dutyDate)}</Typography></>;
+  const statusCell = (row: Row) => <><StatusChip status={row.queueStatus} />{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}{row.queueStatus === "needs attention" && row.systemItem?.latestAttemptStatus ? " · " + row.systemItem.latestAttemptStatus.replaceAll(/[_-]/g, " ") : ""}</Typography> : null}</>;
+  const nextCell = (row: Row) => row.systemItem?.queueRunAt && row.queueStatus === "queued" ? <><Typography variant="body2" fontWeight={650}>{timeLabel(row.systemItem.queueRunAt)}</Typography><Typography variant="caption" color="text.secondary" display="block">{dateLabel(appDateKey(row.systemItem.queueRunAt))}</Typography></> : <Typography variant="body2">{row.callTime}</Typography>;
+  const emptyMessage = rows.length ? "No call items match these filters." : "No calls are scheduled for " + dateText + ".";
+  return <Stack spacing={2.5} sx={{ height: { xs: "auto", md: "calc(100dvh - 152px)" }, minHeight: { xs: 0, md: 440 }, minWidth: 0, overflow: { md: "hidden" } }}>
+    <PageHeader title="Scheduled Calls" actions={<Stack direction="row" spacing={1} alignItems="center" sx={{ width: { xs: "100%", sm: "auto" } }}>
+      <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={event => selectDate(event.target.value || todayInIndia())} InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 }, flex: { xs: 1, sm: "initial" } }} />
+      <Button size="small" onClick={() => selectDate(todayInIndia())} disabled={selectedDate === todayInIndia()}>Today</Button>
+    </Stack>} />
     <Card sx={{ display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
       {(schedulesQuery.isLoading || systemCallsQuery.isFetching) && <LinearProgress sx={{ flexShrink: 0 }} />}
       {schedulesQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not load Athulya schedules. Check the Athulya sync status in Settings.</Alert>}
       {systemCallsQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not verify the system call queue. Queue status is not available.</Alert>}
       {retryMessage && <Alert severity={retryMutation.isError ? "error" : "success"} sx={{ m: 2, flexShrink: 0 }}>{retryMessage}</Alert>}
-      <Stack direction={{ xs: "column", md: "row" }} spacing={1.25} alignItems={{ xs: "stretch", md: "center" }} sx={{ p: 2, flexShrink: 0, borderBottom: "1px solid #e8edf3" }}>
-        <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value || todayInIndia()); setPage(0); }} InputLabelProps={{ shrink: true }} sx={{ minWidth: { md: 210 } }} />
-        <FormControl size="small" sx={{ minWidth: 160 }}><InputLabel id="scheduled-stage-label">Call stage</InputLabel><Select labelId="scheduled-stage-label" value={stageFilter} label="Call stage" onChange={(event) => { setStageFilter(event.target.value); setPage(0); }}><MenuItem value="all">All stages</MenuItem><MenuItem value="check_in">Check-in</MenuItem><MenuItem value="check_out">Check-out</MenuItem></Select></FormControl>
-        <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel id="scheduled-status-label">System queue status</InputLabel><Select labelId="scheduled-status-label" value={statusFilter} label="System queue status" onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }}><MenuItem value="all">All statuses</MenuItem>{["queued", "processing", "calling", "completed", "not queued", "needs attention", "cancelled", "call skipped", "verification stopped", "completed in Athulya", "cancelled in Athulya"].map((status) => <MenuItem key={status} value={status} sx={{ textTransform: "capitalize" }}>{status}</MenuItem>)}</Select></FormControl>
-        <Chip label={`${filtered.length} call items`} variant="outlined" sx={{ alignSelf: { xs: "flex-start", md: "center" } }} />
-      </Stack>
-      <OperationsTable sx={{ flex: "1 1 auto", minHeight: 0, overflow: "auto" }}>
-        <Table stickyHeader size="small" sx={{ minWidth: 1120 }} aria-label="Athulya schedules and system call jobs">
-          <TableHead><TableRow>{["Schedule ID", "Patient", "Caregiver", "Service", "Call stage", "Duty time", "System queue", "Next system call", "Details"].map((label) => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableRow></TableHead>
+      <SearchFilterBar search={search} onSearchChange={value => { setSearch(value); setPage(0); }} searchLabel="Search patient, caregiver, staff or schedule ID"
+        activeFilters={Number(stageFilter !== "all") + Number(statusFilter !== "all")} onClearFilters={() => { setStageFilter("all"); setStatusFilter("all"); setPage(0); }} resultCount={filtered.length} resultLabel="calls" showDone
+        filters={<>
+          <FormControl size="small" fullWidth><InputLabel id="scheduled-stage-label">Call stage</InputLabel><Select labelId="scheduled-stage-label" value={stageFilter} label="Call stage" onChange={event => { setStageFilter(event.target.value); setPage(0); }}><MenuItem value="all">All stages</MenuItem><MenuItem value="check_in">Check-in</MenuItem><MenuItem value="check_out">Check-out</MenuItem></Select></FormControl>
+          <FormControl size="small" fullWidth><InputLabel id="scheduled-status-label">Call status</InputLabel><Select labelId="scheduled-status-label" value={statusFilter} label="Call status" onChange={event => { setStatusFilter(event.target.value); setPage(0); }}><MenuItem value="all">All statuses</MenuItem>{["queued", "processing", "calling", "completed", "not queued", "needs attention", "cancelled", "call skipped", "verification stopped", "completed in Athulya", "cancelled in Athulya", "queue unavailable"].map(status => <MenuItem key={status} value={status} sx={{ textTransform: "capitalize" }}>{status}</MenuItem>)}</Select></FormControl>
+        </>} />
+      <OperationsTable sx={{ display: { xs: "none", md: "block" }, flex: "1 1 auto", minHeight: 0, overflow: "auto" }}>
+        <Table stickyHeader size="small" sx={{ minWidth: 900 }} aria-label="Scheduled calls">
+          <TableHead><TableRow>{["Patient", "Caregiver", "Call stage", "Duty time", "Call status", "Next call", "Actions"].map(label => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableRow></TableHead>
           <TableBody>
-            {filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((row) => <TableRow key={row.key} hover>
-              <TableCell><Typography variant="body2" fontWeight={650}>{row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk}</Typography></TableCell>
-              <TableCell><Typography variant="body2" fontWeight={650}>{row.schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary">{row.schedule.patient.uhid || row.schedule.patient.id || ""}</Typography></TableCell>
-              <TableCell>{row.caregiverName}</TableCell>
-              <TableCell>{row.schedule.service || "—"}</TableCell>
-              <TableCell>{row.stage}</TableCell>
-              <TableCell><Typography variant="body2">{row.dutyTime}</Typography>{row.schedule.date && <Typography variant="caption" color="text.secondary">{dateLabel(row.schedule.date)}</Typography>}</TableCell>
-              <TableCell><StatusChip status={row.queueStatus} />{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}</Typography> : null}</TableCell>
-              <TableCell><Typography variant="body2">{row.callTime}</Typography></TableCell>
-              <TableCell><Stack direction="row" spacing={0.5} flexWrap="wrap">
-                {canRetryCall(row) && <Button size="small" variant="contained" disabled={retryMutation.isPending} onClick={() => {
-                  if (window.confirm(`Retry this ${row.stage.toLowerCase()} call for ${row.caregiverName} now?`)) {
-                    setRetryMessage("");
-                    retryMutation.mutate([row.systemItem!.taskId]);
-                  }
-                }}>Retry now</Button>}
-                <Button size="small" onClick={() => setSelectedRow(row)}>View details</Button>
-              </Stack></TableCell>
+            {pageRows.map(row => <TableRow key={row.key} hover>
+              <TableCell>{patientCell(row)}</TableCell><TableCell>{caregiverCell(row)}</TableCell>
+              <TableCell>{row.stage}</TableCell><TableCell>{dutyCell(row)}</TableCell><TableCell>{statusCell(row)}</TableCell>
+              <TableCell>{nextCell(row)}</TableCell><TableCell>{actionMenu(row)}</TableCell>
             </TableRow>)}
-            {schedulesQuery.isSuccess && schedules.length === 0 && <TableRow><TableCell colSpan={9} align="center" sx={{ py: 5 }}>No Athulya schedules were imported for {dateText}. Run a manual sync for this date in Settings.</TableCell></TableRow>}
-            {schedulesQuery.isSuccess && schedules.length > 0 && filtered.length === 0 && <TableRow><TableCell colSpan={9} align="center" sx={{ py: 5 }}>No call items match these filters.</TableCell></TableRow>}
+            {schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !filtered.length && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}>{emptyMessage}</TableCell></TableRow>}
           </TableBody>
         </Table>
       </OperationsTable>
-      <TablePagination component="div" sx={{ flexShrink: 0, borderTop: "1px solid #e8edf3", overflowX: "auto" }} count={filtered.length} page={page} onPageChange={(_, next) => setPage(next)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Call items per page" />
+      <Stack spacing={1.25} sx={{ display: { xs: "flex", md: "none" }, p: 1.5 }}>
+        {pageRows.map(row => <DirectoryMobileCard key={row.key}>
+          <Stack spacing={1.25}>
+            <Stack direction="row" justifyContent="space-between" alignItems="flex-start">{patientCell(row)}{actionMenu(row)}</Stack>
+            {caregiverCell(row)}
+            <Grid container spacing={1}>
+              <Grid size={6}><DirectoryMobileField label="Call stage">{row.stage}</DirectoryMobileField></Grid>
+              <Grid size={6}><DirectoryMobileField label="Duty time">{dutyCell(row)}</DirectoryMobileField></Grid>
+              <Grid size={6}><DirectoryMobileField label="Call status">{statusCell(row)}</DirectoryMobileField></Grid>
+              <Grid size={6}><DirectoryMobileField label="Next call">{nextCell(row)}</DirectoryMobileField></Grid>
+            </Grid>
+          </Stack>
+        </DirectoryMobileCard>)}
+        {schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !filtered.length && <Typography color="text.secondary" textAlign="center" sx={{ py: 4 }}>{emptyMessage}</Typography>}
+      </Stack>
+      <TablePagination component="div" sx={{ flexShrink: 0, borderTop: "1px solid #e8edf3", overflowX: "auto" }} count={filtered.length} page={safePage} onPageChange={(_, next) => setPage(next)} rowsPerPage={rowsPerPage} onRowsPerPageChange={event => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Rows per page" />
     </Card>
 
-    <Dialog open={Boolean(selectedRow)} onClose={() => setSelectedRow(null)} fullWidth maxWidth="md">
+    <Dialog open={Boolean(selectedRow)} onClose={() => setSelectedRowKey(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>
       {selectedRow && <>
-        <DialogTitle>Scheduled call details</DialogTitle>
+        <DialogTitle>Scheduled Call Details<Typography variant="body2" color="text.secondary">{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk} · {selectedRow.stage}</Typography></DialogTitle>
+        <Tabs value={detailsTab} onChange={(_, value) => setDetailsTab(value)} sx={{ px: 2 }}><Tab label="Overview" /><Tab label="Call History" /></Tabs>
         <DialogContent dividers>
           <Stack spacing={2}>
+            {detailsTab === 0 && <>
             <Box>
               <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Athulya duty</Typography>
               <Grid container spacing={1.5}>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Schedule ID</Typography><Typography>{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call stage</Typography><Typography>{selectedRow.stage}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Patient</Typography><Typography>{selectedRow.schedule.patient.name || "—"}</Typography></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Caregiver</Typography><Typography>{selectedRow.caregiverName}</Typography></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Caregiver</Typography><Typography>{selectedRow.caregiverName}</Typography><Typography variant="caption" color="text.secondary">{selectedRow.caregiverId}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Service</Typography><Typography>{selectedRow.schedule.service || "—"}</Typography></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Duty date and time</Typography><Typography>{selectedRow.schedule.date ? dateLabel(selectedRow.schedule.date) : "—"} · {selectedRow.dutyTime}</Typography></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Duty date and time</Typography><Typography>{dateLabel(selectedRow.dutyDate)} · {selectedRow.dutyTime} IST</Typography></Grid>
               </Grid>
             </Box>
             <Divider />
             <Box>
-              <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Our call scheduling</Typography>
+              <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Scheduling information</Typography>
               {selectedRow.systemItem?.sessionStatus === "cancelled" && <Alert severity="info" sx={{ mb: 1.5 }}>{attendanceClosureReason(selectedRow.systemItem, selectedRow.schedule.status)}{selectedRow.systemItem.closure?.closedAt ? ` Closed at ${fullDateTime(selectedRow.systemItem.closure.closedAt)} IST.` : ""}</Alert>}
               <Grid container spacing={1.5}>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Queue status</Typography><Box><StatusChip status={selectedRow.queueStatus} /></Box></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Next system call</Typography><Typography>{selectedRow.callTime}</Typography></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call status</Typography><Box><StatusChip status={selectedRow.queueStatus} /></Box></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Next call</Typography><Typography>{selectedRow.callTime}</Typography></Grid>
+              </Grid>
+              <Accordion disableGutters sx={{ mt: 2, boxShadow: "none", border: "1px solid", borderColor: "divider" }}><AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>Technical information</AccordionSummary><AccordionDetails><Grid container spacing={1.5}>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Queue job ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.queueJobId || "No active queue job"}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Internal session ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.sessionId || "No internal session found"}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Task status</Typography><Typography>{selectedRow.systemItem?.sessionStatus === "cancelled" && !["confirmed", "completed"].includes(selectedRow.systemItem.taskStatus) ? selectedRow.queueStatus : selectedRow.systemItem?.taskStatus || "No task created"}</Typography></Grid>
@@ -236,10 +296,10 @@ export function ScheduledCallsPage() {
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call attempts</Typography><Typography>{selectedRow.systemItem?.attemptCount ?? 0}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Latest attempt</Typography><Typography>{selectedRow.systemItem?.latestAttemptNumber ? `#${selectedRow.systemItem.latestAttemptNumber} · ${selectedRow.systemItem.latestAttemptStatus || "status unavailable"}` : "No attempts yet"}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Current call state</Typography><Typography>{selectedRow.systemItem?.activeCallStatus || "No active call"}</Typography></Grid>
-              </Grid>
+              </Grid></AccordionDetails></Accordion>
             </Box>
-            <Divider />
-            <Box>
+            </>}
+            {detailsTab === 1 && <Box>
               <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Call recording and transcript · {selectedRow.stage}</Typography>
               {!selectedSessionId && <Alert severity="info">No system session exists for this caregiver and call stage yet.</Alert>}
               {selectedSessionId && artifactsQuery.isLoading && <LinearProgress />}
@@ -281,11 +341,11 @@ export function ScheduledCallsPage() {
                   })}
                 </Stack>;
               })()}
-            </Box>
+            </Box>}
 
           </Stack>
         </DialogContent>
-        <DialogActions><Button onClick={() => setSelectedRow(null)}>Close</Button></DialogActions>
+        <DialogActions><Button onClick={() => setSelectedRowKey(null)}>Close</Button></DialogActions>
       </>}
     </Dialog>
   </Stack>;
