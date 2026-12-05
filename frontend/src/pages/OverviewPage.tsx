@@ -79,13 +79,13 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
   const metrics=[{key:"all",label:"Total Duties",count:model.selected.length,color:"#356bd1",Icon:CalendarMonthRoundedIcon},...categories];
   const attention=model.selected.filter(row=>row.category==="attention");
   const dateText=formatAppDate(dashboardDate+"T12:00:00+05:30");
-  return <Stack spacing={2}>
+  return <Stack spacing={{xs:1,sm:2}}>
     <PageHeader title="Dashboard" titleActions={<Tooltip title="Export report"><IconButton size="small" aria-label="Export report" onClick={()=>setReportOpen(true)} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><FileDownloadOutlinedIcon fontSize="small"/></IconButton></Tooltip>} actions={<Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">{isAdmin&&<Button size="small" startIcon={<TuneRoundedIcon/>} onClick={()=>setCustomize(true)}>Customize</Button>}<TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={event=>selectDate(event.target.value)} InputLabelProps={{shrink:true}} inputProps={{max:today}} sx={{width:{xs:145,sm:175}}}/><Button size="small" onClick={()=>selectDate(today)} disabled={dashboardDate===today}>Today</Button></Stack>}/>
     {needsAttendance && query.isError && <Alert severity="error" action={<Button color="inherit" onClick={()=>void query.refetch()}>Retry</Button>}>Could not load complete dashboard data.</Alert>}
     {needsAttendance && query.isLoading && <LinearProgress/>}
     {needsAttendance && dashboardDate!==today && <Typography variant="caption" color="text.secondary">Showing duties scheduled for {dateText} using their latest recorded status, not a historical snapshot.</Typography>}
     {preferences.order.filter(id=>(isAdmin||id==="attendance")&&sectionVisible(preferences,id)).map(id=><Box key={id} sx={{minWidth:0}}>
- {id==="attendance"&&<Stack spacing={1.5}><Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Attendance Overview</Typography>
+ {id==="attendance"&&<Stack spacing={{xs:1,sm:1.5}}><Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Attendance Overview</Typography>
  {widgetVisible(preferences,"duty-kpis")&&<DashboardWidgetGrid kind="kpi">
       {metrics.map(({key,label,count,color,Icon})=><DashboardWidget key={key} size={{xs:6,sm:4,lg:2}}><Card component="button" disabled={!ready} onClick={()=>open(label,model.selected.filter(row=>key==="all"||row.category===key))} sx={{...dashboardKpiSx,cursor:ready?"pointer":"default","&:hover":ready?{borderColor:color}:undefined}}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}><Typography variant="caption" color="text.secondary" fontWeight={650}>{label}</Typography><Icon sx={{color,fontSize:20}}/></Stack>

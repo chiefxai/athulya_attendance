@@ -81,7 +81,7 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     setEditOpen(false);
   };
 
-  return <Stack spacing={{ xs: 1.5, md: 1.75 }} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 360, sm: 320 }, pb: { xs: 1, md: 0 } }}>
+  return <Stack spacing={{xs:1,sm:1.5,md:1.75}} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 360, sm: 320 }, pb: { xs: 1, md: 0 } }}>
     <PageHeader eyebrow="HOME HEALTH / ASSIGNMENT DIRECTORY" title="Patients" description="Manage saved patient profiles, addresses, and assignment details." />
     {query.isError && <Alert severity="error">Could not load patient assignment records from the backend.</Alert>}
     <Card sx={operationsListCardSx}>
@@ -101,7 +101,7 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       {query.isLoading && <LinearProgress />}
       {isMobile ? <Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map((row) => <DirectoryMobileCard key={`${row.id}:${row.assignedStaff}`}>
-          <Stack spacing={1.5}>
+          <Stack spacing={{xs:1,sm:1.5}}>
             <Stack spacing={0.4}>
               <Typography variant="subtitle1" fontWeight={750} sx={{ lineHeight: 1.25, overflowWrap: "anywhere" }}>{row.name}</Typography>
               <Typography variant="caption" color="text.secondary">Patient ID · {row.id}</Typography>
@@ -133,9 +133,9 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     <Dialog open={canEdit && editOpen} onClose={closeEditDialog} fullWidth maxWidth="sm">
       <DialogTitle>Edit patient record</DialogTitle>
       <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
+        <Stack spacing={{xs:1,sm:2}} sx={{ pt: 1 }}>
           {updateMutation.isError && <Alert severity="error">{errorMessage(updateMutation.error)}</Alert>}
-          <Grid container spacing={1.5}>
+          <Grid container spacing={{xs:1,sm:1.5}}>
             <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required label="Patient ID" value={newPatient.id} InputProps={{ readOnly: true }} helperText="Generated automatically" /></Grid>
             <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required label="Full name" value={newPatient.name} onChange={(event) => setNewPatient((current) => ({ ...current, name: event.target.value }))} /></Grid>
             <Grid size={{ xs: 12, sm: 6 }}><FormControl fullWidth size="small"><InputLabel>Preferred language</InputLabel><Select label="Preferred language" value={newPatient.language} onChange={(event) => setNewPatient((current) => ({ ...current, language: event.target.value }))}><MenuItem value="ta">Tamil</MenuItem><MenuItem value="en">English</MenuItem><MenuItem value="ml">Malayalam</MenuItem><MenuItem value="te">Telugu</MenuItem></Select></FormControl></Grid>
@@ -147,8 +147,8 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={closeEditDialog} disabled={updateMutation.isPending}>Cancel</Button><Button variant="contained" onClick={savePatient} disabled={updateMutation.isPending || !newPatient.id.trim() || !newPatient.name.trim() || !newPatient.address.trim()}>Update patient</Button></DialogActions>
     </Dialog>
-    <Dialog open={Boolean(viewPatient)} onClose={() => setViewPatient(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>{viewPatient && <><DialogTitle>Patient profile · {viewPatient.name}</DialogTitle><DialogContent dividers><Stack spacing={2.5} sx={{ pt: 1 }}>
-      <Grid container spacing={1.5}>
+    <Dialog open={Boolean(viewPatient)} onClose={() => setViewPatient(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>{viewPatient && <><DialogTitle>Patient profile · {viewPatient.name}</DialogTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
+      <Grid container spacing={{xs:1,sm:1.5}}>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient ID</Typography><Typography>{viewPatient.id}</Typography></Grid>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient UHID</Typography><Typography>{viewPatient.patientUhid || "Not provided"}</Typography></Grid>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Branch</Typography><Typography>{viewPatient.branch || "Not provided"}</Typography></Grid>

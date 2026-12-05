@@ -199,7 +199,7 @@ export function MockSchedulesPage() {
   };
 
   return (
-    <Stack spacing={3}>
+    <Stack spacing={{xs:1,sm:3}}>
       <PageHeader eyebrow="DEVELOPMENT / TEST DATA" title="Mock Athulya schedules" description="Manage isolated schedule fixtures and verify integration behavior without changing live data." />
       <Alert severity="info">
         Mock schedules are isolated test data. New schedules default to <b>Mock Caregiver</b> and <b>Scheduled</b>. The schedule clock syncs with the server and database; the quick test uses +1 minute for check-in and +5 minutes for checkout. Use <b>Completed</b> when you want to import the schedule without placing outbound calls.
@@ -207,14 +207,14 @@ export function MockSchedulesPage() {
       {serverClock.data && <Typography variant="caption" color="text.secondary">Server clock synced · {formatAppDateTime(serverNow(serverClock.data))} {serverClock.data.timeZone} · server/database difference {Math.round(new Date(serverClock.data.databaseTime).getTime() - new Date(serverClock.data.serverTime).getTime())} ms</Typography>}
       {error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
       {quickScheduleCreated && <Alert severity="success" onClose={() => setQuickScheduleCreated(false)}>Mock Caregiver test schedule created. Check-in is set for about 1 minute from server time and check-out for about 5 minutes from server time.</Alert>}
-      <Grid container spacing={2}>
+      <Grid container spacing={{xs:1,sm:2}}>
         <Grid size={{ xs: 12, sm: 4 }}><MetricCard label="Mock schedules" value={String(metrics.total)} icon={<AddRoundedIcon />} /></Grid>
         <Grid size={{ xs: 12, sm: 4 }}><MetricCard label="With caregiver" value={String(metrics.assigned)} icon={<EditRoundedIcon />} /></Grid>
         <Grid size={{ xs: 12, sm: 4 }}><MetricCard label="Completed / safe" value={String(metrics.completed)} icon={<SyncRoundedIcon />} /></Grid>
       </Grid>
       <Card variant="outlined">
         <CardContent>
-          <Stack direction={{ xs: "column", sm: "row" }} alignItems={{ sm: "center" }} justifyContent="space-between" spacing={2}>
+          <Stack direction={{ xs: "column", sm: "row" }} alignItems={{ sm: "center" }} justifyContent="space-between" spacing={{xs:1,sm:2}}>
             <Box><Typography variant="h6" fontWeight={750}>Schedule fixtures</Typography><Typography variant="body2" color="text.secondary">Create, edit or remove the records returned by the mock Athulya API.</Typography></Box>
             <Stack direction="row" spacing={1}>
               <Button variant="outlined" startIcon={<RefreshRoundedIcon />} onClick={() => void refresh()}>Refresh</Button>
@@ -260,7 +260,7 @@ export function MockSchedulesPage() {
         <CardContent>
           <Typography variant="h6" fontWeight={750}>Run Athulya sync</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Choose the schedule date. The worker fetches the matching mock records and upserts them into attendance.</Typography>
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }}>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={{xs:1,sm:1.5}} alignItems={{ sm: "center" }}>
             <TextField label="Schedule date" type="date" size="small" value={date} onChange={(e) => setDate(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 190 }} />
             <Button variant="contained" startIcon={<SyncRoundedIcon />} disabled={syncMutation.isPending || running || !date} onClick={() => { setError(""); syncMutation.mutate(); }}>
               {running ? "Sync in progress…" : syncMutation.isPending ? "Starting…" : "Sync this date"}
@@ -272,7 +272,7 @@ export function MockSchedulesPage() {
               <Typography fontWeight={700}>Latest sync · {latestRun.status}</Typography>
               <Chip size="small" color={latestRun.status === "succeeded" ? "success" : latestRun.status === "failed" ? "error" : "info"} label={latestRun.status} />
             </Stack>
-            <Grid container spacing={2} sx={{ mt: 0.5 }}>
+            <Grid container spacing={{xs:1,sm:2}} sx={{ mt: 0.5 }}>
               <Grid size={{ xs: 6, sm: 3 }}><Typography variant="caption" color="text.secondary">Received</Typography><Typography variant="h6">{latestRun.recordsReceived}</Typography></Grid>
               <Grid size={{ xs: 6, sm: 3 }}><Typography variant="caption" color="text.secondary">Saved / updated</Typography><Typography variant="h6">{latestRun.recordsUpserted}</Typography></Grid>
               <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Started</Typography><Typography variant="body2">{formatAppDateTime(latestRun.startedAt)}</Typography></Grid>
@@ -312,11 +312,11 @@ export function MockSchedulesPage() {
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="md">
         <DialogTitle>{editing ? "Edit mock schedule" : "Add mock schedule"}</DialogTitle>
         <DialogContent>
-          <Grid container spacing={2} sx={{ pt: 1 }}>
+          <Grid container spacing={{xs:1,sm:2}} sx={{ pt: 1 }}>
             {!editing && <Grid size={12}>
               <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>Choose a caregiver template</Typography>
               <RadioGroup row value={caregiverTemplate} onChange={(event) => chooseCaregiverTemplate(event.target.value)}>
-                <Grid container spacing={1.25} sx={{ width: "100%" }}>
+                <Grid container spacing={{xs:1,sm:1.25}} sx={{ width: "100%" }}>
                   <Grid size={{ xs: 12, md: 4 }}><Card variant="outlined" sx={{ p: 1.25, height: "100%", borderColor: caregiverTemplate === "sam_jose" ? "primary.main" : "divider", bgcolor: caregiverTemplate === "sam_jose" ? "action.selected" : "background.paper" }}>
                     <FormControlLabel value="sam_jose" control={<Radio size="small" />} sx={{ m: 0, width: "100%", alignItems: "flex-start" }} label={<Box sx={{ pt: 0.5 }}><Stack direction="row" spacing={0.75} alignItems="center"><Typography variant="body2" fontWeight={700}>Sam Jose</Typography><Chip size="small" color="primary" label="Default" /></Stack><Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>Caregiver · +91 89394 79296</Typography></Box>} />
                   </Card></Grid>

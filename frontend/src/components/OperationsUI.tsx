@@ -34,7 +34,7 @@ export function PageHeader({ title, actions, titleActions, showOutboundOnly = fa
 // scroll region and footer rather than independently sized table cards.
 export const operationsListCardSx={display:"flex",flexDirection:"column",flex:"1 1 0",minHeight:0,minWidth:0,overflow:"hidden",borderRadius:{xs:1.25,sm:1}} as const;
 export const operationsListTableSx={flex:1,minHeight:0,overflow:"auto"} as const;
-export const operationsListMobileSx={p:1.25,flex:"1 1 0",minHeight:0,overflowY:"auto","& > *":{flexShrink:0}} as const;
+export const operationsListMobileSx={p:0.5,flex:"1 1 0",minHeight:0,overflowY:"auto","& > *":{flexShrink:0}} as const;
 export const operationsListPaginationSx={flexShrink:0,overflowX:"auto","& .MuiTablePagination-toolbar":{px:{xs:1,sm:2},minHeight:52},"& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":{fontSize:{xs:12,sm:14}}} as const;
 
 export function OperationsTable({ children, sx, ...props }: TableContainerProps) {
@@ -58,12 +58,12 @@ export function OperationsTable({ children, sx, ...props }: TableContainerProps)
 
 export function DirectoryMobileCard({ children }: { children: ReactNode }) {
   return <Card variant="outlined" sx={{ borderColor: "#e2e8f0", borderRadius: 1.5, bgcolor: "#fff", boxShadow: "0 2px 8px rgba(15, 23, 42, 0.045)", overflow: "hidden" }}>
-    <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>{children}</CardContent>
+    <CardContent sx={{ p: { xs: 0.75, sm: 2 }, "&:last-child": { pb: { xs: 0.75, sm: 2 } } }}>{children}</CardContent>
   </Card>;
 }
 
 export function DirectoryMobileField({ label, children }: { label: string; children: ReactNode }) {
-  return <Box sx={{ minWidth: 0, height: "100%", p: 1.15, border: "1px solid #edf1f5", borderRadius: 2, bgcolor: "#f8fafc" }}>
+  return <Box sx={{ minWidth: 0, height: "100%", p: { xs: 0.75, sm: 1.15 }, border: "1px solid #edf1f5", borderRadius: 2, bgcolor: "#f8fafc" }}>
     <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ display: "block", mb: 0.35, letterSpacing: ".025em" }}>{label}</Typography>
     <Typography component="div" variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{children || "—"}</Typography>
   </Box>;
@@ -71,7 +71,7 @@ export function DirectoryMobileField({ label, children }: { label: string; child
 
 export function MetricCard({ label, value, detail, icon, tint = "#e9efff", accent = "#1557c0", tag, onClick, compact = false }: { label: string; value: string; detail?: string; icon: ReactNode; tint?: string; accent?: string; tag?: string; onClick?: () => void; compact?: boolean }) {
   return <Card onClick={onClick} role={onClick ? "button" : undefined} tabIndex={onClick ? 0 : undefined} onKeyDown={onClick ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onClick(); } } : undefined} sx={{ height: "100%", minWidth: 0, cursor: onClick ? "pointer" : undefined, transition: "box-shadow .18s ease, transform .18s ease", "&:hover": onClick ? { transform: "translateY(-2px)", boxShadow: 4 } : undefined, "&:focus-visible": onClick ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 } : undefined }}>
-    <CardContent sx={{ p: compact ? { xs: 1.25, sm: 1.5 } : { xs: 1.75, sm: 2.25 }, minWidth: 0, "&:last-child": { pb: compact ? { xs: 1.25, sm: 1.5 } : undefined } }}>
+    <CardContent sx={{ p: compact ? { xs: 1, sm: 1.5 } : { xs: 1, sm: 2.25 }, minWidth: 0, "&:last-child": { pb: compact ? { xs: 1, sm: 1.5 } : undefined } }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}><Box sx={{ width: compact ? 30 : 38, height: compact ? 30 : 38, display: "grid", placeItems: "center", borderRadius: 2.5, bgcolor: tint, color: accent, "& .MuiSvgIcon-root": { fontSize: compact ? 18 : 24 } }}>{icon}</Box>{tag && <Chip size="small" label={tag} sx={{ height: 22, bgcolor: tint, color: accent, fontSize: 10, fontWeight: 700 }} />}</Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mt: compact ? 1 : 2, fontSize: compact ? 12 : undefined }}>{label}</Typography>
       <Typography sx={{ fontSize: compact ? 23 : 27, lineHeight: 1.15, fontWeight: 750, letterSpacing: "-.035em", mt: .25 }}>{value}</Typography>
@@ -117,7 +117,7 @@ export function StatusChip({ status, compact = false }: { status: string; compac
 }
 
 export function SectionCard({ title, subtitle, action, children }: { title: string; subtitle?: string; action?: ReactNode; children: ReactNode }) {
-  return <Card sx={{ height: "100%", minWidth: 0 }}><CardContent sx={{ p: { xs: 2, sm: 2.75 }, minWidth: 0 }}><Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems="flex-start" spacing={1.5} sx={{ mb: 2.25, minWidth: 0 }}><Box sx={{ minWidth: 0, flex: 1 }}><Typography variant="h6" sx={{ fontSize: 17 }}>{title}</Typography>{subtitle && <Typography variant="body2" color="text.secondary" sx={{ mt: .4 }}>{subtitle}</Typography>}</Box>{action}</Stack>{children}</CardContent></Card>;
+  return <Card sx={{ height: "100%", minWidth: 0 }}><CardContent sx={{ p: { xs: 1, sm: 2.75 }, minWidth: 0 }}><Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems="flex-start" spacing={{xs:1,sm:1.5}} sx={{ mb: { xs: 1, sm: 2.25 }, minWidth: 0 }}><Box sx={{ minWidth: 0, flex: 1 }}><Typography variant="h6" sx={{ fontSize: 17 }}>{title}</Typography>{subtitle && <Typography variant="body2" color="text.secondary" sx={{ mt: .4 }}>{subtitle}</Typography>}</Box>{action}</Stack>{children}</CardContent></Card>;
 }
 
 
@@ -151,7 +151,7 @@ export function SearchFilterBar({
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const open = Boolean(anchorEl);
   return <>
-    <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25} alignItems={{ xs: "stretch", sm: "center" }} sx={{ p: { xs: 1.5, sm: 2 }, borderBottom: "1px solid #e8edf3", minWidth: 0 }}>
+    <Stack direction={{ xs: "column", sm: "row" }} spacing={{xs:1,sm:1.25}} alignItems={{ xs: "stretch", sm: "center" }} sx={{ p: { xs: 0.75, sm: 2 }, borderBottom: "1px solid #e8edf3", minWidth: 0 }}>
       <TextField
         fullWidth
         size="small"
@@ -184,9 +184,9 @@ export function SearchFilterBar({
       onClose={() => setAnchorEl(null)}
       anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
       transformOrigin={{ vertical: "top", horizontal: "right" }}
-      PaperProps={{ sx: { width: "min(360px, calc(100vw - 32px))", p: 2 } }}
+      PaperProps={{ sx: { width: "min(360px, calc(100vw - 16px))", p: { xs: 1, sm: 2 } } }}
     >
-      <Stack spacing={1.5}>
+      <Stack spacing={{xs:1,sm:1.5}}>
         <Stack direction="row" justifyContent="space-between" alignItems="center">
           <Typography variant="subtitle2" fontWeight={750}>Filter records</Typography>
           {onClearFilters && <Button size="small" onClick={onClearFilters} disabled={!activeFilters}>Clear all</Button>}
