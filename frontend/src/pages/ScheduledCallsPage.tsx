@@ -17,30 +17,46 @@ function todayInIndia() {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+function formatCallTime(date: Date, includeDate = false) {
+  return new Intl.DateTimeFormat("en-IN", {
+    ...(includeDate ? { day: "numeric", month: "short" } : {}),
+    hour: "numeric", minute: "2-digit", hour12: true, timeZone: ZONE,
+  }).formatToParts(date).map(part => part.type === "dayPeriod" ? part.value.toUpperCase() : part.value).join("");
+}
+
 function timeLabel(value: string | null | undefined) {
   if (!value) return "—";
   if (/[T ]/.test(value)) {
     const date = new Date(value);
-    if (!Number.isNaN(date.getTime())) return new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", timeZone: ZONE }).format(date);
+    if (!Number.isNaN(date.getTime())) return formatCallTime(date);
   }
   const match = value.match(/^(\d{1,2}):(\d{2})/);
   if (!match) return value;
   const hour = Number(match[1]);
   const minute = Number(match[2]);
   if (hour > 23 || minute > 59) return value;
-  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour >= 12 ? "pm" : "am"}`;
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour >= 12 ? "PM" : "AM"}`;
 }
 
 function fullDateTime(value: string | null | undefined) {
   if (!value) return "No queued run";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: ZONE }).format(date);
+  return formatCallTime(date, true);
 }
 
 function dateLabel(value: string) {
   const date = new Date(`${value}T12:00:00+05:30`);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: ZONE }).format(date);
+}
+
+function dutyDateLabel(value: string) {
+  const today = todayInIndia();
+  if (value === today) return "Today";
+  if (value === shiftCallDate(today, -1)) return "Yesterday";
+  if (value === shiftCallDate(today, 1)) return "Tomorrow";
+  const date = new Date(value + "T12:00:00+05:30");
+  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: ZONE }).format(date);
 }
 
 function queueStatus(item: ScheduledAthulyaCallItem | undefined, schedule: AthulyaSchedule) {
@@ -211,7 +227,7 @@ export function ScheduledCallsPage() {
   ]} />;
   const patientCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk || "—"}</Typography></>;
   const caregiverCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.caregiverName}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.caregiverId ? "Staff ID · " + row.caregiverId : "—"}</Typography></>;
-  const dutyCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.dutyTime}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.dutyDate === todayInIndia() ? "Today · " : ""}{dateLabel(row.dutyDate)}</Typography></>;
+  const dutyCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.dutyTime}</Typography><Typography variant="caption" color="text.secondary" display="block">{dutyDateLabel(row.dutyDate)}</Typography></>;
   const statusCell = (row: Row) => <><StatusChip status={row.queueStatus} />{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}{row.queueStatus === "needs attention" && row.systemItem?.latestAttemptStatus ? " · " + row.systemItem.latestAttemptStatus.replaceAll(/[_-]/g, " ") : ""}</Typography> : null}</>;
   const nextCell = (row: Row) => row.systemItem?.queueRunAt && row.queueStatus === "queued" ? <><Typography variant="body2" fontWeight={650}>{timeLabel(row.systemItem.queueRunAt)}</Typography><Typography variant="caption" color="text.secondary" display="block">{dateLabel(appDateKey(row.systemItem.queueRunAt))}</Typography></> : <Typography variant="body2">{row.callTime}</Typography>;
   const emptyMessage = rows.length ? "No call items match these filters." : "No calls are scheduled for " + dateText + ".";
