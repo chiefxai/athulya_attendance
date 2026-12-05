@@ -469,7 +469,7 @@ class PostgresRepository {
     finally { client.release(); }
   }
 
-  async listAthulyaSchedules(organizationId, { fromDate, toDate, limit = 500, careManagerExternalId = null } = {}) {
+  async listAthulyaSchedules(organizationId, { fromDate, toDate, limit = 500, offset = 0, careManagerExternalId = null } = {}) {
     const timezone = process.env.APP_TIMEZONE || "Asia/Kolkata";
     const { rows } = await this.pool.query(`
       SELECT s.*,COALESCE(jsonb_agg(jsonb_build_object('id',c.athulya_caregiver_id,'name',c.caregiver_name,'phone',c.caregiver_phone,'status',c.caregiver_schedule_status)) FILTER (WHERE c.id IS NOT NULL),'[]'::jsonb) AS caregivers
@@ -482,9 +482,9 @@ class PostgresRepository {
           END >= $2::date)
         AND ($3::date IS NULL OR s.schedule_date <= $3::date)
         AND ($5::text IS NULL OR s.care_manager_external_id=$5)
-      GROUP BY s.id ORDER BY s.schedule_date,s.start_time LIMIT $4
+      GROUP BY s.id ORDER BY s.schedule_date,s.start_time,s.id LIMIT $4 OFFSET $7
     `,
-      [organizationId, fromDate || null, toDate || null, Math.min(Math.max(Number(limit) || 500,1),5000), careManagerExternalId || null, timezone],
+      [organizationId, fromDate || null, toDate || null, Math.min(Math.max(Number(limit) || 500,1),5000), careManagerExternalId || null, timezone, Math.max(0, Math.trunc(Number(offset) || 0))],
     );
     return rows.map((row) => ({ id: row.id, athulyaScheduleId: row.athulya_schedule_id, athulyaSchedulePk: row.athulya_schedule_pk,
       patient: { id: row.patient_external_id, uhid: row.patient_uhid, name: row.patient_name }, careManager: { id: row.care_manager_external_id, name: row.care_manager_name, phone: row.care_manager_phone },

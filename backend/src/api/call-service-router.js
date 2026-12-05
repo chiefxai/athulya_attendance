@@ -593,7 +593,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
   });
 
   router.get("/integrations/athulya/schedules", async (req, res) => {
-    try { res.json(await repository.listAthulyaSchedules(org(req), { fromDate: req.query.fromDate, toDate: req.query.toDate, limit: req.query.limit, careManagerExternalId: careManagerScope(req) })); }
+    try { res.json(await repository.listAthulyaSchedules(org(req), { fromDate: req.query.fromDate, toDate: req.query.toDate, limit: req.query.limit, offset: req.query.offset, careManagerExternalId: careManagerScope(req) })); }
     catch (error) { fail(res, error); }
   });
 
