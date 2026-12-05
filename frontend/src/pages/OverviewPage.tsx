@@ -2,7 +2,9 @@ import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidg
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
-import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, Stack, TablePagination, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip, LinearProgress, Stack, TablePagination, TextField, Typography } from "@mui/material";
+import SummarizeOutlinedIcon from "@mui/icons-material/SummarizeOutlined";
+import { DashboardReportDialog } from "../components/DashboardReportDialog";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
 import { DashboardCustomizeDialog } from "../components/DashboardCustomizeDialog";
 import { defaultDashboardPreferences, loadDashboardPreferences, normalizeDashboardPreferences, dashboardStorageKey, widgetVisible, widgetSize, sectionVisible, type DashboardPreferences } from "../utils/dashboardPreferences";
@@ -49,6 +51,7 @@ async function fetchDashboardData(fromDate:string,toDate:string) {
 export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
  const [preferences,setPreferences]=useState<DashboardPreferences>(()=>{try{return isAdmin?loadDashboardPreferences(userId,window.localStorage):defaultDashboardPreferences();}catch{return defaultDashboardPreferences();}});
  const [customize,setCustomize]=useState(false);
+ const [reportOpen,setReportOpen]=useState(false);
  const savePreferences=(value:DashboardPreferences)=>{const next=normalizeDashboardPreferences(value);try{window.localStorage.setItem(dashboardStorageKey(userId),JSON.stringify(next));}catch{return false;}setPreferences(next);setDrilldown(null);return true;};
   const [dashboardDate,setDashboardDate] = useState(()=>appDateKey(new Date()));
   const [drilldown,setDrilldown] = useState<{title:string; duties:Duty[]; stageDetails?: {scheduleId:string;caregiver:string;confirmed:boolean;stage:string}[]} | null>(null);
@@ -77,7 +80,7 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
   const attention=model.selected.filter(row=>row.category==="attention");
   const dateText=formatAppDate(dashboardDate+"T12:00:00+05:30");
   return <Stack spacing={2}>
-    <PageHeader title="Dashboard" actions={<Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">{isAdmin&&<Button size="small" startIcon={<TuneRoundedIcon/>} onClick={()=>setCustomize(true)}>Customize</Button>}<TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={event=>selectDate(event.target.value)} InputLabelProps={{shrink:true}} inputProps={{max:today}} sx={{width:{xs:145,sm:175}}}/><Button size="small" onClick={()=>selectDate(today)} disabled={dashboardDate===today}>Today</Button></Stack>}/>
+    <PageHeader title="Dashboard" titleActions={<Tooltip title="Generate report"><IconButton size="small" aria-label="Generate report" onClick={()=>setReportOpen(true)}><SummarizeOutlinedIcon fontSize="small"/></IconButton></Tooltip>} actions={<Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">{isAdmin&&<Button size="small" startIcon={<TuneRoundedIcon/>} onClick={()=>setCustomize(true)}>Customize</Button>}<TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={event=>selectDate(event.target.value)} InputLabelProps={{shrink:true}} inputProps={{max:today}} sx={{width:{xs:145,sm:175}}}/><Button size="small" onClick={()=>selectDate(today)} disabled={dashboardDate===today}>Today</Button></Stack>}/>
     {needsAttendance && query.isError && <Alert severity="error" action={<Button color="inherit" onClick={()=>void query.refetch()}>Retry</Button>}>Could not load complete dashboard data.</Alert>}
     {needsAttendance && query.isLoading && <LinearProgress/>}
     {needsAttendance && dashboardDate!==today && <Typography variant="caption" color="text.secondary">Showing duties scheduled for {dateText} using their latest recorded status, not a historical snapshot.</Typography>}
@@ -119,6 +122,7 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
  {id==="performance"&&<PerformanceAnalyticsDashboard date={dashboardDate} isToday={dashboardDate===today} model={model} ready={ready} onOpenDuties={open} preferences={preferences}/>}
  </Box>)}
  {isAdmin&&!preferences.order.some(id=>sectionVisible(preferences,id))&&<Alert severity="info" action={<Button color="inherit" onClick={()=>setCustomize(true)}>Customize</Button>}>All dashboard widgets are hidden.</Alert>}
+ {reportOpen&&<DashboardReportDialog initialDate={dashboardDate} today={today} now={now} onClose={()=>setReportOpen(false)}/>}
  {isAdmin&&customize&&<DashboardCustomizeDialog value={preferences} onClose={()=>setCustomize(false)} onSave={savePreferences}/>}
     <Dialog open={Boolean(drilldown)} onClose={()=>setDrilldown(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
       <DialogTitle>{drilldown?.title}</DialogTitle><DialogContent dividers>

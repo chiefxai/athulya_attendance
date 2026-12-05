@@ -61,5 +61,5 @@ export function buildAttendanceDashboard(schedules: AthulyaSchedule[], records: 
       }
     }
   }
-  return { selected, trend, progress, confirmations };
+  return { duties, selected, trend, progress, confirmations };
 }
