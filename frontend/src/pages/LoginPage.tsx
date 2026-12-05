@@ -22,6 +22,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: WebUser) => void 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError("");
+    setShowPassword(false);
     setBusy(true);
     try {
       const result = await signIn(identifier.trim(), password);
@@ -64,6 +65,8 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: WebUser) => void 
                         aria-label={showPassword ? "Hide password" : "Show password"}
                         aria-pressed={showPassword}
                         edge="end"
+                        type="button"
+                        onMouseDown={(event) => event.preventDefault()}
                         onClick={() => setShowPassword((visible) => !visible)}
                       >
                         {showPassword ? <VisibilityOffRoundedIcon /> : <VisibilityRoundedIcon />}
