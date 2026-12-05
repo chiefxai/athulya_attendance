@@ -9,6 +9,7 @@ import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import EventBusyRoundedIcon from "@mui/icons-material/EventBusyRounded";
 import { fetchAttendance, fetchAthulyaSchedules, fetchServerClock, serverNow, type AttendanceRecord, type AthulyaSchedule } from "../api/client";
+import { IntegrationMonitoringDashboard } from "../components/IntegrationMonitoringDashboard";
 import { CallOperationsDashboard } from "../components/CallOperationsDashboard";
 import { AttendanceTrendChart } from "../components/BusinessCharts";
 import { PageHeader, SectionCard, StatusChip, directoryProfileDialogSx, directoryProfilePaperSx } from "../components/OperationsUI";
@@ -98,6 +99,7 @@ export function OverviewPage({isAdmin}:{isAdmin:boolean}) {
       <Stack divider={<Box sx={{borderBottom:"1px solid",borderColor:"divider"}}/>}>{ready&&attention.slice(0,5).map(row=><Stack key={row.schedule.id} direction={{xs:"column",sm:"row"}} spacing={1} alignItems={{sm:"center"}} sx={{py:1}}><Box sx={{flex:1,minWidth:0}}><Typography variant="body2" fontWeight={700}>{row.schedule.patient.name||"—"}</Typography><Typography variant="caption" color="text.secondary">{row.schedule.caregivers.map(c=>c.name||c.id).join(", ")||"No caregiver assigned"} · {row.schedule.athulyaScheduleId}</Typography></Box><StatusChip status={row.status}/><Button size="small" onClick={()=>open("Duty details",[row])}>Details</Button></Stack>)}</Stack>
     </SectionCard>
     {isAdmin && <CallOperationsDashboard date={dashboardDate} isToday={dashboardDate===today}/>}
+    {isAdmin && <IntegrationMonitoringDashboard date={dashboardDate} isToday={dashboardDate===today}/>}
     <Dialog open={Boolean(drilldown)} onClose={()=>setDrilldown(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
       <DialogTitle>{drilldown?.title}</DialogTitle><DialogContent dividers>
         {!drilldown?.duties.length&&<Typography color="text.secondary">No matching duties.</Typography>}

@@ -599,6 +599,42 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
 
   // Operational analytics include organization-wide queue state and shared
   // provider capacity. Keep these admin-only, like Scheduled Calls.
+  router.get("/dashboard/integration-monitoring/live", async (req,res) => {
+    if (!requireAdmin(req,res)) return;
+    try {
+      const id=org(req);
+      const [activity,athulya,mock,calling]=await Promise.all([
+        repository.getIntegrationActivity(id),repository.getAthulyaIntegration(id),
+        repository.getMockPlatformServerSettings(id),getEffectiveCallingSettings(id)
+      ]);
+      const {providerConfigured}=require("../infrastructure/database/integration-monitoring");
+      res.set("Cache-Control","private, no-store").json({
+        ...activity,
+        athulya:{enabled:Boolean(athulya.enabled),keyConfigured:Boolean(athulya.encryptedApiKey),autoSyncEnabled:Boolean(athulya.autoSyncEnabled),
+          mockEnabled:Boolean(mock.enabled),lastSuccessfulSync:athulya.lastSuccessfulScheduleSync||null},
+        provider:{...activity.provider,configured:providerConfigured(calling)}
+      });
+    } catch(error){fail(res,error);}
+  });
+  router.get("/dashboard/integration-monitoring/delivery", async (req,res) => {
+    if (!requireAdmin(req,res)) return;
+    try {
+      const {parseIntegrationQuery}=require("../infrastructure/database/integration-monitoring");
+      const options=parseIntegrationQuery(req.query);
+      if(!options)return res.status(400).json({error:"Invalid integration monitoring date or filter."});
+      res.set("Cache-Control","private, no-store").json(await repository.getIntegrationDelivery(org(req),{...options,timeZone:process.env.APP_TIMEZONE||"Asia/Kolkata"}));
+    } catch(error){fail(res,error);}
+  });
+  router.get("/dashboard/integration-monitoring/delivery/records", async (req,res) => {
+    if (!requireAdmin(req,res)) return;
+    try {
+      const {parseIntegrationQuery}=require("../infrastructure/database/integration-monitoring");
+      const options=parseIntegrationQuery(req.query);
+      if(!options)return res.status(400).json({error:"Invalid integration monitoring date or filter."});
+      res.set("Cache-Control","private, no-store").json(await repository.listIntegrationDelivery(org(req),{...options,timeZone:process.env.APP_TIMEZONE||"Asia/Kolkata"}));
+    } catch(error){fail(res,error);}
+  });
+
   router.get("/dashboard/call-analytics", async (req,res) => {
     if (!requireAdmin(req,res)) return;
     try {

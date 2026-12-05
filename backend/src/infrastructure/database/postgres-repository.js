@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const callAnalytics = require("./call-analytics");
+const integrationMonitoring = require("./integration-monitoring");
 const { retryCountForStage } = require("../../domain/attendance/retry-policy");
 
 function json(value) { return typeof value === "string" ? JSON.parse(value) : value; }
@@ -1203,6 +1204,9 @@ class PostgresRepository {
     );
     return Number(rows[0]?.total || 0);
   }
+  async getIntegrationDelivery(organizationId, options) { return integrationMonitoring.getIntegrationDelivery(this.pool, organizationId, options); }
+  async listIntegrationDelivery(organizationId, options) { return integrationMonitoring.listIntegrationDelivery(this.pool, organizationId, options); }
+  async getIntegrationActivity(organizationId) { return integrationMonitoring.getIntegrationActivity(this.pool, organizationId); }
   async getCallAnalytics(organizationId, options) { return callAnalytics.getCallAnalytics(this.pool, organizationId, options); }
   async listCallAnalytics(organizationId, options) { return callAnalytics.listCallAnalytics(this.pool, organizationId, options); }
   async getLiveCallQueue(organizationId) { return callAnalytics.getLiveCallQueue(this.pool, organizationId); }

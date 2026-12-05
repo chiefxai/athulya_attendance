@@ -654,6 +654,27 @@ export async function resetCallingSettings() {
   return response.data;
 }
 
+export type IntegrationDeliveryStatus="pending"|"processing"|"synced"|"failed"|"retry_scheduled"|"awaiting_api_specification";
+export type IntegrationDeliverySummary=Record<IntegrationDeliveryStatus|"total",number>;
+export interface IntegrationMonitorLive {
+  athulya:{enabled:boolean;keyConfigured:boolean;autoSyncEnabled:boolean;mockEnabled:boolean;lastSuccessfulSync:string|null};
+  syncRuns:{id:string;status:"running"|"succeeded"|"failed";startedAt:string;completedAt:string|null;recordsReceived:number;recordsUpserted:number;syncSource:string|null;syncScope:string|null}[];
+  provider:{configured:boolean;lastRecordedStatus:string|null;placementFailures24h:number;needsReconciliation:number};
+  delivery:{lastSuccessfulDelivery:string|null;failedBacklog:number;retryBacklog:number};
+}
+export interface IntegrationDeliveryRecord {
+  id:string;eventType:string;eventAt:string;status:IntegrationDeliveryStatus;attemptCount:number;responseCode:number|null;nextAttemptAt:string|null;updatedAt:string;scheduleId:string|null;patientName:string|null;caregiverId:string|null;
+}
+export async function fetchIntegrationMonitorLive() {
+ return (await api.get<IntegrationMonitorLive>("/dashboard/integration-monitoring/live")).data;
+}
+export async function fetchIntegrationDelivery(date:string) {
+ return (await api.get<IntegrationDeliverySummary>("/dashboard/integration-monitoring/delivery",{params:{date}})).data;
+}
+export async function fetchIntegrationDeliveryRecords(params:{date:string;status:IntegrationDeliveryStatus|"all";page:number;limit:number}) {
+ return (await api.get<{items:IntegrationDeliveryRecord[];total:number}>("/dashboard/integration-monitoring/delivery/records",{params})).data;
+}
+
 export type CallAnalyticsOutcome = "all" | "answered" | "no_answer" | "failed" | "other" | "duration";
 export interface CallAnalytics {
   summary: {total:number;answered:number;no_answer:number;failed:number;other:number;duration_samples:number;average_duration:number|null};
