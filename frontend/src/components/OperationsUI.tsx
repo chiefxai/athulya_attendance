@@ -123,6 +123,9 @@ export function SearchFilterBar({
   onClearFilters,
   resultCount,
   resultLabel = "results",
+  showResultCount = true,
+  filterSummary,
+  showDone = false,
 }: {
   search: string;
   onSearchChange: (value: string) => void;
@@ -133,6 +136,9 @@ export function SearchFilterBar({
   onClearFilters?: () => void;
   resultCount: number;
   resultLabel?: string;
+  showResultCount?: boolean;
+  filterSummary?: string;
+  showDone?: boolean;
 }) {
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const open = Boolean(anchorEl);
@@ -159,9 +165,9 @@ export function SearchFilterBar({
           aria-expanded={open}
           sx={{ whiteSpace: "nowrap" }}
         >
-          Filters
+          Filters{filterSummary ? ` · ${filterSummary}` : ""}
         </Button>
-        <Chip size="small" label={resultCount + " " + resultLabel} variant="outlined" />
+        {showResultCount && <Chip size="small" label={resultCount + " " + resultLabel} variant="outlined" />}
       </Stack>
     </Stack>
     <Popover
@@ -178,6 +184,7 @@ export function SearchFilterBar({
           {onClearFilters && <Button size="small" onClick={onClearFilters} disabled={!activeFilters}>Clear all</Button>}
         </Stack>
         {filters}
+        {showDone && <Button variant="contained" size="small" fullWidth onClick={() => setAnchorEl(null)}>Done</Button>}
       </Stack>
     </Popover>
   </>;
