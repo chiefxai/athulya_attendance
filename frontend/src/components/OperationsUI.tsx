@@ -1,9 +1,11 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Alert, Box, Button, Card, CardContent, Chip, InputAdornment, Popover, Stack, TableContainer, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, CardContent, Chip, IconButton, InputAdornment, Menu, MenuItem, Popover, Stack, TableContainer, TextField, Typography } from "@mui/material";
 import type { TableContainerProps } from "@mui/material/TableContainer";
 import FilterListRoundedIcon from "@mui/icons-material/FilterListRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import MoreVertRoundedIcon from "@mui/icons-material/MoreVertRounded";
+import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 
 export function DemoDataNotice({ children = "Illustrative preview data — live feeds will appear when the backend list and analytics APIs are connected." }: { children?: string }) {
   return <Alert severity="info" icon={false} sx={{ py: 0, border: "1px solid #dbe6ff", bgcolor: "#f2f6ff", color: "#49618a", "& .MuiAlert-message": { py: 0.85, fontSize: 12 } }}>{children}</Alert>;
@@ -55,7 +57,7 @@ export function DirectoryMobileCard({ children }: { children: ReactNode }) {
 export function DirectoryMobileField({ label, children }: { label: string; children: ReactNode }) {
   return <Box sx={{ minWidth: 0, height: "100%", p: 1.15, border: "1px solid #edf1f5", borderRadius: 2, bgcolor: "#f8fafc" }}>
     <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ display: "block", mb: 0.35, letterSpacing: ".025em" }}>{label}</Typography>
-    <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{children || "—"}</Typography>
+    <Typography component="div" variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{children || "—"}</Typography>
   </Box>;
 }
 
@@ -179,3 +181,28 @@ export function SearchFilterBar({
     </Popover>
   </>;
 }
+
+export type DirectoryAction = { label: string; onClick: () => void; disabled?: boolean; danger?: boolean };
+
+export function DirectoryActions({ actions, name }: { actions: DirectoryAction[]; name: string }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return <>
+    <IconButton size="small" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={Boolean(anchor)} onClick={(event) => setAnchor(event.currentTarget)}><MoreVertRoundedIcon /></IconButton>
+    <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
+      {actions.map((action) => <MenuItem key={action.label} disabled={action.disabled} sx={{ color: action.danger ? "error.main" : undefined }} onClick={() => { setAnchor(null); action.onClick(); }}>{action.label}</MenuItem>)}
+    </Menu>
+  </>;
+}
+
+export function directoryDialNumber(phone?: string | null) {
+  const dial = String(phone || "").trim().replace(/[\s().-]/g, "");
+  return /^\+?\d{7,15}$/.test(dial) ? dial : "";
+}
+
+export function DirectoryPhone({ phone, masked }: { phone?: string | null; masked?: string | null }) {
+  const dial = directoryDialNumber(phone);
+  return dial ? <Button component="a" href={`tel:${dial}`} size="small" startIcon={<PhoneRoundedIcon />} sx={{ textTransform: "none", px: 0, whiteSpace: "nowrap" }}>{phone}</Button> : <>{masked || "—"}</>;
+}
+
+export const directoryProfileDialogSx = { "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } };
+export const directoryProfilePaperSx = { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0 };

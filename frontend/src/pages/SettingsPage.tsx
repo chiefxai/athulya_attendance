@@ -91,14 +91,14 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
     save.mutate(form);
   };
 
-  return <Stack spacing={1.5} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: 360, minWidth: 0 }}>
+  return <Stack spacing={1.5} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: 360, minWidth: 0, overflow: "hidden", boxSizing: "border-box" }}>
     <PageHeader title="Settings" actions={<Tabs value={section} onChange={(_, value: "calling" | "api" | "athulya") => navigate(`/settings/${value}`)} aria-label="Settings sections" variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
       <Tab value="calling" label="Call Settings" />
       <Tab value="api" label="API Configuration" />
       <Tab value="athulya" label="Athulya Integration" />
     </Tabs>} />
     {section === "calling" ? <>
-      <Stack spacing={1.5} sx={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", pr: 0.5, "& .MuiInputBase-root": { fontSize: 14 } }}>
+      <Stack spacing={1.5} sx={{ flex: "1 1 0", minHeight: 0, minWidth: 0, overflowY: "auto", overflowX: "hidden", overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}>
         {settings.isLoading && <Box sx={{ display: "flex", justifyContent: "center", py: 5 }}><CircularProgress /></Box>}
         {settings.isError && <Alert severity="error">Could not load calling settings: {settingError(settings.error)}</Alert>}
         {settings.data && <Stack component="form" id="calling-settings-form" onSubmit={submit} spacing={1.5}>
@@ -190,8 +190,8 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
 <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="flex-end">            <Button variant="outlined" startIcon={reset.isPending ? <CircularProgress size={16} /> : <RestartAltRoundedIcon />} disabled={reset.isPending || save.isPending} onClick={() => { if (window.confirm("Reset all calling overrides to environment defaults?")) reset.mutate(); }}>Reset to .env defaults</Button>
             <Button type="submit" form="calling-settings-form" variant="contained" startIcon={save.isPending ? <CircularProgress size={16} color="inherit" /> : <SaveRoundedIcon />} disabled={save.isPending || reset.isPending}>Save settings</Button>
 </Stack></Stack>}
-    </> : section === "api" ? <Stack spacing={1.5} sx={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", pr: 0.5, "& .MuiInputBase-root": { fontSize: 14 } }}><ApiAccessPage section="settings" /></Stack> : <>
-      <Stack spacing={1.5} sx={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", pr: 0.5, "& .MuiInputBase-root": { fontSize: 14 } }}>
+    </> : section === "api" ? <Stack spacing={1.5} sx={{ flex: "1 1 0", minHeight: 0, minWidth: 0, overflowY: "auto", overflowX: "hidden", overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}><ApiAccessPage section="settings" /></Stack> : <>
+      <Stack spacing={1.5} sx={{ flex: "1 1 0", minHeight: 0, minWidth: 0, overflowY: "auto", overflowX: "hidden", overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}>
               <Card><CardContent><Stack spacing={2}>
         <Typography variant="h6">Connection mode</Typography>
         <Typography variant="body2" color="text.secondary">When enabled, schedule imports and attendance submissions use the mock Athulya server. When disabled, they use the live Athulya URL and credentials saved below. Mock submissions clear when the mock service restarts.</Typography>
@@ -214,7 +214,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
 
         {integration.isLoading && <CircularProgress size={24} />}
         {integration.isError && <Alert severity="error">Could not load Athulya settings: {settingError(integration.error)}</Alert>}
-        {integration.data && <Stack component="form" id="athulya-settings-form" spacing={1.5} onSubmit={(event) => { event.preventDefault(); saveIntegration.mutate(integrationForm); }}>
+        {integration.data && <Stack component="form" id="athulya-settings-form" spacing={1.5} sx={{ flexShrink: 0, minWidth: 0 }} onSubmit={(event) => { event.preventDefault(); saveIntegration.mutate(integrationForm); }}>
           <Card variant="outlined" sx={{ boxShadow: "none" }}><CardContent sx={{ p: { xs: 1.5, sm: 2 }, "&:last-child": { pb: { xs: 1.5, sm: 2 } } }}><Stack spacing={1.75}><Typography variant="subtitle1" fontWeight={750}>Live connection</Typography>        <TextField label="Integration name" value={integrationForm.integrationName} onChange={(event) => setIntegrationForm({ ...integrationForm, integrationName: event.target.value })} />
         <TextField label="API Base URL" value={integrationForm.apiBaseUrl} onChange={(event) => setIntegrationForm({ ...integrationForm, apiBaseUrl: event.target.value })} helperText="Saved live URL; ignored while mock testing is enabled. The schedule endpoint is appended automatically." />
         <TextField label="API key" type="password" value={integrationForm.apiKey} onChange={(event) => setIntegrationForm({ ...integrationForm, apiKey: event.target.value })} placeholder={integration.data.keyConfigured ? integration.data.apiKeyMasked : "Enter Athulya API key"} helperText={integration.data.keyConfigured ? "A key is saved. Leave blank to keep it, or enter a new key to rotate it." : "Not configured"} />
@@ -232,7 +232,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
         </Stack>}
               <Card><CardContent><Stack spacing={1.5}>
         <Box><Typography variant="h6">Manually import schedules</Typography><Typography variant="body2" color="text.secondary">Choose a service date and import schedules now. The active route shown above determines whether this uses the mock server or live Athulya.</Typography></Box>
-        <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems={{ md: "center" }}>
+        <Stack direction={{ xs: "column", lg: "row" }} spacing={1.5} alignItems={{ lg: "center" }}>
           <TextField type="date" size="small" label="Service date" value={manualSyncDate} onChange={(event) => setManualSyncDate(event.target.value)} InputLabelProps={{ shrink: true }} inputProps={{ required: true }} sx={{ minWidth: { md: 190 } }} />
           <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel id="manual-sync-scope-label">Import scope</InputLabel><Select labelId="manual-sync-scope-label" label="Import scope" value={manualSyncScope} onChange={(event) => { setManualSyncScope(event.target.value as SyncScope); setManualSyncScopeId(""); }}><MenuItem value="all">Everyone</MenuItem><MenuItem value="branch">One branch</MenuItem><MenuItem value="care_manager">One care manager</MenuItem></Select></FormControl>
           {manualSyncScope !== "all" && <TextField size="small" label={manualSyncScope === "branch" ? "Branch ID" : "Care Manager ID"} value={manualSyncScopeId} onChange={(event) => setManualSyncScopeId(event.target.value)} />}
