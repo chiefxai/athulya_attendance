@@ -1,121 +1,106 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
-import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Grid, Stack, TextField, Typography } from "@mui/material";
-import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
-import GroupRoundedIcon from "@mui/icons-material/GroupRounded";
-import HowToRegRoundedIcon from "@mui/icons-material/HowToRegRounded";
-import CrisisAlertRoundedIcon from "@mui/icons-material/CrisisAlertRounded";
-import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
-import { fetchAttendance, type AttendanceRecord } from "../api/client";
-import { AttendanceStatusChart, AttendanceTrendChart, LanguageOutcomeChart, RetryVolumeChart, type AttendanceChartStatus } from "../components/BusinessCharts";
-import { MetricCard, PageHeader, SectionCard, StatusChip } from "../components/OperationsUI";
-import { ReportsPage } from "./ReportsPage";
-import { APP_TIME_ZONE, appDateKey, formatAppDate, formatAppDateTime } from "../utils/dateTime";
+import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress, Stack, TextField, Typography } from "@mui/material";
+import CalendarMonthRoundedIcon from "@mui/icons-material/CalendarMonthRounded";
+import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
+import PendingActionsRoundedIcon from "@mui/icons-material/PendingActionsRounded";
+import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
+import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
+import EventBusyRoundedIcon from "@mui/icons-material/EventBusyRounded";
+import { fetchAttendance, fetchAthulyaSchedules, fetchServerClock, serverNow, type AttendanceRecord, type AthulyaSchedule } from "../api/client";
+import { AttendanceTrendChart } from "../components/BusinessCharts";
+import { PageHeader, SectionCard, StatusChip, directoryProfileDialogSx, directoryProfilePaperSx } from "../components/OperationsUI";
+import { appDateKey, formatAppDate } from "../utils/dateTime";
+import { buildAttendanceDashboard, dutyCategories, dutyLabels, shiftDashboardDate, type DutyCategory } from "../utils/dashboardAttendance";
 
-type DashboardStatus = AttendanceChartStatus;
-const dashboardStatuses: DashboardStatus[] = ["pending", "checkin", "checkout", "processing", "delayed"];
-const metricValue = (value: number) => value.toLocaleString();
+type Duty = ReturnType<typeof buildAttendanceDashboard>["selected"][number];
+const colors: Record<DutyCategory,string> = { upcoming:"#b8751a", in_progress:"#356bd1", completed:"#19866a", attention:"#c44747", closed:"#758194" };
+const icons = { upcoming:AccessTimeRoundedIcon, in_progress:PendingActionsRoundedIcon, completed:TaskAltRoundedIcon, attention:ErrorOutlineRoundedIcon, closed:EventBusyRoundedIcon };
 
-function shiftDateKey(dateKey: string, days: number) {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, day + days, 12)).toISOString().slice(0, 10);
-}
-
-function getDashboardStatus(row: AttendanceRecord): DashboardStatus {
-  const stages = [row.checkIn.status, row.checkOut.status];
-  if (stages.some((status) => status === "calling" || status === "processing")) return "processing";
-  if (stages.some((status) => ["follow_up", "not_answered", "missed", "review"].includes(status))) return "delayed";
-  if (row.checkIn.status === "confirmed" && row.checkOut.status === "confirmed") return "checkout";
-  if (row.checkIn.status === "confirmed") return "checkin";
-  return "pending";
-}
-
-function buildDashboardCharts(records: AttendanceRecord[], selectedDate: string) {
-  const [year, month, day] = selectedDate.split("-").map(Number);
-  const trend = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(Date.UTC(year, month - 1, day - (6 - index), 12));
-    const key = date.toISOString().slice(0, 10);
-    const label = new Intl.DateTimeFormat("en-IN", { weekday: "short", timeZone: APP_TIME_ZONE }).format(date);
-    return { key, label, checkIns: 0, checkOuts: 0 };
-  });
-  const byDay = new Map(trend.map((point) => [point.key, point]));
-  const selectedRecords = records.filter((record) => appDateKey(record.scheduledStartAt) === selectedDate);
-  const counts: Record<DashboardStatus, number> = { pending: 0, checkin: 0, checkout: 0, processing: 0, delayed: 0 };
-  const byLanguage = new Map<string, Record<DashboardStatus, number>>();
-  const retryBuckets = [{ label: "0", value: 0 }, { label: "1", value: 0 }, { label: "2", value: 0 }, { label: "3+", value: 0 }];
-
-  records.forEach((record) => {
-    if (record.checkIn.reportedAt) {
-      const point = byDay.get(appDateKey(record.checkIn.reportedAt));
-      if (point) point.checkIns += 1;
-    }
-    if (record.checkOut.reportedAt) {
-      const point = byDay.get(appDateKey(record.checkOut.reportedAt));
-      if (point) point.checkOuts += 1;
-    }
-  });
-  selectedRecords.forEach((record) => {
-    const status = getDashboardStatus(record);
-    counts[status] += 1;
-    const language = record.language?.trim() || "Unknown";
-    const languageCounts = byLanguage.get(language) || { pending: 0, checkin: 0, checkout: 0, processing: 0, delayed: 0 };
-    languageCounts[status] += 1;
-    byLanguage.set(language, languageCounts);
-    retryBuckets[Math.min(record.callAttemptCount, 3)].value += 1;
-  });
-  const languageRows = [...byLanguage.entries()]
-    .map(([label, values]) => ({ label, values }))
-    .sort((left, right) => Object.values(right.values).reduce((sum, value) => sum + value, 0) - Object.values(left.values).reduce((sum, value) => sum + value, 0))
-    .slice(0, 5);
-  return { trend, statusSlices: dashboardStatuses.map((status) => ({ status, value: counts[status] })), retryBuckets, languageRows };
+async function fetchDashboardData(fromDate:string,toDate:string) {
+  const schedules: AthulyaSchedule[] = [], records: AttendanceRecord[] = [];
+  await Promise.all([
+    (async () => {
+      for (let offset=0;;offset+=500) {
+        const batch = await fetchAthulyaSchedules({fromDate:shiftDashboardDate(fromDate,-1),toDate,limit:500,offset});
+        schedules.push(...batch);
+        if(batch.length<500) break;
+      }
+    })(),
+    (async () => {
+      for (let offset=0;;offset+=500) {
+        const batch = await fetchAttendance({fromDate:shiftDashboardDate(fromDate,-1),toDate,dateMode:"overlap",limit:500,offset});
+        records.push(...batch);
+        if(batch.length<500) break;
+      }
+    })(),
+  ]);
+  return { schedules:[...new Map(schedules.map(row=>[row.id,row])).values()], records:[...new Map(records.map(row=>[row.sessionId,row])).values()] };
 }
 
 export function OverviewPage() {
-  const [drilldown, setDrilldown] = useState<{ title: string; records: AttendanceRecord[] } | null>(null);
-  const [dashboardDate, setDashboardDate] = useState(() => appDateKey(new Date()));
-  const todayKey = appDateKey(new Date());
-  const chartStartDate = shiftDateKey(dashboardDate, -6);
-  const attendanceQuery = useQuery({
-    queryKey: ["attendance", "dashboard", chartStartDate, dashboardDate],
-    queryFn: () => fetchAttendance({ fromDate: chartStartDate, toDate: dashboardDate, limit: 500 }),
-    refetchInterval: dashboardDate === todayKey ? 15_000 : false,
-  });
-  const records = attendanceQuery.data || [];
-  const dashboardRecords = records.filter((record) => appDateKey(record.scheduledStartAt) === dashboardDate);
-  const charts = useMemo(() => buildDashboardCharts(records, dashboardDate), [records, dashboardDate]);
-  const openRecords = (title: string, predicate: (record: AttendanceRecord) => boolean, source = dashboardRecords) => setDrilldown({ title, records: source.filter(predicate) });
-  const checkInsForDate = dashboardRecords.filter((record) => record.checkIn.status === "confirmed").length;
-  const checkOutsForDate = dashboardRecords.filter((record) => record.checkOut.status === "confirmed").length;
-  const exceptionsForDate = dashboardRecords.filter((record) => getDashboardStatus(record) === "delayed").length;
-  const statusLabel = (status: DashboardStatus) => status === "checkin" ? "Check-in" : status === "checkout" ? "Check-out" : status[0].toUpperCase() + status.slice(1);
-  const filterStatus = (status: DashboardStatus) => openRecords(`${statusLabel(status)} sessions`, (record) => getDashboardStatus(record) === status);
-  const metrics = [
-    { label: "Scheduled", value: attendanceQuery.isLoading || attendanceQuery.isError ? "—" : metricValue(dashboardRecords.length), detail: `Assignments on ${formatAppDate(`${dashboardDate}T12:00:00+05:30`, { day: "numeric", month: "short", year: "numeric" })}`, icon: <GroupRoundedIcon />, onClick: () => openRecords("Scheduled sessions", () => true) },
-    { label: "Confirmed check-ins", value: attendanceQuery.isLoading || attendanceQuery.isError ? "—" : metricValue(checkInsForDate), detail: "Attendance arrivals recorded", icon: <HowToRegRoundedIcon />, tint: "#e5f5ee", accent: "#178264", onClick: () => openRecords("Confirmed check-ins", (record) => record.checkIn.status === "confirmed") },
-    { label: "Confirmed check-outs", value: attendanceQuery.isLoading || attendanceQuery.isError ? "—" : metricValue(checkOutsForDate), detail: "Duty completions recorded", icon: <LogoutRoundedIcon />, tint: "#edf2ff", accent: "#4267b2", onClick: () => openRecords("Confirmed check-outs", (record) => record.checkOut.status === "confirmed") },
-    { label: "Exceptions", value: attendanceQuery.isLoading || attendanceQuery.isError ? "—" : metricValue(exceptionsForDate), detail: "No-answer or review required", icon: <CrisisAlertRoundedIcon />, tint: "#fff0ed", accent: "#c44747", onClick: () => filterStatus("delayed") },
-  ];
-
-  return <Stack spacing={2.5}>
-    <PageHeader title="Attendance dashboard" actions={<><TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={(event) => setDashboardDate(event.target.value)} InputLabelProps={{ shrink: true }} inputProps={{ max: todayKey }} /><Button component={RouterLink} to="/attendance" variant="contained" endIcon={<ArrowForwardRoundedIcon />}>Open attendance</Button></>} />
-
-    {attendanceQuery.isError && <Alert severity="error">Could not load attendance data for the selected date. Check backend availability and authenticated organization access.</Alert>}
-    <Grid container spacing={1.75}>{metrics.map((metric) => <Grid key={metric.label} size={{ xs: 12, sm: 6, md: 3 }}><MetricCard {...metric} /></Grid>)}</Grid>
-    {records.length >= 500 && <Typography variant="caption" color="text.secondary">Insights show up to 500 sessions across the selected date and prior six days.</Typography>}
-    <Grid container spacing={2}>
-      <Grid size={{ xs: 12, xl: 7 }}><SectionCard title="Check-in and check-out trend" subtitle="Seven days ending on the selected date. Select a day to view its attendance records."><AttendanceTrendChart points={charts.trend} onSelectDay={(key) => openRecords(`Attendance on ${key}`, (record) => [record.checkIn.reportedAt, record.checkOut.reportedAt].some((time) => time && appDateKey(time) === key), records)} /></SectionCard></Grid>
-      <Grid size={{ xs: 12, xl: 5 }}><SectionCard title="Attendance status" subtitle="Status distribution for the selected date."><AttendanceStatusChart slices={charts.statusSlices} onSelectStatus={filterStatus} /></SectionCard></Grid>
+  const [dashboardDate,setDashboardDate] = useState(()=>appDateKey(new Date()));
+  const [drilldown,setDrilldown] = useState<{title:string; duties:Duty[]; stageDetails?: {scheduleId:string;caregiver:string;confirmed:boolean;stage:string}[]} | null>(null);
+  const clock = useQuery({queryKey:["server-clock"],queryFn:fetchServerClock,refetchInterval:30_000});
+  const now = clock.data ? serverNow(clock.data).getTime() : Date.now();
+  const today = appDateKey(new Date(now));
+  const start = shiftDashboardDate(dashboardDate,-6);
+  const query = useQuery({queryKey:["attendance","dashboard-v2",start,dashboardDate],queryFn:()=>fetchDashboardData(start,dashboardDate),refetchInterval:dashboardDate===today?30_000:false});
+  const model = useMemo(()=>buildAttendanceDashboard(query.data?.schedules||[],query.data?.records||[],dashboardDate,now),[query.data,dashboardDate,now]);
+  const ready = query.isSuccess;
+  const selectDate = (value:string)=>{setDashboardDate(value||today);setDrilldown(null);};
+  const open = (title:string,duties:Duty[])=>{if(ready)setDrilldown({title,duties});};
+  const openStages = (key:string, stage?:"checkIn"|"checkOut")=>{
+    if(!ready)return;
+    const items=model.confirmations.filter(item=>item.key===key && (stage?item.stage===stage:item.confirmed));
+    setDrilldown({title:stage ? (stage==="checkIn"?"Check-in":"Check-out")+" attendance" : "Confirmed attendance · "+key,duties:[...new Map(items.map(item=>[item.duty.schedule.id,item.duty])).values()],stageDetails:items.map(item=>({scheduleId:item.duty.schedule.id,caregiver:item.caregiver,confirmed:item.confirmed,stage:item.stage==="checkIn"?"Check-in":"Check-out"}))});
+  };
+  const categories = dutyCategories.map(key=>({key,label:dutyLabels[key],count:model.selected.filter(row=>row.category===key).length,color:colors[key],Icon:icons[key]}));
+  const metrics=[{key:"all",label:"Total Duties",count:model.selected.length,color:"#356bd1",Icon:CalendarMonthRoundedIcon},...categories];
+  const attention=model.selected.filter(row=>row.category==="attention");
+  const dateText=formatAppDate(dashboardDate+"T12:00:00+05:30");
+  return <Stack spacing={2}>
+    <PageHeader title="Dashboard" actions={<Stack direction="row" spacing={1} alignItems="center"><TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={event=>selectDate(event.target.value)} InputLabelProps={{shrink:true}} inputProps={{max:today}} sx={{width:190}}/><Button size="small" onClick={()=>selectDate(today)} disabled={dashboardDate===today}>Today</Button></Stack>}/>
+    {query.isError && <Alert severity="error" action={<Button color="inherit" onClick={()=>void query.refetch()}>Retry</Button>}>Could not load complete dashboard data.</Alert>}
+    {query.isFetching && <LinearProgress/>}
+    {dashboardDate!==today && <Typography variant="caption" color="text.secondary">Showing duties scheduled for {dateText} using their latest recorded status, not a historical snapshot.</Typography>}
+    <Box sx={{display:"grid",gridTemplateColumns:{xs:"repeat(2,minmax(0,1fr))",sm:"repeat(3,minmax(0,1fr))",xl:"repeat(6,minmax(0,1fr))"},gap:1.25}}>
+      {metrics.map(({key,label,count,color,Icon})=><Card key={key} component="button" disabled={!ready} onClick={()=>open(label,model.selected.filter(row=>key==="all"||row.category===key))} sx={{textAlign:"left",p:1.5,border:"1px solid",borderColor:"divider",borderRadius:1.5,boxShadow:"none",minWidth:0,cursor:ready?"pointer":"default","&:hover":{borderColor:color},"&:focus-visible":{outline:"2px solid",outlineColor:color}}}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}><Typography variant="caption" color="text.secondary" fontWeight={650}>{label}</Typography><Icon sx={{color,fontSize:20}}/></Stack>
+        <Typography sx={{fontSize:26,fontWeight:750,lineHeight:1.2,mt:1}}>{ready?count.toLocaleString():"—"}</Typography>
+      </Card>)}
+    </Box>
+    <Grid container spacing={1.5}>
+      {(["checkIn","checkOut"] as const).map(stage=>{
+        const item=model.progress[stage], percent=item.total?Math.round(100*item.confirmed/item.total):0;
+        return <Grid key={stage} size={{xs:12,sm:6}}><Card component="button" disabled={!ready} onClick={()=>openStages(dashboardDate,stage)} sx={{display:"block",width:"100%",textAlign:"left",p:2,border:"1px solid",borderColor:"divider",borderRadius:1.5,boxShadow:"none",cursor:ready?"pointer":"default"}}>
+          <Typography variant="subtitle2" fontWeight={700}>{stage==="checkIn"?"Check-in":"Check-out"} confirmation</Typography>
+          <Stack direction="row" alignItems="baseline" justifyContent="space-between" sx={{my:1}}><Typography variant="h5" fontWeight={750}>{ready&&item.total?percent+"%":"—"}</Typography><Typography variant="body2" color="text.secondary">{ready?item.confirmed+" / "+item.total:"—"} caregiver stages</Typography></Stack>
+          <LinearProgress variant="determinate" value={ready?percent:0} color="success" sx={{height:7,borderRadius:1}}/>
+          <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>{ready?item.total-item.confirmed+" not yet confirmed":"Loading attendance"}</Typography>
+        </Card></Grid>;
+      })}
     </Grid>
-    <Grid container spacing={2}>
-      <Grid size={{ xs: 12, md: 5 }}><SectionCard title="Call attempts per session" subtitle={`Attendance sessions scheduled through ${dashboardDate}`}><RetryVolumeChart buckets={charts.retryBuckets} onSelectBucket={(bucket) => openRecords(`${bucket} call attempts`, (record) => bucket === "3+" ? record.callAttemptCount >= 3 : record.callAttemptCount === Number(bucket))} /></SectionCard></Grid>
-      <Grid size={{ xs: 12, md: 7 }}><SectionCard title="Attendance by language" subtitle="Status mix for the most common calling languages."><LanguageOutcomeChart rows={charts.languageRows} onSelectLanguageStatus={(language, status) => openRecords(`${language} · ${statusLabel(status)}`, (record) => (record.language?.trim() || "Unknown") === language && getDashboardStatus(record) === status)} /></SectionCard></Grid>
+    <Grid container spacing={1.5}>
+      <Grid size={{xs:12,lg:7}}><SectionCard title="Attendance trend" subtitle="Confirmed caregiver stages by scheduled date · last seven days">{ready?<AttendanceTrendChart points={model.trend} onSelectDay={key=>openStages(key)}/>:<Typography color="text.secondary" sx={{py:6}}>Attendance data unavailable</Typography>}</SectionCard></Grid>
+      <Grid size={{xs:12,lg:5}}><SectionCard title="Duty status" subtitle="One status per imported duty">
+        <Stack direction={{xs:"column",sm:"row"}} alignItems="center" spacing={2} sx={{minHeight:220}}>
+          <Box sx={{width:160,height:160,flexShrink:0,borderRadius:"50%",background:ready&&model.selected.length?"conic-gradient("+categories.map((category,index)=>{const before=categories.slice(0,index).reduce((sum,c)=>sum+c.count,0)/model.selected.length*100;return category.color+" "+before+"% "+(before+category.count/model.selected.length*100)+"%";}).join(",")+")":"#e8edf3",display:"grid",placeItems:"center"}}><Box sx={{bgcolor:"background.paper",width:120,height:120,borderRadius:"50%",display:"grid",placeContent:"center",textAlign:"center"}}><Typography variant="h5" fontWeight={750}>{ready?model.selected.length:"—"}</Typography><Typography variant="caption" color="text.secondary">Total duties</Typography></Box></Box>
+          <Stack spacing={.75} sx={{flex:1,width:"100%"}}>{categories.map(item=><Button key={item.key} color="inherit" disabled={!ready} onClick={()=>open(item.label,model.selected.filter(row=>row.category===item.key))} sx={{justifyContent:"flex-start",textTransform:"none",px:0.5}}><Box sx={{width:9,height:9,bgcolor:item.color,mr:1,borderRadius:"2px"}}/><Typography variant="body2" sx={{flex:1,textAlign:"left"}}>{item.label}</Typography><Typography variant="body2" fontWeight={700}>{ready?item.count:"—"}</Typography></Button>)}</Stack>
+        </Stack>
+      </SectionCard></Grid>
     </Grid>
-    <ReportsPage />
-    <Dialog open={Boolean(drilldown)} onClose={() => setDrilldown(null)} fullWidth maxWidth="md"><DialogTitle>{drilldown?.title}</DialogTitle><DialogContent dividers>
-      {!drilldown?.records.length ? <Typography color="text.secondary" sx={{ py: 2 }}>No sessions match this selection.</Typography> : <Stack divider={<Box sx={{ borderBottom: "1px solid #edf0f4" }} />}>{drilldown.records.map((record) => <Stack key={record.sessionId} direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ sm: "center" }} justifyContent="space-between" sx={{ py: 1.2 }}>
-        <Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={700}>{record.employee.name} · {record.assignmentId}</Typography><Typography variant="caption" color="text.secondary">{record.patient.name} · {formatAppDateTime(record.scheduledStartAt)}</Typography></Box><StatusChip status={getDashboardStatus(record)} />
-      </Stack>)}</Stack>}
-    </DialogContent><DialogActions><Button onClick={() => setDrilldown(null)}>Close</Button><Button component={RouterLink} to="/attendance" onClick={() => setDrilldown(null)}>Open attendance</Button></DialogActions></Dialog>
+    <SectionCard title="Requires attention" subtitle="Duties with delayed, retry, escalation or unresolved attendance" action={<Button size="small" disabled={!ready} onClick={()=>open("Requires attention",attention)}>View all</Button>}>
+      {ready&&!attention.length&&<Typography variant="body2" color="text.secondary" sx={{py:2}}>No duties require attention.</Typography>}
+      {!ready&&<Typography variant="body2" color="text.secondary" sx={{py:2}}>Attendance data unavailable.</Typography>}
+      <Stack divider={<Box sx={{borderBottom:"1px solid",borderColor:"divider"}}/>}>{ready&&attention.slice(0,5).map(row=><Stack key={row.schedule.id} direction={{xs:"column",sm:"row"}} spacing={1} alignItems={{sm:"center"}} sx={{py:1}}><Box sx={{flex:1,minWidth:0}}><Typography variant="body2" fontWeight={700}>{row.schedule.patient.name||"—"}</Typography><Typography variant="caption" color="text.secondary">{row.schedule.caregivers.map(c=>c.name||c.id).join(", ")||"No caregiver assigned"} · {row.schedule.athulyaScheduleId}</Typography></Box><StatusChip status={row.status}/><Button size="small" onClick={()=>open("Duty details",[row])}>Details</Button></Stack>)}</Stack>
+    </SectionCard>
+    <Dialog open={Boolean(drilldown)} onClose={()=>setDrilldown(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
+      <DialogTitle>{drilldown?.title}</DialogTitle><DialogContent dividers>
+        {!drilldown?.duties.length&&<Typography color="text.secondary">No matching duties.</Typography>}
+        <Stack spacing={1}>{drilldown?.duties.map(row=><Card key={row.schedule.id} variant="outlined" sx={{p:1.5,boxShadow:"none"}}><Stack direction="row" justifyContent="space-between" spacing={1}><Box><Typography variant="body2" fontWeight={700}>{row.schedule.patient.name||"—"}</Typography><Typography variant="caption" color="text.secondary">{row.schedule.athulyaScheduleId} · {row.schedule.service}</Typography></Box><StatusChip status={row.status}/></Stack><Typography variant="body2" sx={{mt:1}}>{row.schedule.caregivers.map(c=>c.name||c.id).join(", ")||"No caregiver assigned"}</Typography>{drilldown.stageDetails?.filter(item=>item.scheduleId===row.schedule.id).map((item,index)=><Typography key={index} variant="caption" display="block">{item.caregiver} · {item.stage} · {item.confirmed?"Confirmed":"Not confirmed"}</Typography>)}</Card>)}</Stack>
+      </DialogContent><DialogActions><Button onClick={()=>setDrilldown(null)}>Close</Button><Button component={RouterLink} to="/attendance" onClick={()=>setDrilldown(null)}>Open attendance</Button></DialogActions>
+    </Dialog>
   </Stack>;
 }

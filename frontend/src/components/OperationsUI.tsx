@@ -1,3 +1,4 @@
+import { attendanceClosureLabel } from "../utils/attendanceDuty";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Alert, Box, Button, Card, CardContent, Chip, IconButton, InputAdornment, Menu, MenuItem, Popover, Stack, TableContainer, TextField, Typography } from "@mui/material";
@@ -216,20 +217,7 @@ export const directoryProfileDialogSx = { "& .MuiDialog-container": { justifyCon
 export const directoryProfilePaperSx = { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0 };
 
 /** Distinguish source closure from verified attendance, including legacy audit rows. */
-export function attendanceClosureLabel(record: { sessionStatus?: string; closure?: { eventType: string; sourceStatus: string | null; closedAt: string } | null }, externalStatus?: string | null) {
-  if (record.sessionStatus !== "cancelled") return null;
-  const event = record.closure?.eventType;
-  const source = String(record.closure?.sourceStatus || "").trim().toLowerCase();
-  if (event === "attendance.care_manager_cancelled") return "manually cancelled";
-  if (event === "attendance.athulya_schedule_replaced") return "schedule replaced";
-  if (event === "attendance.athulya_schedule_completed" || ["completed", "complete"].includes(source)) return "completed in Athulya";
-  if (event === "attendance.athulya_schedule_cancelled") {
-    if (["cancelled", "canceled"].includes(source)) return "cancelled in Athulya";
-    if (!source && ["completed", "complete"].includes(String(externalStatus || "").trim().toLowerCase())) return "completed in Athulya";
-    return "cancelled in Athulya";
-  }
-  return "cancelled";
-}
+export { attendanceClosureLabel } from "../utils/attendanceDuty";
 
 export function attendanceClosureReason(record: { sessionStatus?: string; closure?: { eventType: string; sourceStatus: string | null; closedAt: string } | null }, externalStatus?: string | null) {
   const label = attendanceClosureLabel(record, externalStatus);

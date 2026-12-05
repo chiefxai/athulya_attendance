@@ -14,6 +14,7 @@ import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchAthulyaSyncRuns, fetchCallingSettings, fetchServerClock, fetchSessionArtifacts, serverNow, startAthulyaSync, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
 import { PageHeader, StatusChip, OperationsTable, SearchFilterBar, attendanceClosureLabel, attendanceClosureReason } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
+import { dutyBounds, scheduledInstant, matchingAttendance, unifiedAttendanceStatus, caregiverMatchesAttendance, type AttendanceStatus } from "../utils/attendanceDuty";
 
 type ScheduleSortKey = "check_in" | "check_out" | "status" | "patient" | "caregivers" | "service";
 type ScheduleSort = `${ScheduleSortKey}_${"ascending" | "descending"}`;
@@ -28,15 +29,6 @@ function shiftDate(date: string, days: number) {
   const instant = new Date(date + "T12:00:00Z");
   instant.setUTCDate(instant.getUTCDate() + days);
   return instant.toISOString().slice(0, 10);
-}
-
-function dutyBounds(schedule: AthulyaSchedule) {
-  const start = scheduledInstant(schedule.date, schedule.startTime);
-  let end = scheduledInstant(schedule.date, schedule.endTime);
-  if (start && end && end.getTime() <= start.getTime() && schedule.endTime && !/^\d{4}-\d{2}-\d{2}[T ]/.test(schedule.endTime.trim())) {
-    end = new Date(end.getTime() + 86_400_000);
-  }
-  return { start, end };
 }
 
 function scheduleDateLabel(value: string | null | undefined, referenceDate: string) {
@@ -92,102 +84,9 @@ function serviceDateBounds(date: string) {
   return { fromDate: start.toISOString(), toDate: end.toISOString() };
 }
 
-function scheduledInstant(dateValue: string | null | undefined, timeValue: string | null | undefined) {
-  if (!dateValue || !timeValue) return null;
-  const dateText = String(dateValue).slice(0, 10);
-  const rawTime = String(timeValue).trim();
-  if (/\d{4}-\d{2}-\d{2}T/.test(rawTime)) {
-    const parsed = new Date(rawTime);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
-  }
-  const match = rawTime.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText) || !match) return null;
-  let hour = Number(match[1]);
-  const minute = Number(match[2]);
-  const second = Number(match[3] || 0);
-  const meridiem = String(match[4] || "").toUpperCase();
-  if (minute > 59 || second > 59) return null;
-  if (meridiem) {
-    if (hour < 1 || hour > 12) return null;
-    hour = (hour % 12) + (meridiem === "PM" ? 12 : 0);
-  } else if (hour > 23) return null;
-  const time = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:${String(second).padStart(2, "0")}`;
-  const parsed = new Date(`${dateText}T${time}+05:30`);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
-type AttendanceStatus = "upcoming" | "in_progress" | "delayed" | "retry" | "escalated" | "unresolved" | "retry_scheduled" | "attention_required" | "completed" | "cancelled" | "completed in Athulya" | "cancelled in Athulya" | "manually cancelled" | "schedule replaced";
-
-function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRecord[], now: number): AttendanceStatus {
-  const externalStatus = String(schedule.status || "").trim().toLowerCase().replaceAll(/[\s_-]/g, "");
-  const allCaregiversCovered = schedule.caregivers.every(caregiver => records.some(record => caregiverMatchesAttendance(record, caregiver)));
-  if (records.length && allCaregiversCovered && records.every((record) => record.checkIn.status === "confirmed" && record.checkOut.status === "confirmed")) return "completed";
-  if (records.length && records.every((record) => record.sessionStatus === "cancelled")) {
-    const reasons = records.map((record) => attendanceClosureLabel(record, schedule.status));
-    return reasons.every((reason) => reason === reasons[0]) ? reasons[0] || "cancelled" : "cancelled";
-  }
-  if (["cancelled", "canceled"].includes(externalStatus)) return "cancelled in Athulya";
-  if (!records.length && ["completed", "complete"].includes(externalStatus)) return "completed in Athulya";
-
-  const { start: checkInDue, end: checkOutDue } = dutyBounds(schedule);
-  if (!records.length) {
-    if (checkInDue && now < checkInDue.getTime()) return "upcoming";
-    if (checkOutDue && now > checkOutDue.getTime()) return "attention_required";
-    return checkInDue ? "delayed" : "upcoming";
-  }
-
-  const stages = records.flatMap((record) => [
-    { status: record.checkIn.status },
-    { status: record.checkOut.status },
-  ]);
-  if (!allCaregiversCovered && checkInDue && now >= checkInDue.getTime()) return "attention_required";
-  if (allCaregiversCovered && stages.every(({ status }) => status === "confirmed")) return "completed";
-  if (stages.some(({ status }) => status === "unresolved")) return "unresolved";
-  if (stages.some(({ status }) => status === "escalated")) return "escalated";
-  if (stages.some(({ status }) => status === "retry")) return "retry";
-  if (records.some((record) => record.sessionStatus === "exception")
-    || stages.some(({ status }) => ["not_answered", "missed", "review"].includes(status))) {
-    return "attention_required";
-  }
-  if (records.some((record) =>
-    (record.checkIn.status === "follow_up" && record.stageReasons.checkIn === "not_answered")
-    || (record.checkOut.status === "follow_up" && record.stageReasons.checkOut === "not_answered")
-  )) return "retry_scheduled";
-
-  if (records.some((record) =>
-    (record.checkIn.status === "follow_up" && record.stageReasons.checkIn === "employee_requested_callback")
-    || (record.checkOut.status === "follow_up" && record.stageReasons.checkOut === "employee_requested_callback")
-  )) return "delayed";
-
-  if (records.some(record => record.sessionStatus !== "cancelled" && ((record.checkIn.status === "scheduled" && new Date(record.scheduledStartAt).getTime() <= now) || (record.checkOut.status === "scheduled" && new Date(record.scheduledEndAt).getTime() <= now)))) return "attention_required";
-  if (stages.some(({ status }) => ["calling", "processing", "confirmed", "follow_up"].includes(status))
-    || records.some((record) => record.checkInAttemptCount > 0 || record.checkOutAttemptCount > 0)) return "in_progress";
-
-  if (checkOutDue && now > checkOutDue.getTime()) return "attention_required";
-  if (checkInDue && now >= checkInDue.getTime()) return "delayed";
-  return "upcoming";
-}
-
-function matchingAttendance(schedule: AthulyaSchedule, records: AttendanceRecord[]) {
-  const ids = new Set([schedule.athulyaScheduleId, schedule.athulyaSchedulePk].filter(Boolean));
-  const scheduledStart = scheduledInstant(schedule.date, schedule.startTime)?.getTime();
-  return records.filter((record) => ids.has(record.assignmentId)
-    && (scheduledStart == null || new Date(record.scheduledStartAt).getTime() === scheduledStart));
-}
-
 function scheduleSubmissionEvents(schedule: AthulyaSchedule, submissions: AthulyaAttendanceSubmission[]) {
   const ids = new Set([schedule.athulyaScheduleId, schedule.athulyaSchedulePk].filter(Boolean));
   return submissions.filter((event) => event.scheduleId && ids.has(event.scheduleId));
-}
-
-function unifiedAttendanceStatus(schedule: AthulyaSchedule, records: AttendanceRecord[], now: number) {
-  const currentTasks = new Map<string, AttendanceRecord>();
-  for (const record of records) {
-    const key = record.employee.id || record.sessionId;
-    const current = currentTasks.get(key);
-    if (!current || new Date(record.updatedAt).getTime() >= new Date(current.updatedAt).getTime()) currentTasks.set(key, record);
-  }
-  return scheduleStatus(schedule, [...currentTasks.values()], now);
 }
 
 type DutyFilter = "all" | "upcoming" | "in_progress" | "attention" | "completed" | "completed in Athulya" | "cancelled";
@@ -310,15 +209,6 @@ function dateTimeLabel(value: string | null | undefined) {
   return new Intl.DateTimeFormat("en-IN", {
     day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata",
   }).format(date);
-}
-
-function caregiverMatchesAttendance(record: AttendanceRecord, caregiver: AthulyaSchedule["caregivers"][number]) {
-  const caregiverId = String(caregiver.id || "").trim().toLowerCase();
-  const employeeId = String(record.employee.id || "").trim().toLowerCase();
-  if (caregiverId && employeeId) return caregiverId === employeeId;
-  const caregiverName = String(caregiver.name || "").trim().toLowerCase();
-  const employeeName = String(record.employee.name || "").trim().toLowerCase();
-  return Boolean(caregiverName && employeeName && caregiverName === employeeName);
 }
 
 function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleDate, referenceDate = scheduleDate, scheduledTime, emptyLabel, canAssessCall, retryLimit, now, compact = false, onReviewClick }: { records: AttendanceRecord[]; caregivers: AthulyaSchedule["caregivers"]; externalStatus?: string; stage: "checkIn" | "checkOut"; scheduleDate: string | null; referenceDate?: string | null; scheduledTime: string | null | undefined; emptyLabel: string; canAssessCall: boolean; retryLimit?: number; now: number; compact?: boolean; onReviewClick?: (sessionId: string, stage: "check_in" | "check_out") => void }) {
