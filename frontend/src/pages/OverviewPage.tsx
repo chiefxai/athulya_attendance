@@ -2,6 +2,9 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress, Stack, TextField, Typography } from "@mui/material";
+import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
+import { DashboardCustomizeDialog } from "../components/DashboardCustomizeDialog";
+import { defaultDashboardPreferences, loadDashboardPreferences, normalizeDashboardPreferences, dashboardStorageKey, widgetVisible, widgetSize, sectionVisible, type DashboardPreferences } from "../utils/dashboardPreferences";
 import CalendarMonthRoundedIcon from "@mui/icons-material/CalendarMonthRounded";
 import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
 import PendingActionsRoundedIcon from "@mui/icons-material/PendingActionsRounded";
@@ -42,7 +45,10 @@ async function fetchDashboardData(fromDate:string,toDate:string) {
   return { schedules:[...new Map(schedules.map(row=>[row.id,row])).values()], records:[...new Map(records.map(row=>[row.sessionId,row])).values()] };
 }
 
-export function OverviewPage({isAdmin}:{isAdmin:boolean}) {
+export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
+ const [preferences,setPreferences]=useState<DashboardPreferences>(()=>{try{return isAdmin?loadDashboardPreferences(userId,window.localStorage):defaultDashboardPreferences();}catch{return defaultDashboardPreferences();}});
+ const [customize,setCustomize]=useState(false);
+ const savePreferences=(value:DashboardPreferences)=>{const next=normalizeDashboardPreferences(value);try{window.localStorage.setItem(dashboardStorageKey(userId),JSON.stringify(next));}catch{return false;}setPreferences(next);setDrilldown(null);return true;};
   const [dashboardDate,setDashboardDate] = useState(()=>appDateKey(new Date()));
   const [drilldown,setDrilldown] = useState<{title:string; duties:Duty[]; stageDetails?: {scheduleId:string;caregiver:string;confirmed:boolean;stage:string}[]} | null>(null);
   const clock = useQuery({queryKey:["server-clock"],queryFn:fetchServerClock,refetchInterval:30_000});
@@ -64,17 +70,19 @@ export function OverviewPage({isAdmin}:{isAdmin:boolean}) {
   const attention=model.selected.filter(row=>row.category==="attention");
   const dateText=formatAppDate(dashboardDate+"T12:00:00+05:30");
   return <Stack spacing={2}>
-    <PageHeader title="Dashboard" actions={<Stack direction="row" spacing={1} alignItems="center"><TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={event=>selectDate(event.target.value)} InputLabelProps={{shrink:true}} inputProps={{max:today}} sx={{width:190}}/><Button size="small" onClick={()=>selectDate(today)} disabled={dashboardDate===today}>Today</Button></Stack>}/>
+    <PageHeader title="Dashboard" actions={<Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">{isAdmin&&<Button size="small" startIcon={<TuneRoundedIcon/>} onClick={()=>setCustomize(true)}>Customize</Button>}<TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={event=>selectDate(event.target.value)} InputLabelProps={{shrink:true}} inputProps={{max:today}} sx={{width:190}}/><Button size="small" onClick={()=>selectDate(today)} disabled={dashboardDate===today}>Today</Button></Stack>}/>
     {query.isError && <Alert severity="error" action={<Button color="inherit" onClick={()=>void query.refetch()}>Retry</Button>}>Could not load complete dashboard data.</Alert>}
     {query.isFetching && <LinearProgress/>}
     {dashboardDate!==today && <Typography variant="caption" color="text.secondary">Showing duties scheduled for {dateText} using their latest recorded status, not a historical snapshot.</Typography>}
-    <Box sx={{display:"grid",gridTemplateColumns:{xs:"repeat(2,minmax(0,1fr))",sm:"repeat(3,minmax(0,1fr))",xl:"repeat(6,minmax(0,1fr))"},gap:1.25}}>
+    {preferences.order.filter(id=>(isAdmin||id==="attendance")&&sectionVisible(preferences,id)).map(id=><Box key={id} sx={{minWidth:0}}>
+ {id==="attendance"&&<Stack spacing={1.5}><Typography variant="h6" fontWeight={750}>Attendance Overview</Typography>
+ {widgetVisible(preferences,"duty-kpis")&&<Box sx={{display:"grid",gridTemplateColumns:{xs:"repeat(2,minmax(0,1fr))",sm:"repeat(3,minmax(0,1fr))",xl:"repeat(6,minmax(0,1fr))"},gap:1.25}}>
       {metrics.map(({key,label,count,color,Icon})=><Card key={key} component="button" disabled={!ready} onClick={()=>open(label,model.selected.filter(row=>key==="all"||row.category===key))} sx={{textAlign:"left",p:1.5,border:"1px solid",borderColor:"divider",borderRadius:1.5,boxShadow:"none",minWidth:0,cursor:ready?"pointer":"default","&:hover":{borderColor:color},"&:focus-visible":{outline:"2px solid",outlineColor:color}}}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}><Typography variant="caption" color="text.secondary" fontWeight={650}>{label}</Typography><Icon sx={{color,fontSize:20}}/></Stack>
         <Typography sx={{fontSize:26,fontWeight:750,lineHeight:1.2,mt:1}}>{ready?count.toLocaleString():"—"}</Typography>
       </Card>)}
-    </Box>
-    <Grid container spacing={1.5}>
+    </Box>}
+ {widgetVisible(preferences,"confirmation")&&<Grid container spacing={1.5}>
       {(["checkIn","checkOut"] as const).map(stage=>{
         const item=model.progress[stage], percent=item.total?Math.round(100*item.confirmed/item.total):0;
         return <Grid key={stage} size={{xs:12,sm:6}}><Card component="button" disabled={!ready} onClick={()=>openStages(dashboardDate,stage)} sx={{display:"block",width:"100%",textAlign:"left",p:2,border:"1px solid",borderColor:"divider",borderRadius:1.5,boxShadow:"none",cursor:ready?"pointer":"default"}}>
@@ -84,24 +92,27 @@ export function OverviewPage({isAdmin}:{isAdmin:boolean}) {
           <Typography variant="caption" color="text.secondary" sx={{display:"block",mt:1}}>{ready?item.total-item.confirmed+" not yet confirmed":"Loading attendance"}</Typography>
         </Card></Grid>;
       })}
-    </Grid>
-    <Grid container spacing={1.5}>
-      <Grid size={{xs:12,lg:7}}><SectionCard title="Attendance trend" subtitle="Confirmed caregiver stages by scheduled date · last seven days">{ready?<AttendanceTrendChart points={model.trend} onSelectDay={key=>openStages(key)}/>:<Typography color="text.secondary" sx={{py:6}}>Attendance data unavailable</Typography>}</SectionCard></Grid>
-      <Grid size={{xs:12,lg:5}}><SectionCard title="Duty status" subtitle="One status per imported duty">
+    </Grid>}
+ <Grid container spacing={1.5}>
+ {widgetVisible(preferences,"attendance-trend")&&<Grid size={widgetSize(preferences,"attendance-trend",7)}><SectionCard title="Attendance trend" subtitle="Confirmed caregiver stages by scheduled date · last seven days">{ready?<AttendanceTrendChart points={model.trend} onSelectDay={key=>openStages(key)}/>:<Typography color="text.secondary" sx={{py:6}}>Attendance data unavailable</Typography>}</SectionCard></Grid>}
+ {widgetVisible(preferences,"duty-status")&&<Grid size={widgetSize(preferences,"duty-status",5)}><SectionCard title="Duty status" subtitle="One status per imported duty">
         <Stack direction={{xs:"column",sm:"row"}} alignItems="center" spacing={2} sx={{minHeight:220}}>
           <Box sx={{width:160,height:160,flexShrink:0,borderRadius:"50%",background:ready&&model.selected.length?"conic-gradient("+categories.map((category,index)=>{const before=categories.slice(0,index).reduce((sum,c)=>sum+c.count,0)/model.selected.length*100;return category.color+" "+before+"% "+(before+category.count/model.selected.length*100)+"%";}).join(",")+")":"#e8edf3",display:"grid",placeItems:"center"}}><Box sx={{bgcolor:"background.paper",width:120,height:120,borderRadius:"50%",display:"grid",placeContent:"center",textAlign:"center"}}><Typography variant="h5" fontWeight={750}>{ready?model.selected.length:"—"}</Typography><Typography variant="caption" color="text.secondary">Total duties</Typography></Box></Box>
           <Stack spacing={.75} sx={{flex:1,width:"100%"}}>{categories.map(item=><Button key={item.key} color="inherit" disabled={!ready} onClick={()=>open(item.label,model.selected.filter(row=>row.category===item.key))} sx={{justifyContent:"flex-start",textTransform:"none",px:0.5}}><Box sx={{width:9,height:9,bgcolor:item.color,mr:1,borderRadius:"2px"}}/><Typography variant="body2" sx={{flex:1,textAlign:"left"}}>{item.label}</Typography><Typography variant="body2" fontWeight={700}>{ready?item.count:"—"}</Typography></Button>)}</Stack>
         </Stack>
-      </SectionCard></Grid>
-    </Grid>
-    <SectionCard title="Requires attention" subtitle="Duties with delayed, retry, escalation or unresolved attendance" action={<Button size="small" disabled={!ready} onClick={()=>open("Requires attention",attention)}>View all</Button>}>
+      </SectionCard></Grid>}
+ {widgetVisible(preferences,"attention")&&<Grid size={widgetSize(preferences,"attention",12)}><SectionCard title="Requires attention" subtitle="Duties with delayed, retry, escalation or unresolved attendance" action={<Button size="small" disabled={!ready} onClick={()=>open("Requires attention",attention)}>View all</Button>}>
       {ready&&!attention.length&&<Typography variant="body2" color="text.secondary" sx={{py:2}}>No duties require attention.</Typography>}
       {!ready&&<Typography variant="body2" color="text.secondary" sx={{py:2}}>Attendance data unavailable.</Typography>}
       <Stack divider={<Box sx={{borderBottom:"1px solid",borderColor:"divider"}}/>}>{ready&&attention.slice(0,5).map(row=><Stack key={row.schedule.id} direction={{xs:"column",sm:"row"}} spacing={1} alignItems={{sm:"center"}} sx={{py:1}}><Box sx={{flex:1,minWidth:0}}><Typography variant="body2" fontWeight={700}>{row.schedule.patient.name||"—"}</Typography><Typography variant="caption" color="text.secondary">{row.schedule.caregivers.map(c=>c.name||c.id).join(", ")||"No caregiver assigned"} · {row.schedule.athulyaScheduleId}</Typography></Box><StatusChip status={row.status}/><Button size="small" onClick={()=>open("Duty details",[row])}>Details</Button></Stack>)}</Stack>
-    </SectionCard>
-    {isAdmin && <CallOperationsDashboard date={dashboardDate} isToday={dashboardDate===today}/>}
-    {isAdmin && <IntegrationMonitoringDashboard date={dashboardDate} isToday={dashboardDate===today}/>}
-    {isAdmin && <PerformanceAnalyticsDashboard date={dashboardDate} isToday={dashboardDate===today} model={model} ready={ready} onOpenDuties={open}/>}
+    </SectionCard></Grid>}
+ </Grid></Stack>}
+ {id==="calls"&&<CallOperationsDashboard date={dashboardDate} isToday={dashboardDate===today} preferences={preferences}/>}
+ {id==="integrations"&&<IntegrationMonitoringDashboard date={dashboardDate} isToday={dashboardDate===today} preferences={preferences}/>}
+ {id==="performance"&&<PerformanceAnalyticsDashboard date={dashboardDate} isToday={dashboardDate===today} model={model} ready={ready} onOpenDuties={open} preferences={preferences}/>}
+ </Box>)}
+ {isAdmin&&!preferences.order.some(id=>sectionVisible(preferences,id))&&<Alert severity="info" action={<Button color="inherit" onClick={()=>setCustomize(true)}>Customize</Button>}>All dashboard widgets are hidden.</Alert>}
+ {isAdmin&&customize&&<DashboardCustomizeDialog value={preferences} onClose={()=>setCustomize(false)} onSave={savePreferences}/>}
     <Dialog open={Boolean(drilldown)} onClose={()=>setDrilldown(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
       <DialogTitle>{drilldown?.title}</DialogTitle><DialogContent dividers>
         {!drilldown?.duties.length&&<Typography color="text.secondary">No matching duties.</Typography>}
