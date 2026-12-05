@@ -2,10 +2,9 @@ import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
-import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import { AxiosError } from "axios";
 import { fetchAttendance, fetchPatients, updatePatient, type AttendanceRecord, type CreatePatientPayload, type PatientRecord } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileField, DirectoryActions, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, SearchFilterBar, OperationsTable } from "../components/OperationsUI";
+import { DirectoryMobileCard, DirectoryMobileField, DirectoryActions, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { AddressFields } from "../components/AddressFields";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
 
@@ -83,9 +82,9 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   };
 
   return <Stack spacing={{ xs: 1.5, md: 1.75 }} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 360, sm: 320 }, pb: { xs: 1, md: 0 } }}>
-    <PageHeader eyebrow="HOME HEALTH / ASSIGNMENT DIRECTORY" title="Patients" description="Manage saved patient profiles, addresses, and assignment details." actions={<Button variant="outlined" startIcon={<DownloadRoundedIcon />} disabled>Export</Button>} />
+    <PageHeader eyebrow="HOME HEALTH / ASSIGNMENT DIRECTORY" title="Patients" description="Manage saved patient profiles, addresses, and assignment details." />
     {query.isError && <Alert severity="error">Could not load patient assignment records from the backend.</Alert>}
-    <Card sx={{ display: "flex", flexDirection: "column", flex: "1 1 0", minHeight: 0, overflow: "hidden", borderRadius: { xs: 1.25, sm: 1 } }}>
+    <Card sx={operationsListCardSx}>
       <SearchFilterBar
         search={search}
         onSearchChange={(value) => { setSearch(value); setPage(0); }}
@@ -100,7 +99,7 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
         </>}
       />
       {query.isLoading && <LinearProgress />}
-      {isMobile ? <Stack spacing={1} sx={{ p: 1.25, flex: "1 1 0", minHeight: 0, overflowY: "auto", "& > *": { flexShrink: 0 } }}>
+      {isMobile ? <Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map((row) => <DirectoryMobileCard key={`${row.id}:${row.assignedStaff}`}>
           <Stack spacing={1.5}>
             <Stack spacing={0.4}>
@@ -117,7 +116,7 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
           </Stack>
         </DirectoryMobileCard>)}
         {query.isSuccess && filtered.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>No patient records match these filters.</Typography>}
-      </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}><Table size="small" stickyHeader aria-label="Patient records" sx={{ minWidth: 820 }}>
+      </Stack> : <OperationsTable sx={operationsListTableSx}><Table size="small" stickyHeader aria-label="Patient records" sx={{ minWidth: 820 }}>
         <TableHead><TableRow>{([{ key: "name", label: "Patient" }, { key: "uhid", label: "UHID" }, { key: "branch", label: "Branch" }, { key: "category", label: "Care category" }, { key: "caregiver", label: "Assigned caregiver" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
           <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
         </TableCell>)}<TableCell>Actions</TableCell></TableRow></TableHead>
@@ -129,7 +128,7 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
           <TableCell><DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setViewPatient(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} /></TableCell>
         </TableRow>)}{query.isSuccess && filtered.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No patients match these filters.</TableCell></TableRow>}</TableBody>
       </Table></OperationsTable>}
-      <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Patients per page"} sx={isMobile ? { flexShrink: 0, overflowX: "auto", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 52 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12 } } : { flexShrink: 0 }} />
+      <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Patients per page"} sx={operationsListPaginationSx} />
     </Card>
     <Dialog open={canEdit && editOpen} onClose={closeEditDialog} fullWidth maxWidth="sm">
       <DialogTitle>Edit patient record</DialogTitle>

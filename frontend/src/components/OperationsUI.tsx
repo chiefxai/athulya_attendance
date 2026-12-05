@@ -30,6 +30,13 @@ export function PageHeader({ title, actions, titleActions, showOutboundOnly = fa
   );
 }
 
+// Shared directory list styles: all four operational lists use the same shell,
+// scroll region and footer rather than independently sized table cards.
+export const operationsListCardSx={display:"flex",flexDirection:"column",flex:"1 1 0",minHeight:0,minWidth:0,overflow:"hidden",borderRadius:{xs:1.25,sm:1}} as const;
+export const operationsListTableSx={flex:1,minHeight:0,overflow:"auto"} as const;
+export const operationsListMobileSx={p:1.25,flex:"1 1 0",minHeight:0,overflowY:"auto","& > *":{flexShrink:0}} as const;
+export const operationsListPaginationSx={flexShrink:0,overflowX:"auto","& .MuiTablePagination-toolbar":{px:{xs:1,sm:2},minHeight:52},"& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":{fontSize:{xs:12,sm:14}}} as const;
+
 export function OperationsTable({ children, sx, ...props }: TableContainerProps) {
   return <TableContainer
     {...props}
