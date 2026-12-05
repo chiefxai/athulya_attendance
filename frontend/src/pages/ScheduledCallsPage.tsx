@@ -2,11 +2,9 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
 import EventNoteRoundedIcon from "@mui/icons-material/EventNoteRounded";
-import PhoneInTalkRoundedIcon from "@mui/icons-material/PhoneInTalkRounded";
-import ReportProblemOutlinedIcon from "@mui/icons-material/ReportProblemOutlined";
 import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
-import { MetricCard, PageHeader, StatusChip, OperationsTable } from "../components/OperationsUI";
+import { PageHeader, StatusChip, OperationsTable } from "../components/OperationsUI";
 
 const ZONE = "Asia/Kolkata";
 
@@ -157,32 +155,23 @@ export function ScheduledCallsPage() {
   const filtered = rows.filter((row) =>
     (stageFilter === "all" || row.stageKey === stageFilter)
     && (statusFilter === "all" || row.queueStatus === statusFilter));
-  const queueCount = rows.filter((row) => row.queueStatus === "queued").length;
-  const activeCount = rows.filter((row) => ["calling", "processing"].includes(row.queueStatus)).length;
-  const attentionCount = rows.filter((row) => ["not queued", "needs attention"].includes(row.queueStatus)).length;
   const dateText = dateLabel(selectedDate);
 
-  return <Stack spacing={2.5}>
+  return <Stack spacing={2.5} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 440, sm: 320 }, minWidth: 0 }}>
     <PageHeader eyebrow="ATTENDANCE / CALL OPERATIONS" title="Scheduled calls" description="Review the check-in and check-out call jobs planned for the selected day." actions={<Chip icon={<EventNoteRoundedIcon />} label={dateText} variant="outlined" />} />
-    <Grid container spacing={1.75}>
-      <Grid size={{ xs: 6, md: 3 }}><MetricCard label="Athulya schedules" value={schedulesQuery.isLoading ? "—" : schedules.length.toLocaleString()} detail="Imported for this date" icon={<EventNoteRoundedIcon />} /></Grid>
-      <Grid size={{ xs: 6, md: 3 }}><MetricCard label="Queued in our system" value={systemCallsQuery.isLoading ? "—" : queueCount.toLocaleString()} detail="Upcoming check-in and check-out jobs" icon={<PhoneInTalkRoundedIcon />} tint="#e9efff" accent="#1557c0" /></Grid>
-      <Grid size={{ xs: 6, md: 3 }}><MetricCard label="Calls in progress" value={systemCallsQuery.isLoading ? "—" : activeCount.toLocaleString()} detail="Being placed or currently active" icon={<PhoneInTalkRoundedIcon />} tint="#e9efff" accent="#1557c0" /></Grid>
-      <Grid size={{ xs: 6, md: 3 }}><MetricCard label="Needs attention" value={schedulesQuery.isLoading || systemCallsQuery.isLoading ? "—" : attentionCount.toLocaleString()} detail="Expected call has no active queue job" icon={<ReportProblemOutlinedIcon />} tint="#fff3df" accent="#b8751a" /></Grid>
-    </Grid>
-    <Card>
-      {(schedulesQuery.isLoading || systemCallsQuery.isFetching) && <LinearProgress />}
-      {schedulesQuery.isError && <Alert severity="error" sx={{ m: 2 }}>Could not load Athulya schedules. Check the Athulya sync status in Settings.</Alert>}
-      {systemCallsQuery.isError && <Alert severity="error" sx={{ m: 2 }}>Could not verify the system call queue. Queue status is not available.</Alert>}
-      {retryMessage && <Alert severity={retryMutation.isError ? "error" : "success"} sx={{ m: 2 }}>{retryMessage}</Alert>}
-      <Stack direction={{ xs: "column", md: "row" }} spacing={1.25} alignItems={{ xs: "stretch", md: "center" }} sx={{ p: 2, borderBottom: "1px solid #e8edf3" }}>
+    <Card sx={{ display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
+      {(schedulesQuery.isLoading || systemCallsQuery.isFetching) && <LinearProgress sx={{ flexShrink: 0 }} />}
+      {schedulesQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not load Athulya schedules. Check the Athulya sync status in Settings.</Alert>}
+      {systemCallsQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not verify the system call queue. Queue status is not available.</Alert>}
+      {retryMessage && <Alert severity={retryMutation.isError ? "error" : "success"} sx={{ m: 2, flexShrink: 0 }}>{retryMessage}</Alert>}
+      <Stack direction={{ xs: "column", md: "row" }} spacing={1.25} alignItems={{ xs: "stretch", md: "center" }} sx={{ p: 2, flexShrink: 0, borderBottom: "1px solid #e8edf3" }}>
         <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value || todayInIndia()); setPage(0); }} InputLabelProps={{ shrink: true }} sx={{ minWidth: { md: 210 } }} />
         <FormControl size="small" sx={{ minWidth: 160 }}><InputLabel id="scheduled-stage-label">Call stage</InputLabel><Select labelId="scheduled-stage-label" value={stageFilter} label="Call stage" onChange={(event) => { setStageFilter(event.target.value); setPage(0); }}><MenuItem value="all">All stages</MenuItem><MenuItem value="check_in">Check-in</MenuItem><MenuItem value="check_out">Check-out</MenuItem></Select></FormControl>
         <FormControl size="small" sx={{ minWidth: 190 }}><InputLabel id="scheduled-status-label">System queue status</InputLabel><Select labelId="scheduled-status-label" value={statusFilter} label="System queue status" onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }}><MenuItem value="all">All statuses</MenuItem>{["queued", "processing", "calling", "completed", "not queued", "needs attention", "cancelled"].map((status) => <MenuItem key={status} value={status} sx={{ textTransform: "capitalize" }}>{status}</MenuItem>)}</Select></FormControl>
         <Chip label={`${filtered.length} call items`} variant="outlined" sx={{ alignSelf: { xs: "flex-start", md: "center" } }} />
       </Stack>
-      <OperationsTable sx={{ overflowX: "auto" }}>
-        <Table size="small" sx={{ minWidth: 1120 }} aria-label="Athulya schedules and system call jobs">
+      <OperationsTable sx={{ flex: "1 1 auto", minHeight: 0, overflow: "auto" }}>
+        <Table stickyHeader size="small" sx={{ minWidth: 1120 }} aria-label="Athulya schedules and system call jobs">
           <TableHead><TableRow>{["Schedule ID", "Patient", "Caregiver", "Service", "Call stage", "Duty time", "System queue", "Next system call", "Details"].map((label) => <TableCell key={label} sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{label}</TableCell>)}</TableRow></TableHead>
           <TableBody>
             {filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((row) => <TableRow key={row.key} hover>
@@ -209,7 +198,7 @@ export function ScheduledCallsPage() {
           </TableBody>
         </Table>
       </OperationsTable>
-      <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, next) => setPage(next)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Call items per page" />
+      <TablePagination component="div" sx={{ flexShrink: 0, borderTop: "1px solid #e8edf3", overflowX: "auto" }} count={filtered.length} page={page} onPageChange={(_, next) => setPage(next)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={[10, 25, 50, 100]} labelRowsPerPage="Call items per page" />
     </Card>
 
     <Dialog open={Boolean(selectedRow)} onClose={() => setSelectedRow(null)} fullWidth maxWidth="md">
@@ -293,6 +282,5 @@ export function ScheduledCallsPage() {
         <DialogActions><Button onClick={() => setSelectedRow(null)}>Close</Button></DialogActions>
       </>}
     </Dialog>
-    <Alert severity="info">This view compares each Athulya duty with the actual job in our queue. “Queued” confirms our system has scheduled the call; “Next system call” shows the queue run time. The queue status refreshes every 10 seconds.</Alert>
   </Stack>;
 }
