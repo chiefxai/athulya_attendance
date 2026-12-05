@@ -40,7 +40,7 @@ async function fetchDashboardData(fromDate:string,toDate:string) {
   return { schedules:[...new Map(schedules.map(row=>[row.id,row])).values()], records:[...new Map(records.map(row=>[row.sessionId,row])).values()] };
 }
 
-export function OverviewPage({isAdmin=false}:{isAdmin?:boolean}) {
+export function OverviewPage({isAdmin}:{isAdmin:boolean}) {
   const [dashboardDate,setDashboardDate] = useState(()=>appDateKey(new Date()));
   const [drilldown,setDrilldown] = useState<{title:string; duties:Duty[]; stageDetails?: {scheduleId:string;caregiver:string;confirmed:boolean;stage:string}[]} | null>(null);
   const clock = useQuery({queryKey:["server-clock"],queryFn:fetchServerClock,refetchInterval:30_000});
