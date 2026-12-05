@@ -144,17 +144,16 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
         </DirectoryMobileCard>)}
         {query.isSuccess && filtered.length === 0 && <Typography color="text.secondary" align="center" sx={{ py: 5 }}>No care givers match these filters.</Typography>}
       </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}><Table size="small" stickyHeader aria-label="Care giver directory" sx={{ minWidth: 850 }}>
-        <TableHead><TableRow>{([{ key: "name", label: "Caregiver" }, { key: "id", label: "Staff ID" }, { key: "phone", label: "Mobile number" }, { key: "company", label: "Company / Vendor" }, { key: "branch", label: "Branch" }, { key: "language", label: "Language" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
+        <TableHead><TableRow>{([{ key: "name", label: "Caregiver" }, { key: "phone", label: "Mobile number" }, { key: "company", label: "Company / Vendor" }, { key: "branch", label: "Branch" }, { key: "language", label: "Language" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
           <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
         </TableCell>)}<TableCell>Actions</TableCell></TableRow></TableHead>
         <TableBody>{pageRows.map((row) => <TableRow key={`${row.id}:${row.assignmentId}`} hover>
-          <TableCell><Typography variant="body2" fontWeight={700}>{row.name}</Typography></TableCell>
-          <TableCell>{row.id || "—"}</TableCell>
+          <TableCell><Typography variant="body2" fontWeight={700}>{row.name}</Typography><Typography variant="caption" color="text.secondary" display="block">Staff ID · {row.id || "—"}</Typography></TableCell>
           <TableCell><DirectoryPhone phone={row.phoneNumber} masked={row.phoneMasked} /></TableCell>
           <TableCell>{displayCompanyName(row.companyName)}</TableCell><TableCell>{row.branch || "—"}</TableCell>
           <TableCell>{({ ta: "Tamil", en: "English", ml: "Malayalam", te: "Telugu" } as Record<string, string>)[row.language.toLowerCase()] || row.language.toUpperCase()}</TableCell>
           <TableCell><DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setSelected(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} /></TableCell>
-        </TableRow>)}{query.isSuccess && filtered.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}>No caregivers match these filters.</TableCell></TableRow>}</TableBody>
+        </TableRow>)}{query.isSuccess && filtered.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No caregivers match these filters.</TableCell></TableRow>}</TableBody>
       </Table></OperationsTable>}
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Caregivers per page"} sx={isMobile ? { flexShrink: 0, overflowX: "auto", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 52 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12 } } : { flexShrink: 0 }} />
     </Card>
