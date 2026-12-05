@@ -246,7 +246,15 @@ export async function fetchAthulyaSyncRuns() {
 }
 
 
+export interface AttendanceClosure {
+  eventType: string;
+  sourceStatus: string | null;
+  closedAt: string;
+}
+
 export interface ScheduledAthulyaCallItem {
+  sessionStatus?: string;
+  closure?: AttendanceClosure | null;
   sessionId: string;
   taskId: string;
   assignmentId: string;
@@ -432,6 +440,7 @@ export interface AttendanceRecord {
   checkOut: { status: string; reportedAt: string | null; nextCallAt: string | null; careManagerAttemptNumber?: number; careManagerMaxAttempts?: number };
   stageReasons: { checkIn: string | null; checkOut: string | null };
   sessionStatus: string;
+  closure?: AttendanceClosure | null;
   backendDeliveryStatus: string;
   callAttemptCount: number;
   checkInAttemptCount: number;
