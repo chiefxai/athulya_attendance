@@ -1,10 +1,11 @@
+import { DashboardSectionCard as SectionCard } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {Link as RouterLink} from "react-router-dom";
 import {Alert,Box,Button,Dialog,DialogActions,DialogContent,DialogTitle,Grid,LinearProgress,Stack,Table,TableBody,TableCell,TableHead,TablePagination,TableRow,Typography} from "@mui/material";
 import {fetchIntegrationMonitorLive,fetchIntegrationDelivery,fetchIntegrationDeliveryRecords,type IntegrationDeliveryStatus} from "../api/client";
-import {SectionCard,StatusChip,OperationsTable,directoryProfileDialogSx,directoryProfilePaperSx} from "./OperationsUI";
+import {StatusChip,OperationsTable,directoryProfileDialogSx,directoryProfilePaperSx} from "./OperationsUI";
 import {formatAppDateTime} from "../utils/dateTime";
 const statusRows=[{key:"synced",label:"Delivered",color:"#19866a"},{key:"pending",label:"Pending",color:"#758194"},{key:"processing",label:"Processing",color:"#356bd1"},{key:"retry_scheduled",label:"Retry scheduled",color:"#b8751a"},{key:"failed",label:"Failed",color:"#c44747"},{key:"awaiting_api_specification",label:"Awaiting API specification",color:"#758194"}] as const;
 const stamp=(value:string|null|undefined)=>value?formatAppDateTime(value,{day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true}).replace(/\b(am|pm)\b/gi,m=>m.toUpperCase()):"Not recorded";
@@ -12,8 +13,9 @@ function Line({label,value}:{label:string;value:string|number}) {
  return <Stack direction="row" justifyContent="space-between" spacing={1}><Typography variant="body2" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={650} textAlign="right">{value}</Typography></Stack>;
 }
 export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:string;isToday:boolean;preferences:DashboardPreferences}) {
- const live=useQuery({queryKey:["dashboard-integration-live"],queryFn:fetchIntegrationMonitorLive,refetchInterval:30_000});
- const delivery=useQuery({queryKey:["dashboard-integration-delivery",date],queryFn:()=>fetchIntegrationDelivery(date),refetchInterval:30_000});
+ const live=useQuery({queryKey:["dashboard-integration-live"],queryFn:fetchIntegrationMonitorLive,staleTime:25_000,refetchInterval:30_000});
+ const needsDelivery=widgetVisible(preferences,"attendance-delivery");
+ const delivery=useQuery({queryKey:["dashboard-integration-delivery",date],queryFn:()=>fetchIntegrationDelivery(date),enabled:needsDelivery,staleTime:25_000,refetchInterval:needsDelivery?(isToday?30_000:60_000):false});
  const [selection,setSelection]=useState<{date:string;status:IntegrationDeliveryStatus|"all";title:string}|null>(null);
  const [history,setHistory]=useState(false);
  const [page,setPage]=useState(0),[limit,setLimit]=useState(25);
@@ -23,11 +25,11 @@ export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:
  const latest=data?.syncRuns[0];
  const rate=counts?.total?Math.round(1000*counts.synced/counts.total)/10:null;
  return <Stack spacing={1.5}>
-  <Typography variant="h6" fontWeight={750}>Integration Monitoring</Typography>
+  <Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Integration Monitoring</Typography>
   {live.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void live.refetch()}>Retry</Button>}>Current integration activity unavailable.</Alert>}
-  {delivery.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void delivery.refetch()}>Retry</Button>}>Attendance delivery statistics unavailable.</Alert>}
-  {(live.isFetching||delivery.isFetching)&&<LinearProgress/>}
-  <Grid container spacing={1.5}>
+  {needsDelivery&&delivery.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void delivery.refetch()}>Retry</Button>}>Attendance delivery statistics unavailable.</Alert>}
+  {(live.isLoading||(needsDelivery&&delivery.isLoading))&&<LinearProgress/>}
+  <Grid container spacing={1.5} alignItems="flex-start">
    {widgetVisible(preferences,"athulya-sync")&&<Grid size={widgetSize(preferences,"athulya-sync",4)}><SectionCard title="Athulya synchronization" subtitle="Latest recorded sync · current configuration" action={<Button size="small" component={RouterLink} to="/settings/athulya">Settings</Button>}>
     <Stack spacing={1.2}>
       <Box><StatusChip status={data?(latest?.status||"no runs recorded"):"unavailable"}/></Box>
