@@ -181,7 +181,13 @@ function scheduleSubmissionEvents(schedule: AthulyaSchedule, submissions: Athuly
 }
 
 function unifiedAttendanceStatus(schedule: AthulyaSchedule, records: AttendanceRecord[], now: number) {
-  return scheduleStatus(schedule, records, now);
+  const currentTasks = new Map<string, AttendanceRecord>();
+  for (const record of records) {
+    const key = record.employee.id || record.sessionId;
+    const current = currentTasks.get(key);
+    if (!current || new Date(record.updatedAt).getTime() >= new Date(current.updatedAt).getTime()) currentTasks.set(key, record);
+  }
+  return scheduleStatus(schedule, [...currentTasks.values()], now);
 }
 
 type DutyFilter = "all" | "upcoming" | "in_progress" | "attention" | "completed" | "completed in Athulya" | "cancelled";
@@ -513,13 +519,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   })) });
   const enrichedSchedules = schedulesData.map((schedule) => {
     const localTasks = matchingAttendance(schedule, attendanceData);
-    const currentTasks = new Map<string, AttendanceRecord>();
-    for (const record of localTasks) {
-      const key = record.employee.id || record.sessionId;
-      const current = currentTasks.get(key);
-      if (!current || new Date(record.updatedAt).getTime() >= new Date(current.updatedAt).getTime()) currentTasks.set(key,record);
-    }
-    return { schedule, localTasks, status: scheduleStatus(schedule, [...currentTasks.values()], clockNow) };
+    return { schedule, localTasks, status: unifiedAttendanceStatus(schedule, localTasks, clockNow) };
   });
   const branchOptions = [...new Set(schedulesData.map(schedule => schedule.branch).filter(Boolean))].sort();
   const managerOptions = [...new Map(schedulesData.filter(schedule => schedule.careManager.id).map(schedule => [schedule.careManager.id, schedule.careManager.name || schedule.careManager.id])).entries()].sort((a,b) => a[1].localeCompare(b[1]));
@@ -666,7 +666,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   <Typography variant="caption" color="text.secondary" display="block">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography>
                       <Typography variant="caption" color="text.secondary" display="block">Shift date · {scheduleDateLabel(schedule.date, selectedDate)}</Typography>
                 </Box>
-                <StatusChip compact status={status} />
+                <Stack spacing={0.5} alignItems="flex-end"><StatusChip compact status={status} />{matchesStageFilter(schedule, "overnight", selectedDate) && <Typography variant="caption" color="text.secondary">Overnight</Typography>}</Stack>
               </Stack>
               <Typography variant="body2" color="text.secondary">{schedule.service || "Service not specified"}</Typography>
               <Divider />
