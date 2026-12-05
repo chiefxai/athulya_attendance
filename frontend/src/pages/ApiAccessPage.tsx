@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Alert, Box, Button, Card, Chip, CircularProgress, Grid, IconButton, Paper, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, Chip, CircularProgress, Grid, IconButton, Paper, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import KeyRoundedIcon from "@mui/icons-material/KeyRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
@@ -9,7 +9,7 @@ import ShieldRoundedIcon from "@mui/icons-material/ShieldRounded";
 import SyncAltRoundedIcon from "@mui/icons-material/SyncAltRounded";
 import { AxiosError } from "axios";
 import { createServiceApiKey, fetchServiceApiKeys, revokeServiceApiKey, type ServiceApiKey } from "../api/client";
-import { PageHeader, SectionCard } from "../components/OperationsUI";
+import { PageHeader, SectionCard, OperationsTable } from "../components/OperationsUI";
 import { formatAppDateTime } from "../utils/dateTime";
 
 const example = [
@@ -105,10 +105,17 @@ export function ApiAccessPage({ section = "docs" }: { section?: "settings" | "do
       </Grid>
     </Card>}
     {section === "settings" && <>
-    <Alert severity="info">Web access uses your signed-in account. To add or disable accounts, an administrator runs the server-side account provisioning command. Service API keys below are for your platform backend; they are shown only once and should never be stored in browser code.</Alert>
+    <SectionCard title="API endpoint" subtitle="Production integration endpoint from the API documentation.">
+      <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ sm: "center" }}>
+        <Box component="code" sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", fontSize: 13 }}>https://calls.elvoryx.in/api/call-service</Box>
+        <Button size="small" variant="outlined" startIcon={<ContentCopyRoundedIcon />} onClick={() => copy("https://calls.elvoryx.in/api/call-service")}>Copy base URL</Button>
+        <Button size="small" href="/api-access">API documentation</Button>
+      </Stack>
+    </SectionCard>
+    <Typography variant="caption" color="text.secondary">Service API keys are for server-side integrations, not browser sign-in. New keys are shown once; store them securely.</Typography>
 
     <Grid container spacing={2}>
-      <Grid size={{ xs: 12, lg: 5 }}>
+      <Grid size={{ xs: 12 }}>
         <SectionCard title="Create a service API key" subtitle="Use a generated key from your platform server to call the integration API.">
           <Stack component="form" onSubmit={submit} spacing={1.5}>
             <TextField fullWidth size="small" label="Key label" value={label} onChange={(event) => setLabel(event.target.value)} />
@@ -123,15 +130,19 @@ export function ApiAccessPage({ section = "docs" }: { section?: "settings" | "do
         </SectionCard>
       </Grid>
 
-      <Grid size={{ xs: 12, lg: 7 }}>
+      <Grid size={{ xs: 12 }}>
         <SectionCard title="Issued keys" subtitle="Only labels, prefixes, and use timestamps are retained after key creation.">
-          {keys.isLoading ? <CircularProgress size={22} /> : keys.data?.length ? <Stack spacing={1}>{keys.data.map((key: ServiceApiKey) => <Card key={key.id} variant="outlined" sx={{ p: 1.5, boxShadow: "none" }}>
-            <Stack direction="row" alignItems="center" spacing={1.5}>
-              <KeyRoundedIcon color="action" />
-              <Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="body2" fontWeight={700}>{key.label}</Typography><Typography variant="caption" color="text.secondary">{key.prefix}… · created {date(key.createdAt)} · {key.lastUsedAt ? "last used " + date(key.lastUsedAt) : "not used yet"}</Typography></Box>
-              {key.revokedAt ? <Chip size="small" label="Revoked" /> : <Button color="error" size="small" startIcon={<DeleteOutlineRoundedIcon />} onClick={() => revokeMutation.mutate(key.id)} disabled={revokeMutation.isPending}>Revoke</Button>}
-            </Stack>
-          </Card>)}</Stack> : <Typography variant="body2" color="text.secondary">{keys.isError ? "Could not load API keys: " + errorText(keys.error) : "No API keys have been created yet."}</Typography>}
+          {keys.isLoading ? <CircularProgress size={22} /> : keys.data?.length ? <OperationsTable sx={{ overflowX: "auto" }}><Table size="small" sx={{ minWidth: 640 }} aria-label="Issued service API keys">
+            <TableHead><TableRow>{["Key label", "Prefix", "Created", "Last used", "Status", "Action"].map((label) => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>
+            <TableBody>{keys.data.map((key: ServiceApiKey) => <TableRow key={key.id} hover>
+              <TableCell><Typography variant="body2" fontWeight={700}>{key.label}</Typography></TableCell>
+              <TableCell>{key.prefix}…</TableCell>
+              <TableCell>{date(key.createdAt)}</TableCell>
+              <TableCell>{key.lastUsedAt ? date(key.lastUsedAt) : "Not used yet"}</TableCell>
+              <TableCell><Chip size="small" variant="outlined" color={key.revokedAt ? "default" : "success"} label={key.revokedAt ? "Revoked" : "Active"} /></TableCell>
+              <TableCell>{!key.revokedAt && <Button color="error" size="small" startIcon={<DeleteOutlineRoundedIcon />} onClick={() => { if (window.confirm("Revoke this API key? Applications using it will lose access.")) revokeMutation.mutate(key.id); }} disabled={revokeMutation.isPending}>Revoke</Button>}</TableCell>
+            </TableRow>)}</TableBody>
+          </Table></OperationsTable> : <Typography variant="body2" color="text.secondary">{keys.isError ? "Could not load API keys: " + errorText(keys.error) : "No API keys have been created yet."}</Typography>}
         </SectionCard>
       </Grid>
     </Grid>
