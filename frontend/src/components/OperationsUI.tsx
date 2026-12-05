@@ -206,3 +206,31 @@ export function DirectoryPhone({ phone, masked }: { phone?: string | null; maske
 
 export const directoryProfileDialogSx = { "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } };
 export const directoryProfilePaperSx = { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0 };
+
+/** Distinguish source closure from verified attendance, including legacy audit rows. */
+export function attendanceClosureLabel(record: { sessionStatus?: string; closure?: { eventType: string; sourceStatus: string | null; closedAt: string } | null }, externalStatus?: string | null) {
+  if (record.sessionStatus !== "cancelled") return null;
+  const event = record.closure?.eventType;
+  const source = String(record.closure?.sourceStatus || "").trim().toLowerCase();
+  if (event === "attendance.care_manager_cancelled") return "manually cancelled";
+  if (event === "attendance.athulya_schedule_replaced") return "schedule replaced";
+  if (event === "attendance.athulya_schedule_completed" || ["completed", "complete"].includes(source)) return "completed in Athulya";
+  if (event === "attendance.athulya_schedule_cancelled") {
+    if (["cancelled", "canceled"].includes(source)) return "cancelled in Athulya";
+    if (!source && ["completed", "complete"].includes(String(externalStatus || "").trim().toLowerCase())) return "completed in Athulya";
+    return "cancelled in Athulya";
+  }
+  return "cancelled";
+}
+
+export function attendanceClosureReason(record: { sessionStatus?: string; closure?: { eventType: string; sourceStatus: string | null; closedAt: string } | null }, externalStatus?: string | null) {
+  const label = attendanceClosureLabel(record, externalStatus);
+  if (!label) return "";
+  if (label === "completed in Athulya") return record.closure?.eventType === "attendance.athulya_schedule_cancelled" && !record.closure.sourceStatus
+    ? "Athulya synchronization closed this session. The current source status is Completed; the historical source status was not recorded. Attendance is not independently verified."
+    : "Athulya reported the duty completed. Remaining calls were stopped; this does not confirm actual attendance.";
+  if (label === "cancelled in Athulya") return "Athulya synchronization closed this session.";
+  if (label === "manually cancelled") return "The duty was manually cancelled.";
+  if (label === "schedule replaced") return "The original schedule was replaced during synchronization.";
+  return "This session was closed. The cancellation reason was not recorded.";
+}

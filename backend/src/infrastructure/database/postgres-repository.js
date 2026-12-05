@@ -778,23 +778,27 @@ class PostgresRepository {
     return rows[0]?.visible === true;
   }
 
-  async cancelActiveAthulyaAttendanceSessions({ organizationId, scheduleId, schedulePk = "" }) {
+  async cancelActiveAthulyaAttendanceSessions({ organizationId, scheduleId, schedulePk = "", sourceStatus = "cancelled" }) {
+    const normalizedStatus = String(sourceStatus).trim().toLowerCase();
+    const eventType = ["completed", "complete"].includes(normalizedStatus)
+      ? "attendance.athulya_schedule_completed" : "attendance.athulya_schedule_cancelled";
+    // Keep the existing terminal state and call-blocking semantics. The audit
+    // event distinguishes external completion from cancellation without claiming attendance.
     const result = await this.pool.query(
-      `UPDATE attendance_sessions
-       SET session_status='cancelled',updated_at=NOW()
-       WHERE organization_id=$1 AND external_assignment_id=$2 AND session_status='active'
-         AND assignment_metadata->>'source'='athulya_schedule_sync'
-         AND COALESCE(assignment_metadata->>'athulyaSchedulePk','')=$3
-       RETURNING id`,
-      [organizationId, scheduleId, schedulePk],
+      `WITH closed AS (
+        UPDATE attendance_sessions
+        SET session_status='cancelled',updated_at=NOW()
+        WHERE organization_id=$1 AND external_assignment_id=$2 AND session_status='active'
+          AND assignment_metadata->>'source'='athulya_schedule_sync'
+          AND COALESCE(assignment_metadata->>'athulyaSchedulePk','')=$3
+        RETURNING id,organization_id
+      ), audit AS (
+        INSERT INTO attendance_audit_events (organization_id,session_id,event_type,event_data)
+        SELECT organization_id,id,$4,$5::jsonb FROM closed
+      )
+      SELECT id FROM closed`,
+      [organizationId, scheduleId, schedulePk, eventType, JSON.stringify({ scheduleId, schedulePk, sourceStatus: normalizedStatus })],
     );
-    for (const row of result.rows) {
-      await this.pool.query(
-        `INSERT INTO attendance_audit_events (organization_id,session_id,event_type,event_data)
-         VALUES ($1,$2,'attendance.athulya_schedule_cancelled',$3::jsonb)`,
-        [organizationId, row.id, JSON.stringify({ scheduleId, schedulePk })],
-      );
-    }
     return result.rowCount;
   }
 
@@ -1133,6 +1137,7 @@ class PostgresRepository {
       },
       stageReasons: { checkIn: context.checkIn?.reason || null, checkOut: context.checkOut?.reason || null },
       sessionStatus: session.sessionStatus,
+      closure: session.sessionStatus === "cancelled" ? json(row.session_closure) || null : null,
       backendDeliveryStatus: session.backendDeliveryStatus,
       callAttemptCount: Number(row.call_attempt_count || 0),
       checkInAttemptCount: Number(row.check_in_attempt_count || 0),
@@ -1149,7 +1154,11 @@ class PostgresRepository {
     const safeOffset = Math.max(Number(offset) || 0, 0);
     const timezone = process.env.APP_TIMEZONE || "Asia/Kolkata";
     const r = await this.pool.query(
-      `SELECT s.*, COUNT(a.id)::int AS call_attempt_count,
+      `SELECT s.*, CASE WHEN s.session_status='cancelled' THEN (SELECT jsonb_build_object('eventType', e.event_type, 'sourceStatus', e.event_data->>'sourceStatus', 'closedAt', e.created_at)
+          FROM attendance_audit_events e
+          WHERE e.session_id=s.id AND e.organization_id=s.organization_id
+            AND e.event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled','attendance.care_manager_cancelled','attendance.athulya_schedule_replaced')
+          ORDER BY e.created_at DESC LIMIT 1) END AS session_closure, COUNT(a.id)::int AS call_attempt_count,
          COUNT(a.id) FILTER (WHERE a.stage='check_in' AND a.call_target_role='employee')::int AS check_in_attempt_count,
          COUNT(a.id) FILTER (WHERE a.stage='check_out' AND a.call_target_role='employee')::int AS check_out_attempt_count,
          COUNT(a.id) FILTER (WHERE a.stage='check_in' AND a.call_target_role='care_manager')::int AS check_in_care_manager_attempt_count,
@@ -1592,7 +1601,12 @@ class PostgresRepository {
         s.assignment_metadata->>'athulyaSchedulePk' AS schedule_pk,
         s.assignment_metadata->>'athulyaCaregiverId' AS caregiver_id,
         s.employee->>'name' AS caregiver_name,s.patient->>'name' AS patient_name,
-        t.stage,t.status AS task_status,t.scheduled_at,t.delivery_status,
+        t.stage,t.status AS task_status,t.scheduled_at,t.delivery_status,s.session_status,
+        CASE WHEN s.session_status='cancelled' THEN (SELECT jsonb_build_object('eventType', e.event_type, 'sourceStatus', e.event_data->>'sourceStatus', 'closedAt', e.created_at)
+          FROM attendance_audit_events e
+          WHERE e.session_id=s.id AND e.organization_id=s.organization_id
+            AND e.event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled','attendance.care_manager_cancelled','attendance.athulya_schedule_replaced')
+          ORDER BY e.created_at DESC LIMIT 1) END AS session_closure,
         NULLIF(t.active_context->>'nextCallAt','')::timestamptz AS next_call_at,
         job.id AS queue_job_id,job.status AS queue_job_status,job.run_at AS queue_run_at,
         job.attempt_number AS queued_attempt_number,
@@ -1621,10 +1635,9 @@ class PostgresRepository {
        ) attempts ON TRUE
        WHERE s.organization_id=$1
          AND s.assignment_metadata->>'source'='athulya_schedule_sync'
-         AND s.session_status<>'cancelled'
          AND t.scheduled_at >= ($2::date::timestamp AT TIME ZONE $3)
          AND t.scheduled_at < (($2::date + 1)::timestamp AT TIME ZONE $3)
-       ORDER BY t.scheduled_at,s.employee->>'name',t.stage
+       ORDER BY (s.session_status='cancelled'),t.scheduled_at,s.employee->>'name',t.stage,s.updated_at DESC
        LIMIT 5000`,
       [organizationId,date,timeZone],
     );
@@ -1632,6 +1645,7 @@ class PostgresRepository {
       sessionId: row.session_id, taskId: row.task_id, assignmentId: row.assignment_id, schedulePk: row.schedule_pk || "",
       caregiverId: row.caregiver_id || "", caregiverName: row.caregiver_name || "Caregiver",
       patientName: row.patient_name || "", stage: row.stage, taskStatus: row.task_status,
+      sessionStatus: row.session_status, closure: json(row.session_closure) || null,
       scheduledAt: row.scheduled_at, deliveryStatus: row.delivery_status,
       nextCallAt: row.next_call_at, queueJobId: row.queue_job_id || null,
       queueJobStatus: row.queue_job_status || null, queueRunAt: row.queue_run_at || null,

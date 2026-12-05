@@ -341,7 +341,7 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
         const schedulePk = String(source.schedule_pk || "").trim();
         if (!scheduleId) { skippedSchedules += 1; continue; }
         if (["cancelled", "canceled", "completed", "complete"].includes(status)) {
-          await repository.cancelActiveAthulyaAttendanceSessions({ organizationId, scheduleId, schedulePk });
+          await repository.cancelActiveAthulyaAttendanceSessions({ organizationId, scheduleId, schedulePk, sourceStatus: status });
           continue;
         }
         if (!["pending", "scheduled", "active", "confirmed", "approved", "assigned", "in_progress"].includes(status)) {
