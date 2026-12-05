@@ -9,6 +9,7 @@ import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import EventBusyRoundedIcon from "@mui/icons-material/EventBusyRounded";
 import { fetchAttendance, fetchAthulyaSchedules, fetchServerClock, serverNow, type AttendanceRecord, type AthulyaSchedule } from "../api/client";
+import { PerformanceAnalyticsDashboard } from "../components/PerformanceAnalyticsDashboard";
 import { IntegrationMonitoringDashboard } from "../components/IntegrationMonitoringDashboard";
 import { CallOperationsDashboard } from "../components/CallOperationsDashboard";
 import { AttendanceTrendChart } from "../components/BusinessCharts";
@@ -100,6 +101,7 @@ export function OverviewPage({isAdmin}:{isAdmin:boolean}) {
     </SectionCard>
     {isAdmin && <CallOperationsDashboard date={dashboardDate} isToday={dashboardDate===today}/>}
     {isAdmin && <IntegrationMonitoringDashboard date={dashboardDate} isToday={dashboardDate===today}/>}
+    {isAdmin && <PerformanceAnalyticsDashboard date={dashboardDate} isToday={dashboardDate===today} model={model} ready={ready} onOpenDuties={open}/>}
     <Dialog open={Boolean(drilldown)} onClose={()=>setDrilldown(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
       <DialogTitle>{drilldown?.title}</DialogTitle><DialogContent dividers>
         {!drilldown?.duties.length&&<Typography color="text.secondary">No matching duties.</Typography>}

@@ -10,6 +10,7 @@ const outcomeSql = `CASE
   ELSE 'other' END`;
 const attemptCte = `WITH attempts AS (
  SELECT a.id,a.created_at,a.scheduled_at,a.answered_at,a.duration_seconds,a.status,a.stage,a.attempt_number,a.provider,a.call_target_role,
+   a.session_id,COALESCE(NULLIF(LOWER(TRIM(s.language)),''),'unknown') AS language,
    s.external_assignment_id AS assignment_id,s.employee->>'name' AS caregiver,s.patient->>'name' AS patient,
    EXTRACT(HOUR FROM a.created_at AT TIME ZONE $3)::int AS hour,
    ${outcomeSql} AS outcome
@@ -79,4 +80,28 @@ async function getLiveCallQueue(pool,organizationId) {
  ]);
  return {...jobs.rows[0],...attempts.rows[0]};
 }
-module.exports={parseCallAnalyticsQuery,getCallAnalytics,listCallAnalytics,getLiveCallQueue};
+async function getPerformanceAnalytics(pool,organizationId,{date,timeZone}) {
+ const args=[organizationId,date,timeZone];
+ const [languages,retries]=await Promise.all([
+   pool.query(attemptCte+` SELECT language,COUNT(*)::int AS total,
+     COUNT(*) FILTER(WHERE outcome='answered')::int AS answered,
+     COUNT(*) FILTER(WHERE outcome='no_answer')::int AS no_answer,
+     COUNT(*) FILTER(WHERE outcome='failed')::int AS failed
+     FROM attempts GROUP BY language ORDER BY total DESC,language`,args),
+   pool.query(attemptCte+`, classified AS (
+     SELECT a.*,CASE WHEN a.call_target_role='care_manager' THEN 'manager'
+       WHEN a.call_target_role='employee' AND EXISTS (
+         SELECT 1 FROM attendance_call_attempts previous WHERE previous.organization_id=$1
+          AND previous.session_id=a.session_id AND previous.stage=a.stage
+          AND previous.call_target_role='employee' AND previous.attempt_number<a.attempt_number
+          AND LOWER(REGEXP_REPLACE(previous.status,'[ _-]','','g'))<>'scheduled'
+       ) THEN 'retry'
+       WHEN a.call_target_role='employee' THEN 'first' ELSE 'other' END AS cohort
+     FROM attempts a
+   ) SELECT cohort,COUNT(*)::int AS total,COUNT(*) FILTER(WHERE outcome='answered')::int AS answered,
+     COUNT(DISTINCT (session_id,stage))::int AS stages
+     FROM classified GROUP BY cohort ORDER BY cohort`,args)
+ ]);
+ return {languages:languages.rows,retries:retries.rows};
+}
+module.exports={parseCallAnalyticsQuery,getCallAnalytics,listCallAnalytics,getLiveCallQueue,getPerformanceAnalytics};
