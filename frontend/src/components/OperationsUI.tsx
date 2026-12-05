@@ -57,7 +57,7 @@ export function DirectoryMobileCard({ children }: { children: ReactNode }) {
 export function DirectoryMobileField({ label, children }: { label: string; children: ReactNode }) {
   return <Box sx={{ minWidth: 0, height: "100%", p: 1.15, border: "1px solid #edf1f5", borderRadius: 2, bgcolor: "#f8fafc" }}>
     <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ display: "block", mb: 0.35, letterSpacing: ".025em" }}>{label}</Typography>
-    <Typography variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{children || "—"}</Typography>
+    <Typography component="div" variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{children || "—"}</Typography>
   </Box>;
 }
 
