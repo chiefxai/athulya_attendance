@@ -1,3 +1,4 @@
+import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {Link as RouterLink} from "react-router-dom";
@@ -10,7 +11,7 @@ const stamp=(value:string|null|undefined)=>value?formatAppDateTime(value,{day:"n
 function Line({label,value}:{label:string;value:string|number}) {
  return <Stack direction="row" justifyContent="space-between" spacing={1}><Typography variant="body2" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={650} textAlign="right">{value}</Typography></Stack>;
 }
-export function IntegrationMonitoringDashboard({date,isToday}:{date:string;isToday:boolean}) {
+export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:string;isToday:boolean;preferences:DashboardPreferences}) {
  const live=useQuery({queryKey:["dashboard-integration-live"],queryFn:fetchIntegrationMonitorLive,refetchInterval:30_000});
  const delivery=useQuery({queryKey:["dashboard-integration-delivery",date],queryFn:()=>fetchIntegrationDelivery(date),refetchInterval:30_000});
  const [selection,setSelection]=useState<{date:string;status:IntegrationDeliveryStatus|"all";title:string}|null>(null);
@@ -27,7 +28,7 @@ export function IntegrationMonitoringDashboard({date,isToday}:{date:string;isTod
   {delivery.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void delivery.refetch()}>Retry</Button>}>Attendance delivery statistics unavailable.</Alert>}
   {(live.isFetching||delivery.isFetching)&&<LinearProgress/>}
   <Grid container spacing={1.5}>
-   <Grid size={{xs:12,md:4}}><SectionCard title="Athulya synchronization" subtitle="Latest recorded sync · current configuration" action={<Button size="small" component={RouterLink} to="/settings/athulya">Settings</Button>}>
+   {widgetVisible(preferences,"athulya-sync")&&<Grid size={widgetSize(preferences,"athulya-sync",4)}><SectionCard title="Athulya synchronization" subtitle="Latest recorded sync · current configuration" action={<Button size="small" component={RouterLink} to="/settings/athulya">Settings</Button>}>
     <Stack spacing={1.2}>
       <Box><StatusChip status={data?(latest?.status||"no runs recorded"):"unavailable"}/></Box>
       <Line label="Current mode" value={data?(data.athulya.mockEnabled?"Mock server":data.athulya.enabled&&data.athulya.keyConfigured?"Live configured":"Not configured"):"—"}/>
@@ -38,8 +39,8 @@ export function IntegrationMonitoringDashboard({date,isToday}:{date:string;isTod
       <Typography variant="caption" color="text.secondary">Recorded runs may include mock or live syncs; mode reflects current configuration.</Typography>
       <Button size="small" disabled={!data} onClick={()=>setHistory(true)}>Recent sync history</Button>
     </Stack>
-   </SectionCard></Grid>
-   <Grid size={{xs:12,md:4}}><SectionCard title="Sarvam provider" subtitle="Configuration and recorded activity · live" action={<Button size="small" component={RouterLink} to="/settings/calling">Settings</Button>}>
+   </SectionCard></Grid>}
+   {widgetVisible(preferences,"sarvam-provider")&&<Grid size={widgetSize(preferences,"sarvam-provider",4)}><SectionCard title="Sarvam provider" subtitle="Configuration and recorded activity · live" action={<Button size="small" component={RouterLink} to="/settings/calling">Settings</Button>}>
     <Stack spacing={1.2}>
       <Box><StatusChip status={data?(data.provider.configured?"configured":"not configured"):"unavailable"}/></Box>
       <Line label="Last recorded provider status" value={stamp(data?.provider.lastRecordedStatus)}/>
@@ -47,8 +48,8 @@ export function IntegrationMonitoringDashboard({date,isToday}:{date:string;isTod
       <Line label="Needs reconciliation · live" value={data?data.provider.needsReconciliation:"—"}/>
       <Alert severity={data?.provider.needsReconciliation||data?.provider.placementFailures24h?"warning":"info"} sx={{fontSize:12}}>Recorded activity is not a live provider health check. No test call is triggered.</Alert>
     </Stack>
-   </SectionCard></Grid>
-   <Grid size={{xs:12,md:4}}><SectionCard title="Attendance delivery" subtitle="Events on selected date · latest delivery state" action={<Button size="small" disabled={!counts} onClick={()=>open("all","Attendance delivery records")}>View all</Button>}>
+   </SectionCard></Grid>}
+   {widgetVisible(preferences,"attendance-delivery")&&<Grid size={widgetSize(preferences,"attendance-delivery",4)}><SectionCard title="Attendance delivery" subtitle="Events on selected date · latest delivery state" action={<Button size="small" disabled={!counts} onClick={()=>open("all","Attendance delivery records")}>View all</Button>}>
     <Stack spacing={.6}>
       <Stack direction="row" justifyContent="space-between" alignItems="baseline"><Typography variant="h5" fontWeight={750}>{rate===null?"—":rate+"%"}</Typography><Typography variant="caption" color="text.secondary">{counts?counts.synced+" / "+counts.total+" delivered":"No statistics"}</Typography></Stack>
       <LinearProgress variant="determinate" value={rate??0} color="success" sx={{height:7,borderRadius:1,mb:.5}}/>
@@ -57,7 +58,7 @@ export function IntegrationMonitoringDashboard({date,isToday}:{date:string;isTod
       <Typography variant="caption" color="text.secondary">Last successful delivery: {stamp(data?.delivery.lastSuccessfulDelivery)}</Typography>
       {!isToday&&<Typography variant="caption" color="text.secondary">Historical date, current recorded outcomes.</Typography>}
     </Stack>
-   </SectionCard></Grid>
+   </SectionCard></Grid>}
   </Grid>
   <Dialog open={history} onClose={()=>setHistory(false)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
    <DialogTitle>Recent synchronization runs</DialogTitle><DialogContent dividers><Stack spacing={1.5}>{data?.syncRuns.map(run=><Box key={run.id} sx={{border:"1px solid",borderColor:"divider",borderRadius:1.5,p:1.5}}><Stack direction="row" justifyContent="space-between" spacing={1}><Typography variant="body2" fontWeight={700}>{stamp(run.startedAt)}</Typography><StatusChip status={run.status}/></Stack><Line label="Source / scope" value={(run.syncSource||"Unknown")+" / "+(run.syncScope||"Unknown")}/><Line label="Received / upserted" value={run.recordsReceived+" / "+run.recordsUpserted}/><Line label="Completed" value={stamp(run.completedAt)}/></Box>)}{!data?.syncRuns.length&&<Typography color="text.secondary">No sync runs recorded.</Typography>}</Stack></DialogContent><DialogActions><Button onClick={()=>setHistory(false)}>Close</Button><Button component={RouterLink} to="/settings/athulya">Open integration settings</Button></DialogActions>
