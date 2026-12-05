@@ -1,12 +1,14 @@
 import { Fragment, useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded";
 import PendingActionsRoundedIcon from "@mui/icons-material/PendingActionsRounded";
 import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchAthulyaSyncRuns, fetchCallingSettings, fetchServerClock, fetchSessionArtifacts, serverNow, startAthulyaSync, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
 import { MetricCard, PageHeader, StatusChip, OperationsTable } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
@@ -28,6 +30,26 @@ function scheduleDateLabel(value: string | null | undefined, referenceDate: stri
   const formatted = new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })
     .format(new Date(date + "T12:00:00Z"));
   return relative ? relative + " · " + formatted : formatted;
+}
+
+function caregiverPhoneForRecord(schedule: AthulyaSchedule, record: AttendanceRecord) {
+  const employeeId = String(record.employee.id || "").trim().toLowerCase();
+  if (!employeeId) return "";
+  const matches = schedule.caregivers.filter((caregiver) => String(caregiver.id || "").trim().toLowerCase() === employeeId);
+  return matches.length === 1 ? matches[0].phone : "";
+}
+
+function CaregiverContact({ phone, masked }: { phone?: string | null; masked?: string | null }) {
+  const display = String(phone || "").trim();
+  const dial = display.replace(/[\s().-]/g, "");
+  const valid = /^\+?\d{7,15}$/.test(dial);
+  return <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
+    <Box sx={{ minWidth: 0 }}>
+      <Typography variant="caption" color="text.secondary" display="block">Mobile number</Typography>
+      <Typography variant="body2" fontWeight={700} sx={{ overflowWrap: "anywhere" }}>{valid ? display : masked || "Phone unavailable"}</Typography>
+    </Box>
+    {valid && <Button component="a" href={`tel:${dial}`} size="small" variant="outlined" startIcon={<PhoneRoundedIcon />} aria-label={`Call caregiver at ${display}`}>Call caregiver</Button>}
+  </Stack>;
 }
 
 function attendanceTimeOnScheduleDate(dateValue: string | null | undefined, timeValue: string | null | undefined) {
@@ -131,11 +153,6 @@ function matchingAttendance(schedule: AthulyaSchedule, records: AttendanceRecord
 function scheduleSubmissionEvents(schedule: AthulyaSchedule, submissions: AthulyaAttendanceSubmission[]) {
   const ids = new Set([schedule.athulyaScheduleId, schedule.athulyaSchedulePk].filter(Boolean));
   return submissions.filter((event) => event.scheduleId && ids.has(event.scheduleId));
-}
-
-function latestStageSubmission(events: AthulyaAttendanceSubmission[], eventType: AthulyaAttendanceSubmission["eventType"]) {
-  return events.filter((event) => event.eventType === eventType)
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
 }
 
 function unifiedAttendanceStatus(schedule: AthulyaSchedule, records: AttendanceRecord[], now: number) {
@@ -340,6 +357,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const [selectedSchedule, setSelectedSchedule] = useState<AthulyaSchedule | null>(null);
   const [reviewFocus, setReviewFocus] = useState<{ sessionId: string; stage: "check_in" | "check_out" } | null>(null);
   const [reviewActualTime, setReviewActualAt] = useState("");
+  const [detailsTab, setDetailsTab] = useState<"overview" | "calls" | "sync">("overview");
   const [reviewMessage, setReviewMessage] = useState<{ severity: "success" | "error"; text: string } | null>(null);
   const [scheduleSyncNotice, setScheduleSyncNotice] = useState<{ severity: "info" | "success" | "error"; text: string } | null>(null);
   const [activeScheduleSync, setActiveScheduleSync] = useState<{ runId: string; date: string } | null>(null);
@@ -356,7 +374,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     mutationFn: (action: "approve" | "cancel") => {
       if (!reviewFocus) throw new Error("Select an attendance stage to review.");
       const actualAt = action === "approve"
-        ? attendanceTimeOnScheduleDate(selectedSchedule?.date, reviewActualTime)
+        ? attendanceTimeOnScheduleDate(reviewDate, reviewActualTime)
         : null;
       if (action === "approve" && !actualAt) throw new Error("Select a valid attendance time.");
       return submitAttendanceReviewDecision(reviewFocus.sessionId, {
@@ -370,6 +388,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["attendance"] }),
         queryClient.invalidateQueries({ queryKey: ["session-artifacts"] }),
+        queryClient.invalidateQueries({ queryKey: ["athulya-attendance-submissions"] }),
       ]);
     },
     onError: (error: any) => setReviewMessage({ severity: "error", text: error?.response?.data?.error || error.message || "Could not save the review decision." }),
@@ -486,8 +505,31 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     : "Choose a date";
 
   const selectedScheduleEvents = selectedSchedule ? scheduleSubmissionEvents(selectedSchedule, submissionEvents) : [];
-  const selectedCheckInSubmission = latestStageSubmission(selectedScheduleEvents, "check_in");
-  const selectedCheckOutSubmission = latestStageSubmission(selectedScheduleEvents, "check_out");
+  const reviewRecord = scheduleSessions.find((record) => record.sessionId === reviewFocus?.sessionId);
+  const reviewScheduledAt = reviewFocus?.stage === "check_out" ? reviewRecord?.scheduledEndAt : reviewRecord?.scheduledStartAt;
+  const reviewInstant = reviewScheduledAt ? new Date(reviewScheduledAt) : null;
+  const reviewDate = reviewInstant && Number.isFinite(reviewInstant.getTime())
+    ? new Date(reviewInstant.getTime() + 330 * 60_000).toISOString().slice(0, 10)
+    : selectedSchedule?.date;
+  const openReview = (schedule: AthulyaSchedule, sessionId: string, stage: "check_in" | "check_out") => {
+    setSelectedSchedule(schedule);
+    setDetailsTab("overview");
+    setReviewFocus({ sessionId, stage });
+    setReviewActualAt(currentTimeInIndia());
+    setReviewMessage(null);
+  };
+  const openDetails = (schedule: AthulyaSchedule) => {
+    setSelectedSchedule(schedule);
+    setDetailsTab("overview");
+    setReviewFocus(null);
+    setReviewMessage(null);
+  };
+  const closeDetails = () => {
+    if (reviewDecision.isPending) return;
+    setSelectedSchedule(null);
+    setReviewFocus(null);
+    setReviewMessage(null);
+  };
   const activeSortKey = sortBy.replace(/_(ascending|descending)$/, "") as ScheduleSortKey;
   const activeSortDirection = sortBy.endsWith("descending") ? "desc" : "asc";
   const changeSort = (key: ScheduleSortKey) => setSortBy((current) => {
@@ -561,19 +603,19 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     <Grid size={{ xs: 6 }}>
                       <Box sx={{ p: 0.9, minWidth: 0, height: "100%", borderRadius: 1.5, bgcolor: "#f7f9fb" }}>
                         <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.35 }}>Check in</Typography>
-                        <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                        <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                       </Box>
                     </Grid>
                     <Grid size={{ xs: 6 }}>
                       <Box sx={{ p: 0.9, minWidth: 0, height: "100%", borderRadius: 1.5, bgcolor: "#f7f9fb" }}>
                         <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.35 }}>Check out</Typography>
-                        <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                        <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                       </Box>
                     </Grid>
                   </Grid>
                 </Box>)}
               </Stack>
-              <Button size="small" variant="outlined" onClick={() => setSelectedSchedule(schedule)} sx={{ alignSelf: "flex-start", minHeight: 40 }}>View details</Button>
+              <Button size="small" variant="outlined" onClick={() => openDetails(schedule)} sx={{ alignSelf: "flex-start", minHeight: 40 }}>View details</Button>
             </Stack>
           </Card>;
         })}
@@ -668,13 +710,13 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
                     >{schedule.service || "—"}</TableCell>}
                   <TableCell tabIndex={0} onMouseEnter={enterCaregiverRow} onMouseLeave={leaveCaregiverRow} onFocus={enterCaregiverRow} onBlur={leaveCaregiverRow} sx={{ minWidth: 165, ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}>
-                    <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                    <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                   </TableCell>
                   <TableCell tabIndex={0} onMouseEnter={enterCaregiverRow} onMouseLeave={leaveCaregiverRow} onFocus={enterCaregiverRow} onBlur={leaveCaregiverRow} sx={{ minWidth: 165, ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}>
-                    <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => { setSelectedSchedule(schedule); setReviewFocus({ sessionId, stage }); setReviewActualAt(currentTimeInIndia()); setReviewMessage(null); }} />
+                    <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                   </TableCell>
                   {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><StatusChip compact status={status} /></TableCell>}
-                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><Button size="small" onClick={() => setSelectedSchedule(schedule)}>Details</Button></TableCell>}
+                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><Button size="small" onClick={() => openDetails(schedule)}>Details</Button></TableCell>}
                 </TableRow>;})}
               </Fragment>;
             })}
@@ -686,23 +728,26 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       </>}
     </Card>
 
-    <Dialog open={Boolean(selectedSchedule)} onClose={() => { setSelectedSchedule(null); setReviewFocus(null); }} fullWidth maxWidth="md" PaperProps={{ sx: { borderRadius: 3 } }}>
+    <Dialog open={Boolean(selectedSchedule)} onClose={closeDetails} fullWidth maxWidth={false} aria-labelledby="attendance-details-title" sx={{ "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } }} PaperProps={{ sx: { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0, display: "flex", flexDirection: "column" } }}>
       {selectedSchedule && <>
         <DialogTitle sx={{ px: { xs: 2, sm: 3 }, pt: 2.5, pb: 1.5 }}>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }} justifyContent="space-between">
             <Box sx={{ minWidth: 0 }}>
-              <Typography variant="h5" fontWeight={750} sx={{ overflowWrap: "anywhere" }}>{selectedSchedule.patient.name || "Patient schedule"}</Typography>
+              <Typography id="attendance-details-title" variant="h5" fontWeight={750} sx={{ overflowWrap: "anywhere" }}>Attendance Details</Typography>
+              <Typography variant="subtitle1" fontWeight={700}>{selectedSchedule.patient.name || "Patient schedule"}</Typography>
               <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" sx={{ mt: 0.5 }}>
                 <Typography variant="body2" color="text.secondary">{selectedSchedule.service || "Care service"}</Typography>
                 <Chip size="small" variant="outlined" label={`Schedule ID · ${selectedSchedule.athulyaScheduleId || selectedSchedule.athulyaSchedulePk || selectedSchedule.id}`} sx={{ height: 23, maxWidth: "100%", fontSize: 11, fontWeight: 650 }} />
               </Stack>
             </Box>
-            <StatusChip status={unifiedAttendanceStatus(selectedSchedule, scheduleSessions, clockNow)} />
+            <Stack direction="row" alignItems="center" spacing={1}><StatusChip status={unifiedAttendanceStatus(selectedSchedule, scheduleSessions, clockNow)} /><IconButton aria-label="Close attendance details" onClick={closeDetails} disabled={reviewDecision.isPending}><CloseRoundedIcon /></IconButton></Stack>
           </Stack>
         </DialogTitle>
-        <DialogContent dividers sx={{ px: { xs: 2, sm: 3 }, py: 2.5, bgcolor: "#fbfcfb" }}>
+        <Tabs value={detailsTab} onChange={(_, value: "overview" | "calls" | "sync") => setDetailsTab(value)} variant="scrollable" scrollButtons="auto" aria-label="Attendance details sections" sx={{ px: { xs: 1, sm: 3 }, flexShrink: 0, borderTop: "1px solid", borderColor: "divider" }}><Tab value="overview" label="Overview" /><Tab value="calls" label="Call History" /><Tab value="sync" label="Athulya Sync" /></Tabs>
+        <DialogContent dividers sx={{ px: { xs: 2, sm: 3 }, py: 2.5, bgcolor: "#fbfcfb", flex: 1, minHeight: 0, overflowY: "auto" }}>
           <Stack spacing={2}>
-            {reviewFocus && scheduleSessions.filter((record) => record.sessionId === reviewFocus.sessionId).map((record) => {
+            {reviewMessage && !reviewFocus && <Alert severity={reviewMessage.severity}>{reviewMessage.text}</Alert>}
+            {detailsTab === "overview" && reviewFocus && scheduleSessions.filter((record) => record.sessionId === reviewFocus.sessionId).map((record) => {
               const queryIndex = scheduleSessions.findIndex((item) => item.sessionId === record.sessionId);
               const artifacts = conversationQueries[queryIndex]?.data;
               const attempts = (artifacts?.callAttempts || []).filter((attempt) => attempt.stage === reviewFocus.stage && attempt.callTargetRole === "employee").sort((a, b) => a.attemptNumber - b.attemptNumber);
@@ -710,7 +755,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
               const transcript = attempt ? artifacts?.transcripts.find((item) => item.callAttemptId === attempt.id) : undefined;
               const summary = typeof attempt?.outcome?.transcript_summary === "string" ? attempt.outcome.transcript_summary : typeof attempt?.outcome?.summary === "string" ? attempt.outcome.summary : "";
               return <Card key={record.sessionId} variant="outlined" sx={{ p: 2, borderColor: "#efb5b5", boxShadow: "none" }}>
-                <Typography variant="subtitle1" fontWeight={800}>Care manager review · {reviewFocus.stage === "check_in" ? "Check-in" : "Check-out"}</Typography>
+                <Typography variant="subtitle1" fontWeight={800}>Mark as Completed · {reviewFocus.stage === "check_in" ? "Check-in" : "Check-out"}</Typography>
+                <Stack spacing={1} sx={{ mt: 1, mb: 1.5, p: 1.5, bgcolor: "#f6f8f7", borderRadius: 1.5 }}><Typography variant="body2" fontWeight={750}>{record.employee.name || "Caregiver"}</Typography><CaregiverContact phone={caregiverPhoneForRecord(selectedSchedule, record)} masked={record.employee.phoneMasked} /><Detail label="Scheduled attendance" value={reviewScheduledAt ? dateTimeLabel(reviewScheduledAt) : "Unavailable"} /></Stack>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Review the call recording and transcript, then confirm the actual attendance time or cancel the duty.</Typography>
                 {conversationQueries[queryIndex]?.isLoading && <LinearProgress sx={{ mb: 1 }} />}
                 {conversationQueries[queryIndex]?.isError && <Alert severity="error" sx={{ mb: 1 }}>Call evidence could not be loaded.</Alert>}
@@ -722,46 +768,16 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 </Stack>}
                 {reviewMessage && <Alert severity={reviewMessage.severity} sx={{ mb: 1.25 }}>{reviewMessage.text}</Alert>}
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 1.25 }}>
-                  <TextField size="small" type="date" label="Schedule date" value={selectedSchedule.date?.slice(0, 10) || ""} disabled InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 } }} />
-                  <TextField size="small" type="time" label="Actual attendance time" value={reviewActualTime} onChange={(event) => setReviewActualAt(event.target.value)} inputProps={{ step: 60 }} InputLabelProps={{ shrink: true }} helperText="Date is fixed to the schedule. Enter the confirmed time." sx={{ width: { xs: "100%", sm: 230 } }} />
+                  <TextField size="small" type="date" label="Attendance date" value={reviewDate?.slice(0, 10) || ""} disabled InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 } }} />
+                  <TextField size="small" type="time" label="Actual attendance time" value={reviewActualTime} onChange={(event) => setReviewActualAt(event.target.value)} inputProps={{ step: 60 }} InputLabelProps={{ shrink: true }} helperText="Date follows the scheduled stage (IST). Enter the confirmed time." sx={{ width: { xs: "100%", sm: 230 } }} />
                 </Stack>
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
-                  <Button variant="contained" color="success" disabled={!attempt || reviewDecision.isPending || !attendanceTimeOnScheduleDate(selectedSchedule.date, reviewActualTime)} onClick={() => reviewDecision.mutate("approve")}>{record[reviewFocus.stage === "check_in" ? "checkIn" : "checkOut"].status === "escalated" ? "Mark escalation done" : "Mark stage completed"}</Button>
+                  <Button variant="contained" color="success" disabled={!attempt || reviewDecision.isPending || !attendanceTimeOnScheduleDate(reviewDate, reviewActualTime)} onClick={() => reviewDecision.mutate("approve")}>{record[reviewFocus.stage === "check_in" ? "checkIn" : "checkOut"].status === "escalated" ? "Mark Escalation Done" : "Mark as Completed"}</Button>
                   <Button variant="outlined" color="error" disabled={reviewDecision.isPending} onClick={() => reviewDecision.mutate("cancel")}>Cancel duty</Button>
                 </Stack>
               </Card>;
             })}
-            <Card variant="outlined" sx={{ p: { xs: 1.25, sm: 1.5 }, boxShadow: "none", borderColor: "#d8e6df", bgcolor: "#f6faf8" }}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
-                <Typography variant="subtitle2" fontWeight={800}>Attendance timeline</Typography>
-                <Chip size="small" label="IST" variant="outlined" sx={{ height: 22, fontSize: 11 }} />
-              </Stack>
-              {scheduleAttendance.isLoading && <LinearProgress sx={{ mb: 0.5 }} />}
-              {scheduleAttendance.isError && <Typography variant="caption" color="error.main" sx={{ display: "block", mb: 0.5 }}>Actual attendance could not be loaded.</Typography>}
-              {([{
-                label: "Check-in",
-                scheduled: scheduledInstant(selectedSchedule.date, selectedSchedule.startTime),
-                actual: scheduleSessions.find((record) => record.checkIn.reportedAt)?.checkIn.reportedAt || selectedCheckInSubmission?.eventAt || null,
-                submission: selectedCheckInSubmission,
-              }, {
-                label: "Check-out",
-                scheduled: scheduledInstant(selectedSchedule.date, selectedSchedule.endTime),
-                actual: scheduleSessions.find((record) => record.checkOut.reportedAt)?.checkOut.reportedAt || selectedCheckOutSubmission?.eventAt || null,
-                submission: selectedCheckOutSubmission,
-              }]).map(({ label, scheduled, actual, submission }) => {
-                const scheduledLabel = scheduled ? dateTimeLabel(scheduled.toISOString()) : null;
-                const actualLabel = actual ? dateTimeLabel(actual) : null;
-                const showBoth = Boolean(scheduledLabel && actualLabel && scheduledLabel !== actualLabel);
-                return <Stack key={label} direction="row" alignItems="center" spacing={1} sx={{ py: 0.75, borderTop: "1px solid #e3ebe6" }}>
-                  <Typography variant="body2" fontWeight={700} sx={{ width: 78, flexShrink: 0 }}>{label}</Typography>
-                  <Typography variant="body2" sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
-                    {showBoth ? <><Box component="span" color="text.secondary" fontWeight={550}>{scheduledLabel}</Box><Box component="span" color="text.disabled" sx={{ mx: 0.5 }}>/</Box><Box component="span" color="success.dark" fontWeight={750}>{actualLabel}</Box></> : <Box component="span" color={actualLabel ? "success.dark" : "text.secondary"} fontWeight={actualLabel ? 750 : 600}>{actualLabel || scheduledLabel || "Time unavailable"}</Box>}
-                  </Typography>
-                  {submission?.status === "synced" ? <Chip size="small" icon={<TaskAltRoundedIcon sx={{ fontSize: "15px !important" }} />} label="Synced" color="success" variant="outlined" sx={{ height: 22, fontSize: 10, fontWeight: 700, "& .MuiChip-label": { px: 0.75 } }} /> : submission ? <StatusChip compact status={submission.status === "awaiting_api_specification" ? "pending" : submission.status} /> : <Chip size="small" label="Not synced" variant="outlined" sx={{ height: 22, fontSize: 10, color: "text.secondary", "& .MuiChip-label": { px: 0.75 } }} />}
-                </Stack>;
-              })}
-            </Card>
-
+            {detailsTab === "overview" && <>
             <Card variant="outlined" sx={{ p: { xs: 1.75, sm: 2.25 }, boxShadow: "none" }}>
               <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1.5 }}>Patient and care details</Typography>
               <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 2 }}>
@@ -791,16 +807,48 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     <Box sx={{ minWidth: 0, flex: 1 }}>
                       <Typography variant="caption" color="text.secondary" fontWeight={650}>CAREGIVER {index + 1}</Typography>
                       <Typography variant="body2" fontWeight={700} noWrap title={caregiver.name || caregiver.id || "Caregiver"}>{caregiver.name || "Caregiver"}</Typography>
-                      <Typography variant="caption" color="text.secondary" display="block" noWrap title={[caregiver.id && `ID ${caregiver.id}`, caregiver.phone].filter(Boolean).join(" · ")}>
-                        {[caregiver.id && `ID ${caregiver.id}`, caregiver.phone || "Phone unavailable"].filter(Boolean).join(" · ")}
-                      </Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">{caregiver.id ? `ID ${caregiver.id}` : "ID unavailable"}</Typography>
                     </Box>
                     <StatusChip compact status={caregiver.status || "pending"} />
                   </Stack>
+                  <Box sx={{ mt: 1.25 }}><CaregiverContact phone={caregiver.phone} /></Box>
                 </Card>)}
               </Box> : <Alert severity="info">No caregivers are listed on this schedule.</Alert>}
             </Card>
 
+            <Card variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, boxShadow: "none" }}>
+              <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1.5 }}><Typography variant="subtitle1" fontWeight={800}>Attendance by caregiver</Typography><Chip size="small" label="IST" variant="outlined" /></Stack>
+              {scheduleAttendance.isLoading && <LinearProgress />}
+              {scheduleAttendance.isError && <Alert severity="error">Attendance records could not be loaded.</Alert>}
+              {!scheduleSessions.length && <Alert severity="info">No attendance sessions are linked to this schedule yet.</Alert>}
+              <Stack spacing={1.5}>
+                {scheduleSessions.map((record) => <Card key={record.sessionId} variant="outlined" sx={{ p: 1.5, boxShadow: "none" }}>
+                  <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap spacing={1} sx={{ mb: 1.5 }}><Typography fontWeight={750}>{record.employee.name || "Caregiver"}</Typography><StatusChip compact status={record.sessionStatus} /></Stack>
+                  <CaregiverContact phone={caregiverPhoneForRecord(selectedSchedule, record)} masked={record.employee.phoneMasked} />
+                  <Grid container spacing={1.5} sx={{ mt: 0.5 }}>
+                    {(["checkIn", "checkOut"] as const).map((stage) => {
+                      const isCheckIn = stage === "checkIn";
+                      const state = record[stage];
+                      const stageKey = isCheckIn ? "check_in" : "check_out";
+                      const eligible = !["completed", "cancelled"].includes(record.sessionStatus) && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(state.status);
+                      return <Grid key={stage} size={{ xs: 12, sm: 6 }}>
+                        <Stack spacing={1} sx={{ p: 1.5, height: "100%", border: "1px solid", borderColor: "divider", borderRadius: 1.5, boxSizing: "border-box" }}>
+                          <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap><Typography fontWeight={750}>{isCheckIn ? "Check-in" : "Check-out"}</Typography><StatusChip compact status={state.status === "confirmed" ? (isCheckIn ? "Checked In" : "Checked Out") : state.status} /></Stack>
+                          <Detail label="Scheduled attendance" value={dateTimeLabel(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt)} />
+                          <Detail label="Actual attendance" value={state.reportedAt ? dateTimeLabel(state.reportedAt) : null} />
+                          <Typography variant="caption" color="text.secondary">Call attempts: {isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount}</Typography>
+                          {state.nextCallAt && <Detail label="Next call" value={dateTimeLabel(state.nextCallAt)} />}
+                          <Button size="small" variant="outlined" onClick={() => setDetailsTab("calls")}>View calls</Button>
+                          {eligible && <Button size="small" variant="contained" color="success" onClick={() => openReview(selectedSchedule, record.sessionId, stageKey)}>{state.status === "escalated" ? "Review escalation" : "Mark as Completed"}</Button>}
+                        </Stack>
+                      </Grid>;
+                    })}
+                  </Grid>
+                </Card>)}
+              </Stack>
+            </Card>
+            </>}
+            {detailsTab === "calls" && <>
             <Card variant="outlined" sx={{ p: { xs: 1.75, sm: 2.25 }, boxShadow: "none" }}>
               <Box sx={{ mb: 1.5 }}>
                 <Typography variant="subtitle1" fontWeight={800}>Call and retry history</Typography>
@@ -814,7 +862,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 const artifacts = query?.data;
                 return <Box key={record.sessionId} sx={{ mt: index ? 2 : 0, pt: index ? 2 : 0, borderTop: index ? "1px solid" : undefined, borderColor: "divider" }}>
                   <Stack direction={{ xs: "column", sm: "row" }} alignItems={{ sm: "center" }} justifyContent="space-between" spacing={0.5} sx={{ mb: 1 }}>
-                    <Box><Typography variant="body2" fontWeight={750}>{record.employee.name || "Caregiver"}</Typography><Typography variant="caption" color="text.secondary">Call session</Typography></Box>
+                    <Box><Typography variant="body2" fontWeight={750}>{record.employee.name || "Caregiver"}</Typography><Typography variant="caption" color="text.secondary">Call session</Typography><CaregiverContact phone={caregiverPhoneForRecord(selectedSchedule, record)} masked={record.employee.phoneMasked} /></Box>
                     <StatusChip compact status={record.sessionStatus} />
                   </Stack>
                   {query?.isLoading && <LinearProgress sx={{ mb: 1.25 }} />}
@@ -894,13 +942,32 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
               })}
             </Card>
 
-            <Card variant="outlined" sx={{ p: { xs: 1.75, sm: 2.25 }, boxShadow: "none" }}>
-              <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1.5 }}>Schedule reference</Typography>
-              <Detail label="Schedule ID" value={selectedSchedule.athulyaScheduleId || selectedSchedule.athulyaSchedulePk} />
-            </Card>
+            </>}
+            {detailsTab === "sync" && <Card variant="outlined" sx={{ p: { xs: 1.5, sm: 2 }, boxShadow: "none" }}>
+              <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 1.5 }}>Athulya attendance submissions</Typography>
+              {!isAdmin ? <Alert severity="info">Detailed submission history is available to administrators. Your caregiver attendance records are available in Overview.</Alert> : <>
+                {submissionQuery.isLoading && <LinearProgress />}
+                {submissionQuery.isError && <Alert severity="error">Could not load submission history.</Alert>}
+                {submissionQuery.isSuccess && !selectedScheduleEvents.length && <Alert severity="info">No submission records found in the selected date window.</Alert>}
+                <Stack spacing={1.25}>
+                  {[...selectedScheduleEvents].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).map((event) => <Card key={event.id} variant="outlined" sx={{ p: 1.5, boxShadow: "none" }}>
+                    <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1.25 }}><Typography fontWeight={750}>{event.eventType === "check_in" ? "Check-in" : "Check-out"} submission</Typography><StatusChip compact status={event.status} /></Stack>
+                    <Grid container spacing={1.5}>
+                      <Grid size={{ xs: 12, sm: 6 }}><Detail label="Caregiver" value={event.caregiverName} /></Grid>
+                      <Grid size={{ xs: 12, sm: 6 }}><Detail label="Attendance time" value={dateTimeLabel(event.eventAt)} /></Grid>
+                      <Grid size={{ xs: 12, sm: 6 }}><Detail label="Created" value={dateTimeLabel(event.createdAt)} /></Grid>
+                      <Grid size={{ xs: 12, sm: 6 }}><Detail label="API response" value={event.responseCode == null ? null : `HTTP ${event.responseCode}`} /></Grid>
+                      <Grid size={{ xs: 12, sm: 6 }}><Detail label="Retry count" value={String(event.retryCount)} /></Grid>
+                      <Grid size={{ xs: 12, sm: 6 }}><Detail label="External reference" value={event.externalReference} /></Grid>
+                    </Grid>
+                    {event.errorMessage && <Alert severity="warning" sx={{ mt: 1.25 }}>{event.errorMessage}</Alert>}
+                  </Card>)}
+                </Stack>
+              </>}
+            </Card>}
           </Stack>
         </DialogContent>
-        <DialogActions sx={{ px: { xs: 2, sm: 3 }, py: 1.75 }}><Button onClick={() => setSelectedSchedule(null)} variant="contained">Close</Button></DialogActions>
+        <DialogActions sx={{ px: { xs: 2, sm: 3 }, py: 1.75 }}><Button onClick={closeDetails} disabled={reviewDecision.isPending} variant="contained">Close</Button></DialogActions>
       </>}
     </Dialog>
   </Stack>;
