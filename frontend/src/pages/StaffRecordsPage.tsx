@@ -107,7 +107,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     setEditOpen(false);
   };
 
-  return <Stack spacing={{xs:1,sm:1.5,md:1.75}} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 360, sm: 320 }, pb: { xs: 1, md: 0 } }}>
+  return <Stack spacing={{xs:1,sm:1.5,md:1.75}} sx={{ height: { xs: "var(--mobile-content-height, calc(100dvh - 80px))", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 360, sm: 320 }, pb:{xs:0,sm:1,md:0} }}>
     <PageHeader eyebrow="WORKFORCE / ATTENDANCE ASSIGNMENTS" title="Care Givers" description="Manage care giver profiles and review their attendance assignments." />
     {query.isError && <Alert severity="error">Could not load care giver records from the backend.</Alert>}
     <Card sx={operationsListCardSx}>

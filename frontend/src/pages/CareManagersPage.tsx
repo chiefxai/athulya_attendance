@@ -99,7 +99,7 @@ export function CareManagersPage() {
       ])];
   };
 
-  return <Stack spacing={{xs:1,sm:1.5,md:1.75}} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 360, sm: 320 }, pb: { xs: 1, md: 0 } }}>
+  return <Stack spacing={{xs:1,sm:1.5,md:1.75}} sx={{ height: { xs: "var(--mobile-content-height, calc(100dvh - 80px))", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 360, sm: 320 }, pb:{xs:0,sm:1,md:0} }}>
     <PageHeader eyebrow="ORGANIZATION / CARE MANAGERS" title="Care Managers" description="Manage care manager accounts, integration identifiers, and access status." />
     {query.isError && <Alert severity="error">Could not load Care Managers: {errorMessage(query.error)}</Alert>}
     {toggle.isError && <Alert severity="error">Could not update account: {errorMessage(toggle.error)}</Alert>}
@@ -138,7 +138,7 @@ export function CareManagersPage() {
             </TableRow>;
           })}{query.isSuccess && filteredManagers.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 5, color: "text.secondary" }}>{managers.length === 0 ? "No Care Manager IDs have been imported yet. Sync Athulya schedules to load them." : "No Care Managers match your search or filters."}</TableCell></TableRow>}</TableBody>
         </Table></OperationsTable>}
-        {!query.isLoading && <TablePagination component="div" count={filteredManagers.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Care managers per page"} sx={isMobile ? { flexShrink: 0, overflowX: "auto", "& .MuiTablePagination-toolbar": { px: 1, minHeight: 52 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12 } } : { flexShrink: 0 }} />}
+        {!query.isLoading && <TablePagination component="div" count={filteredManagers.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Care managers per page"} sx={isMobile ? { flexShrink: 0, overflowX: "auto", "& .MuiTablePagination-toolbar": { px: 0.5, minHeight: 44 }, "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows": { fontSize: 12 } } : { flexShrink: 0 }} />}
       </CardContent>
     </Card>
 

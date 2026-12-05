@@ -91,7 +91,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
     save.mutate(form);
   };
 
-  return <Stack spacing={{xs:1,sm:1.5}} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: 360, minWidth: 0, overflow: "hidden", boxSizing: "border-box" }}>
+  return <Stack spacing={{xs:1,sm:1.5}} sx={{ height: { xs: "var(--mobile-content-height, calc(100dvh - 80px))", sm: "calc(100dvh - 152px)" }, minHeight: 360, minWidth: 0, overflow: "hidden", boxSizing: "border-box" }}>
     <PageHeader title="Settings" actions={<Tabs value={section} onChange={(_, value: "calling" | "api" | "athulya") => navigate(`/settings/${value}`)} aria-label="Settings sections" variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
       <Tab value="calling" label="Call Settings" />
       <Tab value="api" label="API Configuration" />

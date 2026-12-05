@@ -18,7 +18,7 @@ export function PageHeader({ title, actions, titleActions, showOutboundOnly = fa
   const target = useContext(PageHeaderTargetContext);
   if (!target) return null;
   return createPortal(
-    <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ xs: "stretch", sm: "center" }} spacing={{ xs: 1, sm: 2 }} sx={{ width: "100%", minWidth: 0 }}>
+    <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ xs: "stretch", sm: "center" }} spacing={{ xs: 0.5, sm: 2 }} sx={{ width: "100%", minWidth: 0 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0, flex: 1, flexWrap: "wrap" }}>
         <Typography variant="h5" sx={{ fontWeight: 750 }} noWrap>{title}</Typography>
         {showOutboundOnly && <Chip label="Outbound only" size="small" sx={{ bgcolor: "#edf6f2", color: "#246b59", fontWeight: 650 }} />}
@@ -35,7 +35,7 @@ export function PageHeader({ title, actions, titleActions, showOutboundOnly = fa
 export const operationsListCardSx={display:"flex",flexDirection:"column",flex:"1 1 0",minHeight:0,minWidth:0,overflow:"hidden",borderRadius:{xs:1.25,sm:1}} as const;
 export const operationsListTableSx={flex:1,minHeight:0,overflow:"auto"} as const;
 export const operationsListMobileSx={p:0.5,flex:"1 1 0",minHeight:0,overflowY:"auto","& > *":{flexShrink:0}} as const;
-export const operationsListPaginationSx={flexShrink:0,overflowX:"auto","& .MuiTablePagination-toolbar":{px:{xs:1,sm:2},minHeight:52},"& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":{fontSize:{xs:12,sm:14}}} as const;
+export const operationsListPaginationSx={flexShrink:0,overflowX:"auto","& .MuiTablePagination-toolbar":{px:{xs:0.5,sm:2},minHeight:{xs:44,sm:52}},"& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":{fontSize:{xs:12,sm:14}}} as const;
 
 export function OperationsTable({ children, sx, ...props }: TableContainerProps) {
   return <TableContainer

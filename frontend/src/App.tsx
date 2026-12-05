@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -64,6 +64,22 @@ function App() {
     queryClient.clear();
   };
   const [headerTarget, setHeaderTarget] = useState<HTMLElement | null>(null);
+  const [headerElement, setHeaderElement] = useState<HTMLElement | null>(null);
+  const [headerHeight, setHeaderHeight] = useState(72);
+  // The header can grow when date controls wrap or settings tabs are visible.
+  // Use its actual height instead of reserving a fixed amount on every page.
+  useLayoutEffect(() => {
+    if (!headerElement) return;
+    const measure = () => {
+      const height = Math.ceil(headerElement.getBoundingClientRect().height);
+      if (height > 0) setHeaderHeight(current => current === height ? current : height);
+    };
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(headerElement);
+    window.addEventListener("resize", measure);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
+  }, [headerElement, headerTarget, location.pathname]);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const drawer = (
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%", px: { xs: 1, sm: 2 }, py: { xs: 1, sm: 2.5 }, overflowY: "auto" }}>
@@ -102,9 +118,9 @@ function App() {
   if (user.mustChangePassword || changePasswordOpen) return <ChangePasswordPage user={user} required={user.mustChangePassword === true} onChanged={(updatedUser) => { setUser(updatedUser); setChangePasswordOpen(false); }} onCancel={user.mustChangePassword ? undefined : () => setChangePasswordOpen(false)} onSignOut={() => void logout()} />;
 
   return (
-    <Box sx={{ display: "flex", minHeight: "100vh", width: "100%", overflowX: "hidden" }}>
-      <AppBar position="fixed" elevation={0} color="inherit" sx={{ borderBottom: "1px solid #e8eeeb", bgcolor: "rgba(255,255,255,.9)", backdropFilter: "blur(10px)", width: { md: `calc(100% - ${drawerWidth}px)` }, ml: { md: `${drawerWidth}px` } }}>
-        <Toolbar sx={{ minHeight: "72px !important", px: { xs: 0.75, sm: 2, md: 4 } }}>
+    <Box sx={{ display: "flex", minHeight: "100dvh", width: "100%", overflowX: "hidden", "--mobile-header-height": headerHeight + "px", "--mobile-page-top-gap": "4px", "--mobile-page-bottom-gap": "max(4px, env(safe-area-inset-bottom, 0px))", "--mobile-content-height": "calc(100dvh - var(--mobile-header-height) - var(--mobile-page-top-gap) - var(--mobile-page-bottom-gap))" }}>
+      <AppBar ref={setHeaderElement} position="fixed" elevation={0} color="inherit" sx={{ borderBottom: "1px solid #e8eeeb", bgcolor: "rgba(255,255,255,.9)", backdropFilter: "blur(10px)", width: { md: `calc(100% - ${drawerWidth}px)` }, ml: { md: `${drawerWidth}px` } }}>
+        <Toolbar sx={{ minHeight: { xs: "56px !important", sm: "72px !important" }, px: { xs: 0.75, sm: 2, md: 4 }, py: { xs: 0.5, sm: 0 } }}>
           <IconButton onClick={() => setMobileOpen(true)} sx={{ display: { md: "none" }, mr: 1 }} aria-label="Open navigation"><MenuRoundedIcon /></IconButton>
           <Box ref={setHeaderTarget} sx={{ flex: 1, minWidth: 0 }} />
         </Toolbar>
@@ -113,7 +129,7 @@ function App() {
         <Drawer variant="temporary" open={mobileOpen} onClose={() => setMobileOpen(false)} ModalProps={{ keepMounted: true }} sx={{ display: { xs: "block", md: "none" }, "& .MuiDrawer-paper": { width: drawerWidth, boxSizing: "border-box" } }}>{drawer}</Drawer>
         <Drawer variant="permanent" open sx={{ display: { xs: "none", md: "block" }, "& .MuiDrawer-paper": { width: drawerWidth, boxSizing: "border-box", borderRight: "1px solid #e8eeeb" } }}>{drawer}</Drawer>
       </Box>
-      <Box component="main" sx={{ flex: "1 1 auto", minWidth: 0, maxWidth: { xs: "100%", md: `calc(100% - ${drawerWidth}px)` }, boxSizing: "border-box", px: { xs: 0.5, sm: 3, lg: 5 }, pt: { xs: "128px", sm: "104px" }, pb: { xs: 1, sm: 6 } }}>
+      <Box component="main" sx={{ flex: "1 1 auto", minWidth: 0, maxWidth: { xs: "100%", md: `calc(100% - ${drawerWidth}px)` }, boxSizing: "border-box", px: { xs: 0.5, sm: 3, lg: 5 }, pt: { xs: "calc(var(--mobile-header-height) + var(--mobile-page-top-gap))", sm: "104px" }, pb: { xs: "var(--mobile-page-bottom-gap)", sm: 6 } }}>
         <PageHeaderTargetContext.Provider value={headerTarget}>
         <Routes>
           <Route path="/" element={<OperationsPage isAdmin={user.role === "admin"} userId={user.id} />} />
