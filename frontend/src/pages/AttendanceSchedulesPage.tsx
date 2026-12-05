@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
 import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded";
@@ -12,7 +12,7 @@ import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchAthulyaSyncRuns, fetchCallingSettings, fetchServerClock, fetchSessionArtifacts, serverNow, startAthulyaSync, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
-import { MetricCard, PageHeader, StatusChip, OperationsTable, SearchFilterBar, attendanceClosureLabel, attendanceClosureReason } from "../components/OperationsUI";
+import { PageHeader, StatusChip, OperationsTable, SearchFilterBar, attendanceClosureLabel, attendanceClosureReason } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
 
 type ScheduleSortKey = "check_in" | "check_out" | "status" | "patient" | "caregivers" | "service";
@@ -556,6 +556,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const dateChoice = selectedDate === today ? "today" : selectedDate === shiftDate(today,-1) ? "yesterday" : selectedDate === shiftDate(today,1) ? "tomorrow" : "selected date";
   const selectDate = (value: string) => { setSelectedDate(value); setBranch(""); setManager(""); setPage(0); };
   const kpiValue = (filter: DutyFilter) => schedules.isSuccess && (filter === "all" || attendance.isSuccess) ? countFor(filter).toLocaleString() : "—";
+  const dutyFilterSummary = ({ all: "", upcoming: "Upcoming", in_progress: "In Progress", attention: "Attention Required", completed: "Completed", "completed in Athulya": "Completed in Athulya", cancelled: "Cancelled / closed" } satisfies Record<DutyFilter, string>)[dutyFilter];
   const clearFilters = () => { setSearch(""); setBranch(""); setManager(""); setDutyFilter("all"); setStageFilter("all"); };
   const dateLabel = selectedDate
     ? new Date(`${selectedDate}T12:00:00+05:30`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" })
@@ -609,9 +610,13 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         { key: "in_progress", label: "In Progress", icon: <AccessTimeRoundedIcon />, tint: "#e9efff", accent: "#1557c0" },
         { key: "attention", label: "Attention Required", icon: <ErrorOutlineRoundedIcon />, tint: "#fff0ed", accent: "#c44747" },
         { key: "completed", label: "Completed", icon: <TaskAltRoundedIcon />, tint: "#e5f5ee", accent: "#178264" },
-      ] as const).map(kpi => <Box key={kpi.key} sx={{ minWidth: 0, gridColumn: { xs: kpi.key === "completed" ? "span 2" : "auto", md: "auto" }, borderRadius: 3, outline: dutyFilter === kpi.key ? "2px solid" : "none", outlineColor: "primary.main", outlineOffset: -2 }}>
-        <MetricCard compact label={kpi.label} value={kpiValue(kpi.key)} icon={kpi.icon} tint={kpi.tint} accent={kpi.accent} onClick={() => setDutyFilter(kpi.key)} detail={kpi.key === "completed" && attendance.isSuccess ? countFor("completed in Athulya") + " completed in Athulya" : undefined} />
-      </Box>)}
+      ] as const).map(kpi => <Card key={kpi.key} component="button" type="button" variant="outlined" aria-label={`Filter by ${kpi.label}: ${kpiValue(kpi.key)}${kpi.key === "completed" && attendance.isSuccess ? `, including ${countFor("completed in Athulya")} completed in Athulya` : ""}`} onClick={() => { setDutyFilter(kpi.key); setPage(0); }} sx={{ display: "flex", alignItems: "center", gap: 1.25, width: "100%", minWidth: 0, height: 72, gridColumn: { xs: kpi.key === "completed" ? "span 2" : "auto", md: "auto" }, px: { xs: 1, lg: 1.5 }, py: 0.75, textAlign: "left", cursor: "pointer", fontFamily: "inherit", "&:hover": { bgcolor: "action.hover" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}>
+        <Box sx={{ width: { xs: 28, lg: 34 }, height: { xs: 28, lg: 34 }, flexShrink: 0, display: "grid", placeItems: "center", borderRadius: 2, bgcolor: kpi.tint, color: kpi.accent, "& .MuiSvgIcon-root": { fontSize: 19 } }}>{kpi.icon}</Box>
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.15, fontWeight: 600, fontSize: { xs: 11, lg: 12 } }}>{kpi.label}</Typography>
+          <Typography component="div" sx={{ fontSize: 22, fontWeight: 750, lineHeight: 1.1, fontVariantNumeric: "tabular-nums", mt: 0.25 }}>{kpiValue(kpi.key)}</Typography>
+        </Box>
+      </Card>)}
     </Box>
     <Card sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: { xs: 400, md: 0 }, overflow: "hidden" }}>
       {schedules.isLoading && <LinearProgress />}
@@ -620,18 +625,22 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 1.5, sm: 2 }, mt: 1, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
       {schedulesData.length >= 5000 && <Alert severity="warning">Schedule limit reached; results and KPI totals may be incomplete.</Alert>}
       <Box sx={{ flexShrink: 0 }}>
-        <SearchFilterBar search={search} onSearchChange={setSearch} searchLabel="Search patient, caregiver, staff ID or schedule ID" resultCount={sortedSchedules.length} resultLabel="duties" activeFilters={Number(!!branch) + Number(!!manager) + Number(dutyFilter !== "all") + Number(stageFilter !== "all")} onClearFilters={clearFilters} filters={<>
+        <SearchFilterBar search={search} onSearchChange={setSearch} searchLabel="Search patient, caregiver, staff ID or schedule ID" resultCount={sortedSchedules.length} resultLabel="duties" showResultCount={false} filterSummary={dutyFilterSummary} showDone activeFilters={Number(!!branch) + Number(!!manager) + Number(dutyFilter !== "all") + Number(stageFilter !== "all")} onClearFilters={clearFilters} filters={<>
+          <FormControl component="fieldset">
+            <FormLabel component="legend" sx={{ fontSize: 13, fontWeight: 600 }}>Attendance stage</FormLabel>
+            <RadioGroup value={stageFilter} onChange={event => setStageFilter(event.target.value as StageFilter)} sx={{ "& .MuiFormControlLabel-label": { fontSize: 13 }, "& .MuiRadio-root": { py: 0.5 } }}>
+              <FormControlLabel value="all" control={<Radio size="small" />} label="All duties" />
+              <FormControlLabel value="check_in" control={<Radio size="small" />} label={dateChoice === "today" ? "Check-ins today" : "Check-ins on selected date"} />
+              <FormControlLabel value="check_out" control={<Radio size="small" />} label={dateChoice === "today" ? "Check-outs today" : "Check-outs on selected date"} />
+              <FormControlLabel value="overnight" control={<Radio size="small" />} label="Overnight duties" />
+            </RadioGroup>
+          </FormControl>
+          <Divider />
           <TextField select size="small" label="Branch" value={branch} onChange={event => setBranch(event.target.value)}><MenuItem value="">All branches</MenuItem>{branchOptions.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
           {isAdmin && <TextField select size="small" label="Care manager" value={manager} onChange={event => setManager(event.target.value)}><MenuItem value="">All care managers</MenuItem>{managerOptions.map(([id,name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}</TextField>}
           <TextField select size="small" label="Duty status" value={dutyFilter} onChange={event => setDutyFilter(event.target.value as DutyFilter)}>{([["all","All statuses"],["upcoming","Upcoming"],["in_progress","In progress"],["attention","Attention required"],["completed","Completed (all)"],["completed in Athulya","Completed in Athulya"],["cancelled","Cancelled / closed"]] as const).map(([value,label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
         </>} />
-        <Tabs value={stageFilter} onChange={(_, value: StageFilter) => setStageFilter(value)} variant="scrollable" scrollButtons="auto" aria-label="Attendance stage filters" sx={{ px: 1.5, minHeight: 42, borderBottom: "1px solid", borderColor: "divider", "& .MuiTab-root": { minHeight: 42, textTransform: "none", fontSize: 13 } }}>
-          <Tab value="all" label="All duties" />
-          <Tab value="check_in" label={dateChoice === "today" ? "Check-ins today" : "Check-ins on date"} />
-          <Tab value="check_out" label={dateChoice === "today" ? "Check-outs today" : "Check-outs on date"} />
-          <Tab value="overnight" label="Overnight" />
-        </Tabs>
-        {(search || branch || manager || dutyFilter !== "all" || stageFilter !== "all") && <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 2, py: 0.25 }}><Typography variant="caption" color="text.secondary">{sortedSchedules.length} matching duties · {dateLabel}</Typography><Button size="small" onClick={clearFilters}>Clear filters</Button></Stack>}
+
       </Box>
       {isMobile && <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap sx={{ px: 1, py: 0.75, flexShrink: 0, borderBottom: "1px solid #e8edf3", bgcolor: "#fff" }}>
         <TextField select size="small" label="Rows/page" value={rowsPerPage} onChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} sx={{ width: 94 }}>
