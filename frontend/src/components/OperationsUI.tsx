@@ -1,7 +1,9 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Alert, Box, Button, Card, CardContent, Chip, InputAdornment, Popover, Stack, TableContainer, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, CardContent, Chip, IconButton, Menu, MenuItem, InputAdornment, Popover, Stack, TableContainer, TextField, Typography } from "@mui/material";
 import type { TableContainerProps } from "@mui/material/TableContainer";
+import MoreVertRoundedIcon from "@mui/icons-material/MoreVertRounded";
+import { normalizeIndianMobile } from "../utils/phone";
 import FilterListRoundedIcon from "@mui/icons-material/FilterListRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 
@@ -46,8 +48,26 @@ export function OperationsTable({ children, sx, ...props }: TableContainerProps)
   >{children}</TableContainer>;
 }
 
+export function DirectoryActions({ label, actions }: { label: string; actions: Array<{ label: string; onClick?: () => void; href?: string; disabled?: boolean; danger?: boolean }> }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return <>
+    <IconButton size="small" aria-label={label} aria-haspopup="menu" aria-expanded={Boolean(anchor)} onClick={(event) => setAnchor(event.currentTarget)}><MoreVertRoundedIcon /></IconButton>
+    <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
+      {actions.map((action) => action.href
+        ? <MenuItem key={action.label} component="a" href={action.href} disabled={action.disabled} onClick={() => setAnchor(null)}>{action.label}</MenuItem>
+        : <MenuItem key={action.label} disabled={action.disabled} sx={{ color: action.danger ? "error.main" : "inherit" }} onClick={() => { setAnchor(null); action.onClick?.(); }}>{action.label}</MenuItem>)}
+    </Menu>
+  </>;
+}
+
+export function DirectoryPhone({ phone, masked }: { phone?: string | null; masked?: string | null }) {
+  const number = normalizeIndianMobile(phone || "");
+  return number ? <Typography component="a" href={`tel:${number}`} variant="body2" sx={{ color: "primary.main", fontWeight: 650, textDecoration: "none", whiteSpace: "nowrap", "&:hover": { textDecoration: "underline" } }} aria-label={`Call ${number}`}>{phone}</Typography>
+    : <>{masked || phone || "Not supplied"}</>;
+}
+
 export function DirectoryMobileCard({ children }: { children: ReactNode }) {
-  return <Card variant="outlined" sx={{ borderColor: "#e2e8f0", borderRadius: 1.5, bgcolor: "#fff", boxShadow: "0 2px 8px rgba(15, 23, 42, 0.045)", overflow: "hidden" }}>
+  return <Card variant="outlined" sx={{ borderColor: "#e2e8f0", borderRadius: 1.5, bgcolor: "#fff", boxShadow: "0 2px 8px rgba(15, 23, 42, 0.045)", overflow: "hidden", flexShrink: 0 }}>
     <CardContent sx={{ p: 2, "&:last-child": { pb: 2 } }}>{children}</CardContent>
   </Card>;
 }
