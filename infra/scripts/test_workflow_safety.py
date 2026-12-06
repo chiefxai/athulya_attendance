@@ -70,6 +70,15 @@ class WorkflowSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unrelated"):
             requires_frontend_cutover({"resource_changes": [frontend, {"address": "google_storage_bucket.recordings", "change": {"actions": ["delete"]}}]}, "gcp", "dev")
 
+    def test_targeted_dev_backend_migrates_addresses_without_frontend_changes(self):
+        backend = (ROOT / ".github/workflows/deploy-dev-backend.yml").read_text()
+        self.assertLess(backend.index("verify_dev_env.sh"), backend.index("migrate_frontend_state_addresses.sh"))
+        self.assertLess(backend.index("migrate_frontend_state_addresses.sh"), backend.index("Plan and apply only backend services"))
+        self.assertIn("Backend releases must never update, create or delete a legacy frontend", backend)
+        script = (ROOT / "infra/scripts/migrate_frontend_state_addresses.sh").read_text()
+        self.assertIn("state mv -lock-timeout=10m", script)
+        self.assertNotIn("terraform -chdir=infra/gcp apply", script)
+
     def test_frontend_is_vercel_only_by_default(self):
         terraform = (ROOT / "infra/gcp/main.tf").read_text()
         self.assertIn('count               = var.frontend_removal_stage ? 1 : 0', terraform)

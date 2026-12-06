@@ -55,6 +55,7 @@ jobs:
       AWS_REGION: ${{ vars.AWS_DEV_REGION }}
       GCP_STATE_BUCKET: ${{ vars.GCP_DEV_TF_STATE_BUCKET }}
       AWS_STATE_BUCKET: ${{ vars.AWS_DEV_TF_STATE_BUCKET }}
+      VERCEL_DEV_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_DEV_AUTOMATION_BYPASS_SECRET }}
     steps:
       - uses: actions/checkout@v4
       - name: Require output publication token

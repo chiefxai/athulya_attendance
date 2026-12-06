@@ -13,6 +13,7 @@ fi
 gateway="$(jq -er .sarvam_gateway_origin "$vars")"
 domain="$(jq -r '.vercel_prod_domain // ""' "$vars")"
 python infra/scripts/verify_vercel_frontend.py "$environment" "$gateway" "$domain"
+bash infra/scripts/migrate_frontend_state_addresses.sh
 image="$(gcloud run services describe "attendance-$environment-frontend" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json | jq -er '.template.containers[0].image // .spec.template.spec.containers[0].image')"
 temp="$(mktemp)"
 plan="$(mktemp)"

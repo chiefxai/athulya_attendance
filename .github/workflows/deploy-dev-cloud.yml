@@ -68,6 +68,7 @@ jobs:
       AWS_ACCOUNT_ID: ${{ vars.AWS_DEV_ACCOUNT_ID }}
       GCP_STATE_BUCKET: ${{ vars.GCP_DEV_TF_STATE_BUCKET }}
       AWS_STATE_BUCKET: ${{ vars.AWS_DEV_TF_STATE_BUCKET }}
+      VERCEL_DEV_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_DEV_AUTOMATION_BYPASS_SECRET }}
       AWS_REGION: ${{ vars.AWS_DEV_REGION }}
     steps:
       - uses: actions/checkout@v4
@@ -136,6 +137,7 @@ jobs:
           jq --arg origin "$GATEWAY_ORIGIN" '.sarvam_gateway_origin=$origin' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
+          bash infra/scripts/migrate_frontend_state_addresses.sh
           terraform -chdir=infra/gcp plan -lock-timeout=10m -input=false \
             -target=google_artifact_registry_repository.images \
             -target=google_service_account.recordings_s3 \
