@@ -91,14 +91,14 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
     save.mutate(form);
   };
 
-  return <Stack spacing={{xs:1,sm:1.5}} sx={{ height: { xs: "var(--mobile-content-height, calc(100dvh - 80px))", sm: "calc(100dvh - 152px)" }, minHeight: 360, minWidth: 0, overflow: "hidden", boxSizing: "border-box" }}>
+  return <Stack spacing={{xs:1,sm:1.5}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:360}, minWidth: 0, overflow:{xs:"visible",md:"hidden"}, boxSizing:"border-box" }}>
     <PageHeader title="Settings" actions={<Tabs value={section} onChange={(_, value: "calling" | "api" | "athulya") => navigate(`/settings/${value}`)} aria-label="Settings sections" variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
       <Tab value="calling" label="Call Settings" />
       <Tab value="api" label="API Configuration" />
       <Tab value="athulya" label="Athulya Integration" />
     </Tabs>} />
     {section === "calling" ? <>
-      <Stack spacing={{xs:1,sm:1.5}} sx={{ flex: "1 1 0", minHeight: 0, minWidth: 0, overflowY: "auto", overflowX: "hidden", overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}>
+      <Stack spacing={{xs:1,sm:1.5}} sx={{ flex:{xs:"0 0 auto",md:"1 1 0"}, minHeight: 0, minWidth: 0, overflowY:{xs:"visible",md:"auto"}, overflowX:{xs:"visible",md:"hidden"}, overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}>
         {settings.isLoading && <Box sx={{ display: "flex", justifyContent: "center", py: 5 }}><CircularProgress /></Box>}
         {settings.isError && <Alert severity="error">Could not load calling settings: {settingError(settings.error)}</Alert>}
         {settings.data && <Stack component="form" id="calling-settings-form" onSubmit={submit} spacing={{xs:1,sm:1.5}}>
@@ -183,15 +183,15 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
 </Stack></AccordionDetails></Accordion>
         </Stack>}
       </Stack>
-      {settings.data && <Stack spacing={1} sx={{ flexShrink: 0, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper", p: 1.5, borderRadius: 1.5 }}>          {save.isError && <Alert severity="error">{settingError(save.error)}</Alert>}
+      {settings.data && <Stack spacing={1} sx={{ flexShrink: 0, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper", p:{xs:1,md:1.5}, borderRadius: 1.5 }}>          {save.isError && <Alert severity="error">{settingError(save.error)}</Alert>}
           {save.isSuccess && <Alert severity="success">Calling settings saved.</Alert>}
           {reset.isError && <Alert severity="error">{settingError(reset.error)}</Alert>}
           {reset.isSuccess && <Alert severity="success">Workspace overrides cleared; environment defaults are active.</Alert>}
 <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="flex-end">            <Button variant="outlined" startIcon={reset.isPending ? <CircularProgress size={16} /> : <RestartAltRoundedIcon />} disabled={reset.isPending || save.isPending} onClick={() => { if (window.confirm("Reset all calling overrides to environment defaults?")) reset.mutate(); }}>Reset to .env defaults</Button>
             <Button type="submit" form="calling-settings-form" variant="contained" startIcon={save.isPending ? <CircularProgress size={16} color="inherit" /> : <SaveRoundedIcon />} disabled={save.isPending || reset.isPending}>Save settings</Button>
 </Stack></Stack>}
-    </> : section === "api" ? <Stack spacing={{xs:1,sm:1.5}} sx={{ flex: "1 1 0", minHeight: 0, minWidth: 0, overflowY: "auto", overflowX: "hidden", overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}><ApiAccessPage section="settings" /></Stack> : <>
-      <Stack spacing={{xs:1,sm:1.5}} sx={{ flex: "1 1 0", minHeight: 0, minWidth: 0, overflowY: "auto", overflowX: "hidden", overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}>
+    </> : section === "api" ? <Stack spacing={{xs:1,sm:1.5}} sx={{ flex:{xs:"0 0 auto",md:"1 1 0"}, minHeight: 0, minWidth: 0, overflowY:{xs:"visible",md:"auto"}, overflowX:{xs:"visible",md:"hidden"}, overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}><ApiAccessPage section="settings" /></Stack> : <>
+      <Stack spacing={{xs:1,sm:1.5}} sx={{ flex:{xs:"0 0 auto",md:"1 1 0"}, minHeight: 0, minWidth: 0, overflowY:{xs:"visible",md:"auto"}, overflowX:{xs:"visible",md:"hidden"}, overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}>
               <Card><CardContent><Stack spacing={{xs:1,sm:2}}>
         <Typography variant="h6">Connection mode</Typography>
         <Typography variant="body2" color="text.secondary">When enabled, schedule imports and attendance submissions use the mock Athulya server. When disabled, they use the live Athulya URL and credentials saved below. Mock submissions clear when the mock service restarts.</Typography>
@@ -244,7 +244,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
       </Stack></CardContent></Card>
 
       </Stack>
-      {integration.data && <Stack spacing={1} sx={{ flexShrink: 0, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper", p: 1.5, borderRadius: 1.5 }}>        {saveIntegration.isError && <Alert severity="error">{settingError(saveIntegration.error)}</Alert>}
+      {integration.data && <Stack spacing={1} sx={{ flexShrink: 0, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper", p:{xs:1,md:1.5}, borderRadius: 1.5 }}>        {saveIntegration.isError && <Alert severity="error">{settingError(saveIntegration.error)}</Alert>}
         {saveIntegration.isSuccess && <Alert severity="success">Athulya settings saved.</Alert>}
         {testIntegration.isError && <Alert severity="error">Connection test failed: {settingError(testIntegration.error)}</Alert>}
         {testIntegration.isSuccess && <Alert severity="success">Connected. Athulya returned {testIntegration.data.recordsReceived} schedule record(s) for {testIntegration.data.scheduleDate}.</Alert>}

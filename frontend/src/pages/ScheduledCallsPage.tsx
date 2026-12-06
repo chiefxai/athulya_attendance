@@ -112,7 +112,7 @@ export function ScheduledCallsPage() {
   const [stageFilter, setStageFilter] = useState("all");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
-  const isMobile=useMediaQuery(theme=>theme.breakpoints.down("sm"));
+  const isMobile=useMediaQuery(theme=>theme.breakpoints.down("md"));
   useEffect(()=>{setRowsPerPage(isMobile?5:25);setPage(0);},[isMobile]);
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
   const [detailsTab, setDetailsTab] = useState(0);
@@ -234,7 +234,7 @@ export function ScheduledCallsPage() {
   const statusCell = (row: Row) => <><StatusChip status={row.queueStatus} />{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}{row.queueStatus === "needs attention" && row.systemItem?.latestAttemptStatus ? " · " + row.systemItem.latestAttemptStatus.replaceAll(/[_-]/g, " ") : ""}</Typography> : null}</>;
   const nextCell = (row: Row) => row.systemItem?.queueRunAt && row.queueStatus === "queued" ? <><Typography variant="body2" fontWeight={650}>{timeLabel(row.systemItem.queueRunAt)}</Typography><Typography variant="caption" color="text.secondary" display="block">{dateLabel(appDateKey(row.systemItem.queueRunAt))}</Typography></> : <Typography variant="body2">{row.callTime}</Typography>;
   const emptyMessage = rows.length ? "No call items match these filters." : "No calls are scheduled for " + dateText + ".";
-  return <Stack spacing={{xs:1,sm:1.5,md:1.75}} sx={{height:{xs:"var(--mobile-content-height, calc(100dvh - 80px))",sm:"calc(100dvh - 152px)"},minHeight:{xs:360,sm:320},pb:{xs:0,sm:1,md:0},minWidth:0}}>
+  return <Stack spacing={{xs:1,md:1.75}} sx={{height:{xs:"auto",md:"calc(100dvh - 152px)"},minHeight:{xs:0,md:320},pb:0,minWidth:0}}>
     <PageHeader title="Scheduled Calls" actions={<Stack direction="row" spacing={1} alignItems="center" sx={{ width: { xs: "100%", sm: "auto" } }}>
       <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={event => selectDate(event.target.value || todayInIndia())} InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 }, flex: { xs: 1, sm: "initial" } }} />
       <Button size="small" onClick={() => selectDate(todayInIndia())} disabled={selectedDate === todayInIndia()}>Today</Button>
