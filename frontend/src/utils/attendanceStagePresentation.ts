@@ -11,3 +11,22 @@ export function attendanceStageReviewChip(status: string, reason: string | null 
   if (status === "escalated") return { status: "escalated", labelOverride: "Escalation" };
   return { status: "needs review", labelOverride: "Review" };
 }
+
+const attendanceTimeZone = "Asia/Kolkata";
+const attendanceDayFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: attendanceTimeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+const attendanceClockFormatter = new Intl.DateTimeFormat("en-IN", { timeZone: attendanceTimeZone, hour: "numeric", minute: "2-digit" });
+const attendanceDateTimeFormatter = new Intl.DateTimeFormat("en-IN", { timeZone: attendanceTimeZone, year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/** Only suppress redundant actual times in the attendance list, never in the
+ * stored attendance record or detail view. Compare instants at the same
+ * minute precision as the UI (IST has a whole-minute UTC offset).
+ */
+export function actualAttendanceLabel(scheduled: Date | null | undefined, reportedAt: string | null | undefined): string | null {
+  if (!reportedAt) return null;
+  const actual = new Date(reportedAt);
+  if (!Number.isFinite(actual.getTime())) return reportedAt;
+  if (!scheduled || !Number.isFinite(scheduled.getTime())) return attendanceDateTimeFormatter.format(actual);
+  if (Math.floor(scheduled.getTime() / 60_000) === Math.floor(actual.getTime() / 60_000)) return null;
+  if (attendanceDayFormatter.format(scheduled) === attendanceDayFormatter.format(actual)) return attendanceClockFormatter.format(actual);
+  return attendanceDateTimeFormatter.format(actual);
+}
