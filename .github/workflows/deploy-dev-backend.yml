@@ -92,6 +92,8 @@ jobs:
           jq --arg origin "$GATEWAY_ORIGIN" '.sarvam_gateway_origin=$origin' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json" --skip-aws-identity
+      - name: Normalize legacy frontend state addresses (no cloud resource changes)
+        run: bash infra/scripts/migrate_frontend_state_addresses.sh
       - name: Build and publish backend image
         env:
           IMAGE_TAG: ${{ github.sha }}-${{ github.run_attempt }}
@@ -114,6 +116,8 @@ jobs:
             -target=google_cloudfunctions2_function.sarvam_webhook \
             -out="$RUNNER_TEMP/backend.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/backend.tfplan" > "$RUNNER_TEMP/backend-plan.json"
+          # Backend releases must never update, create or delete a legacy frontend.
+          jq -e 'all(.resource_changes[]?; ((.address | test("^google_.*\\\\.frontend(_[a-z_]+)?(\\\\[0\\\\])?$")) | not) or (.change.actions == ["no-op"] or .change.actions == ["read"]))' "$RUNNER_TEMP/backend-plan.json" >/dev/null
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/backend-plan.json" --provider gcp --environment dev
           terraform -chdir=infra/gcp apply -lock-timeout=10m -input=false -auto-approve "$RUNNER_TEMP/backend.tfplan"
       - name: Run database migrations
