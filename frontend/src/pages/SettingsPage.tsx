@@ -8,7 +8,6 @@ import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import { AxiosError } from "axios";
 import { fetchAthulyaIntegration, fetchCallingSettings, fetchMockPlatformServerSettings, resetCallingSettings, saveAthulyaIntegration, saveCallingSettings, setMockPlatformServerEnabled, startAthulyaSync, testAthulyaIntegration, type CallingSettings, type AthulyaIntegrationSettings } from "../api/client";
-import { ApiAccessPage } from "./ApiAccessPage";
 import { PageHeader } from "../components/OperationsUI";
 import { formatAppDateTime } from "../utils/dateTime";
 
@@ -32,7 +31,7 @@ const emptySettings: CallingForm = {
 };
 const settingError = (error: unknown) => error instanceof AxiosError ? error.response?.data?.error || error.message : error instanceof Error ? error.message : "Request failed";
 const todayInIndia = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-export function SettingsPage({ section }: { section: "calling" | "api" | "athulya" }) {
+export function SettingsPage({ section }: { section: "calling" | "athulya" }) {
   const navigate = useNavigate();
   const [form, setForm] = useState<CallingForm>(emptySettings);
   const [integrationForm, setIntegrationForm] = useState<IntegrationForm>({ integrationName: "Athulya Platform", apiBaseUrl: "https://homecare.athulyaliving.net/api", enabled: false, autoSyncEnabled: false, autoSyncScope: "all", autoSyncScopeId: "", apiKey: "" });
@@ -92,9 +91,8 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
   };
 
   return <Stack spacing={{xs:1,sm:1.5}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:360}, minWidth: 0, overflow:{xs:"visible",md:"hidden"}, boxSizing:"border-box" }}>
-    <PageHeader title="Settings" actions={<Tabs value={section} onChange={(_, value: "calling" | "api" | "athulya") => navigate(`/settings/${value}`)} aria-label="Settings sections" variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ width: { xs: "100%", md: "auto" }, minWidth: 0, minHeight: { xs: 42, md: 48 }, "& .MuiTab-root": { minWidth: { xs: 0, md: 90 }, minHeight: { xs: 42, md: 48 }, px: { xs: 1.25, md: 2 }, fontSize: { xs: 12, md: 14 }, whiteSpace: "nowrap" }, "& .MuiTabs-scrollButtons": { width: { xs: 28, md: 40 } } }}>
+    <PageHeader title="Settings" actions={<Tabs value={section} onChange={(_, value: "calling" | "athulya") => navigate(`/settings/${value}`)} aria-label="Settings sections" variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ width: { xs: "100%", md: "auto" }, minWidth: 0, minHeight: { xs: 42, md: 48 }, "& .MuiTab-root": { minWidth: { xs: 0, md: 90 }, minHeight: { xs: 42, md: 48 }, px: { xs: 1.25, md: 2 }, fontSize: { xs: 12, md: 14 }, whiteSpace: "nowrap" }, "& .MuiTabs-scrollButtons": { width: { xs: 28, md: 40 } } }}>
       <Tab value="calling" label="Call Settings" />
-      <Tab value="api" label="API Configuration" />
       <Tab value="athulya" label="Athulya Integration" />
     </Tabs>} />
     {section === "calling" ? <>
@@ -190,7 +188,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
 <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="flex-end">            <Button variant="outlined" startIcon={reset.isPending ? <CircularProgress size={16} /> : <RestartAltRoundedIcon />} disabled={reset.isPending || save.isPending} onClick={() => { if (window.confirm("Reset all calling overrides to environment defaults?")) reset.mutate(); }}>Reset to .env defaults</Button>
             <Button type="submit" form="calling-settings-form" variant="contained" startIcon={save.isPending ? <CircularProgress size={16} color="inherit" /> : <SaveRoundedIcon />} disabled={save.isPending || reset.isPending}>Save settings</Button>
 </Stack></Stack>}
-    </> : section === "api" ? <Stack spacing={{xs:1,sm:1.5}} sx={{ flex:{xs:"0 0 auto",md:"1 1 0"}, minHeight: 0, minWidth: 0, overflowY:{xs:"visible",md:"auto"}, overflowX:{xs:"visible",md:"hidden"}, overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}><ApiAccessPage section="settings" /></Stack> : <>
+    </> : <>
       <Stack spacing={{xs:1,sm:1.5}} sx={{ flex:{xs:"0 0 auto",md:"1 1 0"}, minHeight: 0, minWidth: 0, overflowY:{xs:"visible",md:"auto"}, overflowX:{xs:"visible",md:"hidden"}, overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}>
               <Card><CardContent><Stack spacing={{xs:1,sm:2}}>
         <Typography variant="h6">Connection mode</Typography>
