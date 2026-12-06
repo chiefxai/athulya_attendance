@@ -1,0 +1,36 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import ts from "typescript";
+const compile=(path,imports={})=>{
+ let code=ts.transpileModule(readFileSync(new URL(path,import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+ for(const [name,url] of Object.entries(imports)) code=code.replace(JSON.stringify(name),JSON.stringify(url));
+ return "data:text/javascript;base64,"+Buffer.from(code).toString("base64");
+};
+const {buildAttendanceGroups,buildCaregiverRows}=await import(compile("../src/utils/attendanceGroups.ts",{"./attendanceDuty":compile("../src/utils/attendanceDuty.ts")}));
+const duty=(id,patient,manager,caregivers)=>{const schedule={id,patient:{id:patient},careManager:{id:manager},caregivers:caregivers.map(id=>({id,name:id})),startTime:"08:00"};return {schedule,caregiverRows:buildCaregiverRows(schedule,[])};};
+test("groups same patient and manager across schedules; counts distinct caregivers",()=>{
+ const a=duty("s1","p1","m1",["c1","c2"]),b=duty("s2","p1","m1",["c1","c3"]);
+ const groups=buildAttendanceGroups([a,b,duty("s3","p2","m1",["c1"]),duty("s4","p1","m2",["c4"])]);
+ assert.equal(groups.length,3);
+ assert.equal(groups[0].caregiverCount,3);
+ assert.deepEqual(groups[0].duties,[a,b]);
+ assert.equal(groups[1].caregiverCount,1);
+});
+test("missing identities do not merge; unassigned is not single caregiver",()=>{
+ const groups=buildAttendanceGroups([duty("s1","","m1",[]),duty("s2","","m1",["c1"]),duty("s3","p1","",["c1"]),duty("s4","p1","",["c2"])]);
+ assert.equal(groups.length,4);assert.equal(groups[0].caregiverCount,0);
+});
+test("repeat caregiver duties are preserved without double counting",()=>{
+ const groups=buildAttendanceGroups([duty("s1","p1","m1",["c1"]),duty("s2","p1","m1",["c1"])]);
+ assert.equal(groups[0].caregiverCount,1);assert.equal(groups[0].duties.length,2);
+});
+test("mobile groups default expanded; no duplicate detail footer",()=>{
+ const source=readFileSync(new URL("../src/pages/AttendanceSchedulesPage.tsx",import.meta.url),"utf8");
+ assert.ok(source.includes('useState<Set<string>>(() => new Set())'));
+ assert.ok(source.includes('!multiple || !collapsedGroups.has(group.key)'));
+ assert.ok(source.includes('aria-expanded={expanded}'));
+ assert.ok(source.includes('label="Caregiver assignment"'));
+ assert.ok(source.includes('aria-label="Close attendance details"'));
+ assert.ok(!source.includes('<DialogActions'));
+});
