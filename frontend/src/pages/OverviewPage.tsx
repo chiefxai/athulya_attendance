@@ -80,7 +80,7 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
   const attention=model.selected.filter(row=>row.category==="attention");
   const dateText=formatAppDate(dashboardDate+"T12:00:00+05:30");
   return <Stack spacing={{xs:1,sm:2}}>
-    <PageHeader title="Dashboard" titleActions={<>
+    <PageHeader title="Dashboard" inlineMobileActions titleActions={<>
       <Tooltip title="Export report"><IconButton size="small" aria-label="Export report" onClick={()=>setReportOpen(true)} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><FileDownloadOutlinedIcon fontSize="small"/></IconButton></Tooltip>
       {isAdmin&&<Tooltip title="Customize dashboard"><IconButton aria-label="Customize dashboard" onClick={()=>setCustomize(true)} sx={{display:{xs:"inline-flex",md:"none"},width:44,height:44}}><TuneRoundedIcon fontSize="small"/></IconButton></Tooltip>}
     </>} actions={<HeaderDateControls label="Dashboard date" value={dashboardDate} today={today} max={today} onChange={selectDate} desktopWidth={175} desktopActions={isAdmin?<Button size="small" startIcon={<TuneRoundedIcon/>} onClick={()=>setCustomize(true)}>Customize</Button>:undefined}/>}/>

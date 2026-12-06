@@ -8,6 +8,7 @@ import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import MoreVertRoundedIcon from "@mui/icons-material/MoreVertRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
+import CalendarMonthRoundedIcon from "@mui/icons-material/CalendarMonthRounded";
 
 export function DemoDataNotice({ children = "Illustrative preview data — live feeds will appear when the backend list and analytics APIs are connected." }: { children?: string }) {
   return <Alert severity="info" icon={false} sx={{ py: 0, border: "1px solid #dbe6ff", bgcolor: "#f2f6ff", color: "#49618a", "& .MuiAlert-message": { py: 0.85, fontSize: 12 } }}>{children}</Alert>;
@@ -15,29 +16,49 @@ export function DemoDataNotice({ children = "Illustrative preview data — live 
 
 export const PageHeaderTargetContext = createContext<HTMLElement | null>(null);
 
-export function PageHeader({ title, actions, titleActions, showOutboundOnly = false }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode; titleActions?: ReactNode; showOutboundOnly?: boolean }) {
+export function PageHeader({ title, actions, titleActions, showOutboundOnly = false, inlineMobileActions = false }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode; titleActions?: ReactNode; showOutboundOnly?: boolean; inlineMobileActions?: boolean }) {
   const target = useContext(PageHeaderTargetContext);
   if (!target) return null;
   return createPortal(
-    <Box sx={{ display: "flex", flexDirection: { xs: "column", md: "row" }, justifyContent: "space-between", alignItems: { xs: "stretch", md: "center" }, gap: { xs: 0.75, md: 2 }, width: "100%", minWidth: 0 }}>
-      <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.5, md: 1 }, minWidth: 0, flex: { xs: "0 0 auto", md: 1 }, minHeight: { xs: 40, md: "auto" } }}>
-        <Typography component="h1" variant="h5" sx={{ fontWeight: 750, fontSize: { xs: 19, sm: 21, md: 24 }, lineHeight: 1.25, minWidth: 0, flex: { xs: 1, md: "0 1 auto" }, overflowWrap: "anywhere" }}>{title}</Typography>
+    <Box sx={{ display: "flex", flexDirection: { xs: inlineMobileActions ? "row" : "column", md: "row" }, justifyContent: "space-between", alignItems: { xs: inlineMobileActions ? "center" : "stretch", md: "center" }, gap: { xs: inlineMobileActions ? 0.5 : 0.75, md: 2 }, width: "100%", minWidth: 0 }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.5, md: 1 }, minWidth: 0, flex: { xs: inlineMobileActions ? "1 1 0" : "0 0 auto", md: 1 }, minHeight: { xs: 44, md: "auto" } }}>
+        <Typography component="h1" variant="h5" sx={{ fontWeight: 750, fontSize: { xs: inlineMobileActions ? 17 : 19, sm: 21, md: 24 }, lineHeight: 1.25, minWidth: 0, flex: { xs: 1, md: "0 1 auto" }, overflowWrap: "anywhere", whiteSpace: { xs: inlineMobileActions ? "nowrap" : "normal", md: "normal" }, overflow: { xs: inlineMobileActions ? "hidden" : "visible", md: "visible" }, textOverflow: "ellipsis" }} title={title}>{title}</Typography>
         {showOutboundOnly && <Chip label="Outbound only" size="small" sx={{ bgcolor: "#edf6f2", color: "#246b59", fontWeight: 650, flexShrink: 0 }} />}
-        {titleActions && <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0, gap: 0.25, ml: { xs: "auto", md: 0 }, "& .MuiIconButton-root": { width: { xs: 44 }, height: { xs: 44 } } }}>{titleActions}</Box>}
+        {titleActions && <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0, gap: { xs: inlineMobileActions ? 0 : 0.25, md: 0.25 }, ml: { xs: "auto", md: 0 }, "& .MuiIconButton-root": { width: { xs: inlineMobileActions ? 40 : 44, md: 36 }, height: { xs: 44, md: 36 } } }}>{titleActions}</Box>}
       </Box>
-      {actions && <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", minWidth: 0, maxWidth: "100%", width: { xs: "100%", md: "auto" }, justifyContent: { xs: "flex-start", md: "flex-end" }, flexShrink: { xs: 1, md: 0 }, "& > *": { minWidth: 0, maxWidth: "100%" } }}>{actions}</Box>}
+      {actions && <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", minWidth: 0, maxWidth: "100%", width: { xs: inlineMobileActions ? "auto" : "100%", md: "auto" }, justifyContent: { xs: inlineMobileActions ? "flex-end" : "flex-start", md: "flex-end" }, flexShrink: { xs: inlineMobileActions ? 0 : 1, md: 0 }, "& > *": { minWidth: 0, maxWidth: "100%" } }}>{actions}</Box>}
     </Box>,
     target,
   );
 }
 
-/** Shared date toolbar: the title row never competes with a native date input. */
+/** Compact mobile date control; desktop retains its existing date field and Today button. */
 export function HeaderDateControls({ label, value, today, onChange, max, desktopWidth = 190, desktopActions }: { label: string; value: string; today: string; onChange: (value: string) => void; max?: string; desktopWidth?: number; desktopActions?: ReactNode }) {
-  return <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.75, md: 1 }, width: { xs: "100%", md: "auto" }, minWidth: 0 }}>
-    {desktopActions && <Box sx={{ display: { xs: "none", md: "flex" }, alignItems: "center", flexShrink: 0 }}>{desktopActions}</Box>}
+  const mobile = useMediaQuery(theme => theme.breakpoints.down("md"));
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const date = new Date(value + "T00:00:00Z");
+  const shortDate = Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" }).format(date);
+  const select = (next: string) => { onChange(next || today); setAnchor(null); };
+  if (mobile) return <>
+    <Button variant="outlined" color="inherit" aria-label={label + ": " + value} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} onClick={event => setAnchor(event.currentTarget)}
+      sx={{ minWidth: 0, minHeight: 44, px: 0.75, gap: 0.5, fontSize: 12, fontWeight: 650, whiteSpace: "nowrap", borderColor: "divider", borderRadius: 1, color: "text.primary" }}>
+      <CalendarMonthRoundedIcon sx={{ fontSize: 17, color: "text.secondary" }} />{shortDate}
+    </Button>
+    <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)}
+      anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}
+      PaperProps={{ sx: { p: 1.5, mt: 0.5, width: "min(280px, calc(100vw - 24px))", borderRadius: 1.5 } }}>
+      <Stack role="dialog" aria-label={label} spacing={1}>
+        <TextField type="date" size="small" fullWidth label={label} value={value} onChange={event => { if (event.target.value) select(event.target.value); }}
+          InputLabelProps={{ shrink: true }} inputProps={max ? { max } : undefined} sx={{ "& .MuiInputBase-root": { minHeight: 44 }, "& input": { minWidth: 0 } }} />
+        <Button variant="outlined" fullWidth onClick={() => select(today)} disabled={value === today} sx={{ minHeight: 44, borderRadius: 1 }}>Today</Button>
+      </Stack>
+    </Popover>
+  </>;
+  return <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "auto", minWidth: 0 }}>
+    {desktopActions && <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0 }}>{desktopActions}</Box>}
     <TextField type="date" size="small" label={label} value={value} onChange={event => onChange(event.target.value || today)} InputLabelProps={{ shrink: true }} inputProps={max ? { max } : undefined}
-      sx={{ flex: { xs: "1 1 0", md: "0 0 auto" }, width: { xs: 0, md: desktopWidth }, minWidth: 0, "& .MuiInputBase-root": { minHeight: { xs: 44, md: 40 }, minWidth: 0 }, "& input": { minWidth: 0, boxSizing: "border-box", fontSize: { xs: 14, md: 16 } } }} />
-    <Button size="small" onClick={() => onChange(today)} disabled={value === today} variant="outlined" sx={{ minHeight: { xs: 44, md: 36 }, flexShrink: 0, px: { xs: 1.25, md: 1 }, whiteSpace: "nowrap", borderRadius: 1 }}>Today</Button>
+      sx={{ flex: "0 0 auto", width: desktopWidth, minWidth: 0, "& .MuiInputBase-root": { minHeight: 40, minWidth: 0 }, "& input": { minWidth: 0, boxSizing: "border-box", fontSize: 16 } }} />
+    <Button size="small" onClick={() => onChange(today)} disabled={value === today} variant="outlined" sx={{ minHeight: 36, flexShrink: 0, px: 1, whiteSpace: "nowrap", borderRadius: 1 }}>Today</Button>
   </Box>;
 }
 

@@ -235,7 +235,7 @@ export function ScheduledCallsPage() {
   const nextCell = (row: Row) => row.systemItem?.queueRunAt && row.queueStatus === "queued" ? <><Typography variant="body2" fontWeight={650}>{timeLabel(row.systemItem.queueRunAt)}</Typography><Typography variant="caption" color="text.secondary" display="block">{dateLabel(appDateKey(row.systemItem.queueRunAt))}</Typography></> : <Typography variant="body2">{row.callTime}</Typography>;
   const emptyMessage = rows.length ? "No call items match these filters." : "No calls are scheduled for " + dateText + ".";
   return <Stack spacing={{xs:1,md:1.75}} sx={{height:{xs:"auto",md:"calc(100dvh - 152px)"},minHeight:{xs:0,md:320},pb:0,minWidth:0}}>
-    <PageHeader title="Scheduled Calls" actions={<HeaderDateControls label="Schedule date" value={selectedDate} today={todayInIndia()} onChange={selectDate}/>} />
+    <PageHeader title="Scheduled Calls" inlineMobileActions actions={<HeaderDateControls label="Schedule date" value={selectedDate} today={todayInIndia()} onChange={selectDate}/>} />
     <Card sx={operationsListCardSx}>
       {(schedulesQuery.isLoading || systemCallsQuery.isFetching) && <LinearProgress sx={{ flexShrink: 0 }} />}
       {schedulesQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not load Athulya schedules. Check the Athulya sync status in Settings.</Alert>}
