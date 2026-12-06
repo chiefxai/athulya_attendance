@@ -1,4 +1,4 @@
-import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget, dashboardKpiSx } from "../components/DashboardUI";
+import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget, dashboardKpiSx , dashboardSectionSpacing } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences,type DashboardWidgetId} from "../utils/dashboardPreferences";
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
@@ -32,7 +32,7 @@ export function CallOperationsDashboard({date,isToday,preferences}:{date:string;
  const hours=Array.from({length:24},(_,hour)=>analytics.data?.hourly.find(row=>row.hour===hour)||{hour,total:0,answered:0,no_answer:0,failed:0,other:0});
  const max=Math.max(1,...hours.map(h=>h.total));
  const metrics=[{label:"Total Attempts",value:s?s.total.toLocaleString():"—",hint:"Excludes unstarted scheduled attempts",Icon:PhoneRoundedIcon,filter:"all" as const},{label:"Answered Rate",value:s?percent(s.answered,s.total):"—",hint:s?s.answered+" answered · "+s.total+" attempts":"Answered / all attempts",Icon:PhoneInTalkRoundedIcon,filter:"answered" as const},{label:"Avg. Duration",value:duration(s?.average_duration),hint:s?s.duration_samples+" answered calls with duration":"Answered calls with recorded duration",Icon:TimerRoundedIcon,filter:"duration" as const}];
- return <Stack spacing={{xs:1,sm:1.5}}>
+ return <Stack spacing={dashboardSectionSpacing}>
    <Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Call Operations</Typography>
    {needsAnalytics&&analytics.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void analytics.refetch()}>Retry</Button>}>Call analytics unavailable for this date.</Alert>}
    {needsAnalytics&&analytics.isLoading&&<LinearProgress/>}

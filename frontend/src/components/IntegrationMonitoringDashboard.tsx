@@ -1,4 +1,4 @@
-import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget } from "../components/DashboardUI";
+import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget , dashboardSectionSpacing } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
@@ -24,7 +24,7 @@ export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:
  const data=live.isSuccess?live.data:null, counts=delivery.isSuccess?delivery.data:null;
  const latest=data?.syncRuns[0];
  const rate=counts?.total?Math.round(1000*counts.synced/counts.total)/10:null;
- return <Stack spacing={{xs:1,sm:1.5}}>
+ return <Stack spacing={dashboardSectionSpacing}>
   <Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Integration Monitoring</Typography>
   {live.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void live.refetch()}>Retry</Button>}>Current integration activity unavailable.</Alert>}
   {needsDelivery&&delivery.isError&&<Alert severity="error" action={<Button color="inherit" onClick={()=>void delivery.refetch()}>Retry</Button>}>Attendance delivery statistics unavailable.</Alert>}

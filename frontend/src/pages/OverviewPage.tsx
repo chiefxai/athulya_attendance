@@ -1,4 +1,4 @@
-import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget, dashboardKpiSx } from "../components/DashboardUI";
+import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget, dashboardKpiSx, dashboardSectionSpacing } from "../components/DashboardUI";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
@@ -79,7 +79,7 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
   const metrics=[{key:"all",label:"Total Duties",count:model.selected.length,color:"#356bd1",Icon:CalendarMonthRoundedIcon},...categories];
   const attention=model.selected.filter(row=>row.category==="attention");
   const dateText=formatAppDate(dashboardDate+"T12:00:00+05:30");
-  return <Stack spacing={{xs:1,sm:2}}>
+  return <Stack spacing={{xs:1.5,sm:2}} sx={{px:{xs:0.5,md:0},pb:{xs:0.5,md:0},minWidth:0}}>
     <PageHeader title="Dashboard" inlineMobileActions titleActions={<>
       <Tooltip title="Export report"><IconButton size="small" aria-label="Export report" onClick={()=>setReportOpen(true)} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><FileDownloadOutlinedIcon fontSize="small"/></IconButton></Tooltip>
       {isAdmin&&<Tooltip title="Customize dashboard"><IconButton aria-label="Customize dashboard" onClick={()=>setCustomize(true)} sx={{display:{xs:"inline-flex",md:"none"},width:44,height:44}}><TuneRoundedIcon fontSize="small"/></IconButton></Tooltip>}
@@ -88,11 +88,11 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
     {needsAttendance && query.isLoading && <LinearProgress/>}
     {needsAttendance && dashboardDate!==today && <Typography variant="caption" color="text.secondary">Showing duties scheduled for {dateText} using their latest recorded status, not a historical snapshot.</Typography>}
     {preferences.order.filter(id=>(isAdmin||id==="attendance")&&sectionVisible(preferences,id)).map(id=><Box key={id} sx={{minWidth:0}}>
- {id==="attendance"&&<Stack spacing={{xs:1,sm:1.5}}><Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Attendance Overview</Typography>
+ {id==="attendance"&&<Stack spacing={dashboardSectionSpacing}><Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Attendance Overview</Typography>
  {widgetVisible(preferences,"duty-kpis")&&<DashboardWidgetGrid kind="kpi">
       {metrics.map(({key,label,count,color,Icon})=><DashboardWidget key={key} size={{xs:6,sm:4,lg:2}}><Card component="button" disabled={!ready} onClick={()=>open(label,model.selected.filter(row=>key==="all"||row.category===key))} sx={{...dashboardKpiSx,cursor:ready?"pointer":"default","&:hover":ready?{borderColor:color}:undefined}}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}><Typography variant="caption" color="text.secondary" fontWeight={650}>{label}</Typography><Icon sx={{color,fontSize:20}}/></Stack>
-        <Typography sx={{fontSize:24,fontWeight:750,lineHeight:1.2,mt:.75,fontVariantNumeric:"tabular-nums"}}>{ready?count.toLocaleString():"—"}</Typography>
+        <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={0.75}><Typography variant="caption" color="text.secondary" fontWeight={650} sx={{minWidth:0,overflowWrap:"anywhere",lineHeight:1.3}}>{label}</Typography><Icon sx={{color,fontSize:20,flexShrink:0}}/></Stack>
+        <Typography sx={{fontSize:{xs:23,sm:24},fontWeight:750,lineHeight:1.2,mt:{xs:1,sm:.75},fontVariantNumeric:"tabular-nums"}}>{ready?count.toLocaleString():"—"}</Typography>
       </Card></DashboardWidget>)}
     </DashboardWidgetGrid>}
  {widgetVisible(preferences,"confirmation")&&<DashboardWidgetGrid kind="confirmation">
