@@ -11,7 +11,7 @@ function makeRepository({ task = {}, attempts = [], pendingJob = false } = {}) {
         return { rows: task.missing ? [] : [{
           id: values[0], assignment_session_id: "session-1", stage: "check_in",
           status: "review", session_status: "active",
-          scheduled_at: "2026-12-01T12:00:00.000Z", next_call_at: null, ...task,
+          scheduled_at: new Date(Date.now() - 86_400_000).toISOString(), next_call_at: null, ...task,
         }] };
       }
       if (sql.includes("FROM attendance_call_attempts")) return { rows: attempts };
@@ -77,14 +77,14 @@ test("task retry accepts failed tasks after the scheduled time", async () => {
 
 test("task retry rejects future tasks and future callbacks", async () => {
   const futureTask = makeRepository({
-    task: { scheduled_at: "2026-12-05T12:00:00.000Z" },
+    task: { scheduled_at: new Date(Date.now() + 86_400_000).toISOString() },
     attempts: [failedAttempt],
   });
   const [notDue] = await futureTask.inspectAttendanceTaskRetries("org-1", ["task-1"]);
   assert.equal(notDue.reason, "task_not_retryable");
 
   const futureCallback = makeRepository({
-    task: { next_call_at: new Date(Date.now() + 60_000).toISOString() },
+    task: { next_call_at: new Date(Date.now() + 86_400_000).toISOString() },
     attempts: [failedAttempt],
   });
   const [notYet] = await futureCallback.inspectAttendanceTaskRetries("org-1", ["task-1"]);

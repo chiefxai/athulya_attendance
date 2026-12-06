@@ -309,7 +309,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     return () => window.clearInterval(timer);
   }, []);
   const clockNow = serverClock.data ? serverNow(serverClock.data).getTime() : Date.now();
-  const isMobile = useMediaQuery((theme) => theme.breakpoints.down("sm"));
+  const isMobile = useMediaQuery((theme) => theme.breakpoints.down("md"));
   useEffect(() => { setRowsPerPage(isMobile ? 5 : 25); setPage(0); }, [isMobile]);
   const reviewDecision = useMutation({
     mutationFn: (action: "approve" | "cancel") => {
@@ -486,19 +486,19 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     return `${key}_${nextDirection}` as ScheduleSort;
   });
 
-  return <Stack spacing={{xs:1,sm:1.5,md:1.75}} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 520, sm: 440 }, pb: { xs: 1, md: 0 }, minWidth: 0, overflow: { md: "hidden" } }}>
+  return <Stack spacing={{xs:1,md:1.75}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:440}, pb:0, minWidth: 0, overflow: { md: "hidden" } }}>
     <PageHeader title="Attendance" titleActions={<Tooltip title={scheduleSync.isPending ? "Starting refresh…" : activeScheduleSync ? "Syncing schedules…" : "Refresh schedules"}><span style={{display:"inline-flex"}}><IconButton size="small" aria-label="Refresh schedules for selected date" aria-busy={scheduleSync.isPending || Boolean(activeScheduleSync)} disabled={scheduleSync.isPending || Boolean(activeScheduleSync)} onClick={() => scheduleSync.mutate()} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><SyncRoundedIcon fontSize="small" sx={scheduleSync.isPending || activeScheduleSync ? {animation:"attendanceRefreshSpin 1.2s linear infinite","@keyframes attendanceRefreshSpin":{"0%":{transform:"rotate(0deg)"},"100%":{transform:"rotate(360deg)"}},"@media (prefers-reduced-motion: reduce)":{animation:"none"}} : undefined}/></IconButton></span></Tooltip>} actions={<Stack direction="row" spacing={1} alignItems="center" sx={{ width: { xs: "100%", sm: "auto" } }}>
       <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={(event) => selectDate(event.target.value || today)} InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 }, flex: { xs: 1, sm: "initial" } }} />
       <Button size="small" onClick={() => selectDate(today)} disabled={selectedDate === today}>Today</Button>
     </Stack>} />
-    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", md: "repeat(5,minmax(0,1fr))" }, gap: { xs: 0.75, sm: 1.25 }, flexShrink: 0 }}>
+    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", sm: "repeat(5,minmax(0,1fr))" }, gap: { xs: 0.75, sm: 1.25 }, flexShrink: 0 }}>
       {([
         { key: "all", label: "Total Duties", icon: <EventAvailableRoundedIcon />, tint: "#e9efff", accent: "#1557c0" },
         { key: "upcoming", label: "Upcoming", icon: <PendingActionsRoundedIcon />, tint: "#fff3df", accent: "#b8751a" },
         { key: "in_progress", label: "In Progress", icon: <AccessTimeRoundedIcon />, tint: "#e9efff", accent: "#1557c0" },
         { key: "attention", label: "Attention Required", icon: <ErrorOutlineRoundedIcon />, tint: "#fff0ed", accent: "#c44747" },
         { key: "completed", label: "Completed", icon: <TaskAltRoundedIcon />, tint: "#e5f5ee", accent: "#178264" },
-      ] as const).map(kpi => <Card key={kpi.key} component="button" type="button" variant="outlined" aria-label={`Filter by ${kpi.label}: ${kpiValue(kpi.key)}${kpi.key === "completed" && attendance.isSuccess ? `, including ${countFor("completed in Athulya")} completed in Athulya` : ""}`} onClick={() => { setDutyFilter(kpi.key); setPage(0); }} sx={{ display: "flex", alignItems: "center", gap: 1.25, width: "100%", minWidth: 0, height: 72, gridColumn: { xs: kpi.key === "completed" ? "span 2" : "auto", md: "auto" }, px: { xs: 1, lg: 1.5 }, py: 0.75, textAlign: "left", cursor: "pointer", fontFamily: "inherit", "&:hover": { bgcolor: "action.hover" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}>
+      ] as const).map(kpi => <Card key={kpi.key} component="button" type="button" variant="outlined" aria-label={`Filter by ${kpi.label}: ${kpiValue(kpi.key)}${kpi.key === "completed" && attendance.isSuccess ? `, including ${countFor("completed in Athulya")} completed in Athulya` : ""}`} onClick={() => { setDutyFilter(kpi.key); setPage(0); }} sx={{ display: "flex", alignItems: "center", gap: { xs: 0.75, sm: 1.25 }, width: "100%", minWidth: 0, height: { xs: 60, md: 72 }, gridColumn: { xs: kpi.key === "completed" ? "span 2" : "auto", sm: "auto" }, px: { xs: 1, lg: 1.5 }, py: 0.75, textAlign: "left", cursor: "pointer", fontFamily: "inherit", "&:hover": { bgcolor: "action.hover" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}>
         <Box sx={{ width: { xs: 28, lg: 34 }, height: { xs: 28, lg: 34 }, flexShrink: 0, display: "grid", placeItems: "center", borderRadius: 2, bgcolor: kpi.tint, color: kpi.accent, "& .MuiSvgIcon-root": { fontSize: 19 } }}>{kpi.icon}</Box>
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.15, fontWeight: 600, fontSize: { xs: 11, lg: 12 } }}>{kpi.label}</Typography>
@@ -508,9 +508,9 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     </Box>
     <Card sx={operationsListCardSx}>
       {schedules.isLoading && <LinearProgress />}
-      {schedules.isError && <Alert severity="error" sx={{ m: 2 }}>Scheduled duties could not be loaded.</Alert>}
-      {attendance.isError && <Alert severity="warning" sx={{ m: 2 }}>Attendance updates could not be loaded.</Alert>}
-      {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 1.5, sm: 2 }, mt: 1, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
+      {schedules.isError && <Alert severity="error" sx={{ m: { xs: 0.5, sm: 2 } }}>Scheduled duties could not be loaded.</Alert>}
+      {attendance.isError && <Alert severity="warning" sx={{ m: { xs: 0.5, sm: 2 } }}>Attendance updates could not be loaded.</Alert>}
+      {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 0.5, sm: 2 }, mt: 0.5, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
       {schedulesData.length >= 5000 && <Alert severity="warning">Schedule limit reached; results and KPI totals may be incomplete.</Alert>}
       <Box sx={{ flexShrink: 0 }}>
         <SearchFilterBar search={search} onSearchChange={setSearch} searchLabel="Search patient, caregiver, staff ID or schedule ID" resultCount={sortedSchedules.length} resultLabel="duties" showResultCount={false} filterSummary={dutyFilterSummary} showDone activeFilters={Number(!!branch) + Number(!!manager) + Number(dutyFilter !== "all") + Number(stageFilter !== "all")} onClearFilters={clearFilters} filters={<>
@@ -689,7 +689,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       <TablePagination component="div" count={sortedSchedules.length} page={safePage} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Schedules per page"} sx={operationsListPaginationSx} />
     </Card>
 
-    <Dialog open={Boolean(selectedSchedule)} onClose={closeDetails} fullWidth maxWidth={false} aria-labelledby="attendance-details-title" sx={{ "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } }} PaperProps={{ sx: { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0, display: "flex", flexDirection: "column" } }}>
+    <Dialog open={Boolean(selectedSchedule)} onClose={closeDetails} fullWidth maxWidth={false} aria-labelledby="attendance-details-title" sx={{ "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } }} PaperProps={{ sx: { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0, pt:{xs:"env(safe-area-inset-top, 0px)",md:0},pb:{xs:"env(safe-area-inset-bottom, 0px)",md:0}, display: "flex", flexDirection: "column" } }}>
       {selectedSchedule && <>
         <DialogTitle sx={{ px: { xs: 2, sm: 3 }, pt: 2.5, pb: 1.5 }}>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={{xs:1,sm:1.5}} alignItems={{ sm: "center" }} justifyContent="space-between">

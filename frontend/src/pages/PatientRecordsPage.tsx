@@ -24,7 +24,7 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   const [viewPatient, setViewPatient] = useState<PatientRecord | null>(null);
   const [newPatient, setNewPatient] = useState<CreatePatientPayload>({ id: "", name: "", phoneNumber: "", address: "", language: "ta", careCategory: "", hub: "" });
   const queryClient = useQueryClient();
-  const isMobile = useMediaQuery((theme) => theme.breakpoints.down("sm"));
+  const isMobile = useMediaQuery((theme) => theme.breakpoints.down("md"));
   useEffect(() => { setRowsPerPage(isMobile ? 5 : 25); setPage(0); }, [isMobile]);
   const query = useQuery({ queryKey: ["patients"], queryFn: () => fetchPatients({ limit: 500 }), refetchInterval: 30_000 });
   const upcomingTasks = useQuery({
@@ -81,7 +81,7 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     setEditOpen(false);
   };
 
-  return <Stack spacing={{xs:1,sm:1.5,md:1.75}} sx={{ height: { xs: "calc(100dvh - 176px)", sm: "calc(100dvh - 152px)" }, minHeight: { xs: 360, sm: 320 }, pb: { xs: 1, md: 0 } }}>
+  return <Stack spacing={{xs:1,md:1.75}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:320}, pb:0 }}>
     <PageHeader eyebrow="HOME HEALTH / ASSIGNMENT DIRECTORY" title="Patients" description="Manage saved patient profiles, addresses, and assignment details." />
     {query.isError && <Alert severity="error">Could not load patient assignment records from the backend.</Alert>}
     <Card sx={operationsListCardSx}>

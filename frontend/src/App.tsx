@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppBar, Avatar, Box, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Stack, Toolbar, Typography } from "@mui/material";
 import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
-import MenuRoundedIcon from "@mui/icons-material/MenuRounded";
 import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
 import PersonSearchRoundedIcon from "@mui/icons-material/PersonSearchRounded";
 import ElderlyRoundedIcon from "@mui/icons-material/ElderlyRounded";
@@ -20,6 +19,7 @@ import { StaffRecordsPage } from "./pages/StaffRecordsPage";
 import { PatientRecordsPage } from "./pages/PatientRecordsPage";
 import { AttendanceSchedulesPage } from "./pages/AttendanceSchedulesPage";
 import { ScheduledCallsPage } from "./pages/ScheduledCallsPage";
+import { MobileNavigation } from "./components/MobileNavigation";
 import { PageHeaderTargetContext } from "./components/OperationsUI";
 import { LoginPage } from "./pages/LoginPage";
 import { CareManagersPage } from "./pages/CareManagersPage";
@@ -42,12 +42,14 @@ const navigation: Array<{ label: string; path: string; icon: ReactNode; adminOnl
 function App() {
   const queryClient = useQueryClient();
   const location = useLocation();
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<WebUser | null>(null);
   const mockPlatform = useQuery({ queryKey: ["mock-platform-server"], queryFn: fetchMockPlatformServerSettings, enabled: user?.role === "admin", retry: false, refetchOnWindowFocus: true });
   const mockSchedulesEnabled = mockPlatform.data?.enabled === true;
   const settingsSectionOpen = location.pathname.startsWith("/settings");
+  const visibleNavigation = navigation.filter(item=>(!item.adminOnly||user?.role==="admin")&&(!item.mockOnly||mockSchedulesEnabled));
+  const mobileItems = [...visibleNavigation,...(user?.role==="admin"?[{label:"Settings",path:"/settings/calling",icon:<SettingsRoundedIcon/>}]:[])];
+  useEffect(()=>{window.scrollTo({top:0,left:0,behavior:"auto"});},[location.pathname]);
   useEffect(() => {
     const onUnauthorized = () => {
       setUser(null);
@@ -64,6 +66,22 @@ function App() {
     queryClient.clear();
   };
   const [headerTarget, setHeaderTarget] = useState<HTMLElement | null>(null);
+  const [headerElement, setHeaderElement] = useState<HTMLElement | null>(null);
+  const [headerHeight, setHeaderHeight] = useState(72);
+  // The header can grow when date controls wrap or settings tabs are visible.
+  // Use its actual height instead of reserving a fixed amount on every page.
+  useLayoutEffect(() => {
+    if (!headerElement) return;
+    const measure = () => {
+      const height = Math.ceil(headerElement.getBoundingClientRect().height);
+      if (height > 0) setHeaderHeight(current => current === height ? current : height);
+    };
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(headerElement);
+    window.addEventListener("resize", measure);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
+  }, [headerElement, headerTarget, location.pathname]);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const drawer = (
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%", px: { xs: 1, sm: 2 }, py: { xs: 1, sm: 2.5 }, overflowY: "auto" }}>
@@ -73,14 +91,14 @@ function App() {
       </Stack>
       <Typography variant="overline" color="text.secondary" sx={{ px: 1.5, letterSpacing: ".12em", fontWeight: 700 }}>WORKSPACE</Typography>
       <List sx={{ mt: 1, p: 0 }}>
-        {navigation.filter((item) => (!item.adminOnly || user?.role === "admin") && (!item.mockOnly || mockSchedulesEnabled)).map((item) => (
-          <ListItemButton key={item.path} component={NavLink} to={item.path} onClick={() => setMobileOpen(false)}
+        {visibleNavigation.map((item) => (
+          <ListItemButton key={item.path} component={NavLink} to={item.path}
             sx={{ borderRadius: 2.5, mb: 0.5, py: 1.15, color: "text.secondary", "&.active": { color: "primary.dark", bgcolor: "#eaf3ef", "& .MuiListItemIcon-root": { color: "primary.main" } } }}>
             <ListItemIcon sx={{ minWidth: 38, color: "inherit" }}>{item.icon}</ListItemIcon>
             <ListItemText primary={item.label} primaryTypographyProps={{ fontSize: 14, fontWeight: 650 }} />
           </ListItemButton>
         ))}
-        {user?.role === "admin" && <ListItemButton component={NavLink} to="/settings/calling" selected={settingsSectionOpen} onClick={() => setMobileOpen(false)}
+        {user?.role === "admin" && <ListItemButton component={NavLink} to="/settings/calling" selected={settingsSectionOpen}
           sx={{ borderRadius: 2.5, mb: 0.5, py: 1.15, color: settingsSectionOpen ? "primary.dark" : "text.secondary", "&.Mui-selected": { bgcolor: "#eaf3ef", "&:hover": { bgcolor: "#eaf3ef" } } }}>
           <ListItemIcon sx={{ minWidth: 38, color: settingsSectionOpen ? "primary.main" : "inherit" }}><SettingsRoundedIcon /></ListItemIcon>
           <ListItemText primary="Settings" primaryTypographyProps={{ fontSize: 14, fontWeight: 650 }} />
@@ -102,18 +120,16 @@ function App() {
   if (user.mustChangePassword || changePasswordOpen) return <ChangePasswordPage user={user} required={user.mustChangePassword === true} onChanged={(updatedUser) => { setUser(updatedUser); setChangePasswordOpen(false); }} onCancel={user.mustChangePassword ? undefined : () => setChangePasswordOpen(false)} onSignOut={() => void logout()} />;
 
   return (
-    <Box sx={{ display: "flex", minHeight: "100vh", width: "100%", overflowX: "hidden" }}>
-      <AppBar position="fixed" elevation={0} color="inherit" sx={{ borderBottom: "1px solid #e8eeeb", bgcolor: "rgba(255,255,255,.9)", backdropFilter: "blur(10px)", width: { md: `calc(100% - ${drawerWidth}px)` }, ml: { md: `${drawerWidth}px` } }}>
-        <Toolbar sx={{ minHeight: "72px !important", px: { xs: 0.75, sm: 2, md: 4 } }}>
-          <IconButton onClick={() => setMobileOpen(true)} sx={{ display: { md: "none" }, mr: 1 }} aria-label="Open navigation"><MenuRoundedIcon /></IconButton>
+    <Box sx={{ display: "flex", minHeight: "100dvh", width: "100%", overflowX: "hidden", "--mobile-header-height": headerHeight + "px", "--mobile-page-top-gap": "4px", "--mobile-nav-height": "calc(61px + env(safe-area-inset-bottom, 0px))", "--mobile-page-bottom-gap": "calc(var(--mobile-nav-height) + 4px)" }}>
+      <AppBar ref={setHeaderElement} position="fixed" elevation={0} color="inherit" sx={{ borderBottom: "1px solid #e8eeeb", bgcolor: "rgba(255,255,255,.9)", backdropFilter: "blur(10px)", width: { md: `calc(100% - ${drawerWidth}px)` }, ml: { md: `${drawerWidth}px` } }}>
+        <Toolbar sx={{ minHeight: { xs: "52px !important", md: "72px !important" }, px: { xs: 1, md: 4 }, py: { xs: 0.5, md: 0 }, pt: { xs: "max(4px, env(safe-area-inset-top, 0px))", md: 0 } }}>
           <Box ref={setHeaderTarget} sx={{ flex: 1, minWidth: 0 }} />
         </Toolbar>
       </AppBar>
       <Box component="nav" sx={{ width: { xs: 0, md: drawerWidth }, flex: { xs: "0 0 0px", md: `0 0 ${drawerWidth}px` }, minWidth: 0 }} aria-label="Primary navigation">
-        <Drawer variant="temporary" open={mobileOpen} onClose={() => setMobileOpen(false)} ModalProps={{ keepMounted: true }} sx={{ display: { xs: "block", md: "none" }, "& .MuiDrawer-paper": { width: drawerWidth, boxSizing: "border-box" } }}>{drawer}</Drawer>
         <Drawer variant="permanent" open sx={{ display: { xs: "none", md: "block" }, "& .MuiDrawer-paper": { width: drawerWidth, boxSizing: "border-box", borderRight: "1px solid #e8eeeb" } }}>{drawer}</Drawer>
       </Box>
-      <Box component="main" sx={{ flex: "1 1 auto", minWidth: 0, maxWidth: { xs: "100%", md: `calc(100% - ${drawerWidth}px)` }, boxSizing: "border-box", px: { xs: 0.5, sm: 3, lg: 5 }, pt: { xs: "128px", sm: "104px" }, pb: { xs: 1, sm: 6 } }}>
+      <Box component="main" sx={{ flex: "1 1 auto", minWidth: 0, maxWidth: { xs: "100%", md: `calc(100% - ${drawerWidth}px)` }, boxSizing: "border-box", pl: { xs: "max(4px, env(safe-area-inset-left, 0px))", sm: "max(8px, env(safe-area-inset-left, 0px))", md: 3, lg: 5 }, pr: { xs: "max(4px, env(safe-area-inset-right, 0px))", sm: "max(8px, env(safe-area-inset-right, 0px))", md: 3, lg: 5 }, pt: { xs: "calc(var(--mobile-header-height) + var(--mobile-page-top-gap))", md: "104px" }, pb: { xs: "var(--mobile-page-bottom-gap)", md: 6 } }}>
         <PageHeaderTargetContext.Provider value={headerTarget}>
         <Routes>
           <Route path="/" element={<OperationsPage isAdmin={user.role === "admin"} userId={user.id} />} />
@@ -136,6 +152,7 @@ function App() {
         </Routes>
         </PageHeaderTargetContext.Provider>
       </Box>
+      <MobileNavigation items={mobileItems} userName={user.displayName||"Operations user"} userContact={user.email||user.phone} onChangePassword={()=>setChangePasswordOpen(true)} onLogout={()=>void logout()}/>
     </Box>
   );
 }

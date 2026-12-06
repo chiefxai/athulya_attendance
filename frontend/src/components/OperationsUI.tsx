@@ -1,11 +1,12 @@
 import { attendanceClosureLabel } from "../utils/attendanceDuty";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Alert, Box, Button, Card, CardContent, Chip, IconButton, InputAdornment, Menu, MenuItem, Popover, Stack, TableContainer, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, CardContent, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, Popover, Stack, TableContainer, TextField, Typography, useMediaQuery } from "@mui/material";
 import type { TableContainerProps } from "@mui/material/TableContainer";
 import FilterListRoundedIcon from "@mui/icons-material/FilterListRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import MoreVertRoundedIcon from "@mui/icons-material/MoreVertRounded";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 
 export function DemoDataNotice({ children = "Illustrative preview data — live feeds will appear when the backend list and analytics APIs are connected." }: { children?: string }) {
@@ -18,9 +19,9 @@ export function PageHeader({ title, actions, titleActions, showOutboundOnly = fa
   const target = useContext(PageHeaderTargetContext);
   if (!target) return null;
   return createPortal(
-    <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ xs: "stretch", sm: "center" }} spacing={{ xs: 1, sm: 2 }} sx={{ width: "100%", minWidth: 0 }}>
+    <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ xs: "stretch", sm: "center" }} spacing={{ xs: 0.5, sm: 1, md: 2 }} sx={{ width: "100%", minWidth: 0 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0, flex: 1, flexWrap: "wrap" }}>
-        <Typography variant="h5" sx={{ fontWeight: 750 }} noWrap>{title}</Typography>
+        <Typography variant="h5" sx={{ fontWeight: 750,fontSize:{xs:20,md:24},lineHeight:1.25 }} noWrap>{title}</Typography>
         {showOutboundOnly && <Chip label="Outbound only" size="small" sx={{ bgcolor: "#edf6f2", color: "#246b59", fontWeight: 650 }} />}
         {titleActions}
       </Stack>
@@ -32,10 +33,10 @@ export function PageHeader({ title, actions, titleActions, showOutboundOnly = fa
 
 // Shared directory list styles: all four operational lists use the same shell,
 // scroll region and footer rather than independently sized table cards.
-export const operationsListCardSx={display:"flex",flexDirection:"column",flex:"1 1 0",minHeight:0,minWidth:0,overflow:"hidden",borderRadius:{xs:1.25,sm:1}} as const;
+export const operationsListCardSx={display:"flex",flexDirection:"column",flex:{xs:"0 0 auto",md:"1 1 0"},minHeight:0,minWidth:0,overflow:{xs:"visible",md:"hidden"},borderRadius:{xs:1,md:1}} as const;
 export const operationsListTableSx={flex:1,minHeight:0,overflow:"auto"} as const;
-export const operationsListMobileSx={p:0.5,flex:"1 1 0",minHeight:0,overflowY:"auto","& > *":{flexShrink:0}} as const;
-export const operationsListPaginationSx={flexShrink:0,overflowX:"auto","& .MuiTablePagination-toolbar":{px:{xs:1,sm:2},minHeight:52},"& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":{fontSize:{xs:12,sm:14}}} as const;
+export const operationsListMobileSx={p:0.5,minHeight:0,minWidth:0,display:"grid",gridTemplateColumns:{xs:"minmax(0,1fr)",sm:"repeat(2,minmax(0,1fr))"},gap:0.75,"& > *":{m:"0 !important",minWidth:0}} as const;
+export const operationsListPaginationSx={flexShrink:0,overflowX:"auto","& .MuiTablePagination-toolbar":{px:{xs:0.5,md:2},minHeight:{xs:44,md:52}},"& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":{fontSize:{xs:12,sm:14}}} as const;
 
 export function OperationsTable({ children, sx, ...props }: TableContainerProps) {
   return <TableContainer
@@ -57,13 +58,13 @@ export function OperationsTable({ children, sx, ...props }: TableContainerProps)
 }
 
 export function DirectoryMobileCard({ children }: { children: ReactNode }) {
-  return <Card variant="outlined" sx={{ borderColor: "#e2e8f0", borderRadius: 1.5, bgcolor: "#fff", boxShadow: "0 2px 8px rgba(15, 23, 42, 0.045)", overflow: "hidden" }}>
+  return <Card variant="outlined" sx={{ borderColor: "#e2e8f0", borderRadius: 1, bgcolor: "#fff", boxShadow: "none", overflow: "hidden" }}>
     <CardContent sx={{ p: { xs: 0.75, sm: 2 }, "&:last-child": { pb: { xs: 0.75, sm: 2 } } }}>{children}</CardContent>
   </Card>;
 }
 
 export function DirectoryMobileField({ label, children }: { label: string; children: ReactNode }) {
-  return <Box sx={{ minWidth: 0, height: "100%", p: { xs: 0.75, sm: 1.15 }, border: "1px solid #edf1f5", borderRadius: 2, bgcolor: "#f8fafc" }}>
+  return <Box sx={{ minWidth: 0, height: "100%", p: { xs: 0.75, sm: 1.15 }, border: "1px solid #edf1f5", borderRadius: 1, bgcolor: "#f8fafc" }}>
     <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ display: "block", mb: 0.35, letterSpacing: ".025em" }}>{label}</Typography>
     <Typography component="div" variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{children || "—"}</Typography>
   </Box>;
@@ -150,20 +151,27 @@ export function SearchFilterBar({
 }) {
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const open = Boolean(anchorEl);
+  const isMobile=useMediaQuery(theme=>theme.breakpoints.down("md"));
+  const filterBody=<Stack spacing={1}>
+    <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="subtitle2" fontWeight={750}>Filter records</Typography><Stack direction="row" alignItems="center">{onClearFilters&&<Button size="small" onClick={onClearFilters} disabled={!activeFilters}>Clear all</Button>}{isMobile&&<IconButton aria-label="Close filters" onClick={()=>setAnchorEl(null)} sx={{width:44,height:44}}><CloseRoundedIcon/></IconButton>}</Stack></Stack>
+    {filters}
+    {(showDone||isMobile)&&<Button variant="contained" fullWidth onClick={()=>setAnchorEl(null)} sx={{minHeight:44}}>Done</Button>}
+  </Stack>;
   return <>
-    <Stack direction={{ xs: "column", sm: "row" }} spacing={{xs:1,sm:1.25}} alignItems={{ xs: "stretch", sm: "center" }} sx={{ p: { xs: 0.75, sm: 2 }, borderBottom: "1px solid #e8edf3", minWidth: 0 }}>
+    <Stack direction="row" useFlexGap flexWrap="wrap" spacing={{xs:0.5,md:1.25}} alignItems="center" sx={{ p: { xs: 0.75, md: 2 }, borderBottom: "1px solid #e8edf3", minWidth: 0 }}>
       <TextField
         fullWidth
         size="small"
-        label={searchLabel}
+        label={isMobile?"Search":searchLabel}
+        inputProps={{"aria-label":searchLabel}}
         value={search}
         onChange={(event) => onSearchChange(event.target.value)}
-        sx={{ flex: 1, minWidth: 0 }}
+        sx={{ flex: "1 1 150px", minWidth: 0 }}
         InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" color="action" /></InputAdornment> }}
       />
-      <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" flexWrap="wrap">
+      <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="space-between" flexWrap="wrap">
         {actions}
-        <Button
+        {isMobile?<IconButton color={activeFilters?"primary":"default"} aria-label={"Filters"+(activeFilters?", "+activeFilters+" active":"")} aria-haspopup="dialog" aria-expanded={open} onClick={event=>setAnchorEl(event.currentTarget)} sx={{width:44,height:44,border:"1px solid",borderColor:activeFilters?"primary.main":"divider",borderRadius:1,position:"relative"}}><FilterListRoundedIcon/>{activeFilters>0&&<Box component="span" sx={{position:"absolute",right:1,top:0,bgcolor:"primary.main",color:"primary.contrastText",borderRadius:10,minWidth:16,fontSize:10,lineHeight:"16px"}}>{activeFilters}</Box>}</IconButton>:<Button
           variant={activeFilters ? "contained" : "outlined"}
           color={activeFilters ? "primary" : "inherit"}
           startIcon={<FilterListRoundedIcon />}
@@ -174,11 +182,12 @@ export function SearchFilterBar({
           sx={{ whiteSpace: "nowrap" }}
         >
           Filters{filterSummary ? ` · ${filterSummary}` : ""}
-        </Button>
-        {showResultCount && <Chip size="small" label={resultCount + " " + resultLabel} variant="outlined" />}
+        </Button>}
+        {!isMobile&&showResultCount && <Chip size="small" label={resultCount + " " + resultLabel} variant="outlined" />}
       </Stack>
+      {isMobile&&(showResultCount||filterSummary)&&<Typography variant="caption" color="text.secondary" sx={{width:"100%",px:0.5,overflowWrap:"anywhere"}}>{showResultCount?resultCount+" "+resultLabel:""}{showResultCount&&filterSummary?" · ":""}{filterSummary}</Typography>}
     </Stack>
-    <Popover
+    {isMobile?<Drawer anchor="bottom" open={open} onClose={()=>setAnchorEl(null)} PaperProps={{sx:{borderRadius:"16px 16px 0 0",maxHeight:"82dvh",p:1,pb:"max(8px, env(safe-area-inset-bottom, 0px))",overflowY:"auto"}}}><Box role="dialog" aria-label="Filter records">{filterBody}</Box></Drawer>:<Popover
       open={open}
       anchorEl={anchorEl}
       onClose={() => setAnchorEl(null)}
@@ -186,15 +195,8 @@ export function SearchFilterBar({
       transformOrigin={{ vertical: "top", horizontal: "right" }}
       PaperProps={{ sx: { width: "min(360px, calc(100vw - 16px))", p: { xs: 1, sm: 2 } } }}
     >
-      <Stack spacing={{xs:1,sm:1.5}}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center">
-          <Typography variant="subtitle2" fontWeight={750}>Filter records</Typography>
-          {onClearFilters && <Button size="small" onClick={onClearFilters} disabled={!activeFilters}>Clear all</Button>}
-        </Stack>
-        {filters}
-        {showDone && <Button variant="contained" size="small" fullWidth onClick={() => setAnchorEl(null)}>Done</Button>}
-      </Stack>
-    </Popover>
+      {filterBody}
+    </Popover>}
   </>;
 }
 
@@ -221,7 +223,7 @@ export function DirectoryPhone({ phone, masked }: { phone?: string | null; maske
 }
 
 export const directoryProfileDialogSx = { "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } };
-export const directoryProfilePaperSx = { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0 };
+export const directoryProfilePaperSx = { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0, pt: {xs:"env(safe-area-inset-top, 0px)",md:0}, pb:{xs:"env(safe-area-inset-bottom, 0px)",md:0} };
 
 /** Distinguish source closure from verified attendance, including legacy audit rows. */
 export { attendanceClosureLabel } from "../utils/attendanceDuty";
