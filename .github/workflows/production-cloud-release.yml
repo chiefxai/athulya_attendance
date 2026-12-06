@@ -86,6 +86,7 @@ jobs:
           GCP_PROJECT_ID: ${{ vars.GCP_PROD_PROJECT_ID }}
           AWS_ACCOUNT_ID: ${{ vars.AWS_PROD_ACCOUNT_ID }}
           API_GATEWAY_URL: ${{ vars.GCP_PROD_API_GATEWAY_URL }}
+          PROD_DOMAIN: ${{ vars.VERCEL_PROD_DOMAIN }}
           SCHEDULE_MANAGER_URL: ${{ vars.AWS_PROD_SCHEDULE_MANAGER_URL }}
           GCP_REGION: ${{ vars.GCP_PROD_REGION }}
           GAR_REPOSITORY: ${{ vars.GCP_PROD_ARTIFACT_REGISTRY_REPOSITORY }}
@@ -97,9 +98,8 @@ jobs:
           echo "$AWS_TFVARS_JSON" > "$RUNNER_TEMP/aws.auto.tfvars.json"
           jq --arg env prod --arg project "$GCP_PROJECT_ID" --arg repo "$GAR_REPOSITORY" \
             --arg api "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$GAR_REPOSITORY/attendance-api:$GITHUB_SHA" \
-            --arg front "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$GAR_REPOSITORY/attendance-frontend:$GITHUB_SHA" \
-            --arg schedule "$SCHEDULE_MANAGER_URL" --arg origin "$API_GATEWAY_URL" \
-            '.environment=$env | .project_id=$project | .artifact_registry_repository_id=$repo | .api_image=$api | .worker_image=$api | .frontend_image=$front | .aws_schedule_manager_url=$schedule | .sarvam_gateway_origin=$origin' \
+            --arg schedule "$SCHEDULE_MANAGER_URL" --arg origin "$API_GATEWAY_URL" --arg domain "$PROD_DOMAIN" \
+            '.environment=$env | .project_id=$project | .artifact_registry_repository_id=$repo | .api_image=$api | .worker_image=$api | .frontend_removal_stage=false | .vercel_prod_domain=$domain | .aws_schedule_manager_url=$schedule | .sarvam_gateway_origin=$origin' \
             "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tmp.json"
           mv "$RUNNER_TEMP/gcp.tmp.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           jq --arg env prod --arg gateway "$API_GATEWAY_URL" '.environment=$env | .api_gateway_url=$gateway' \
@@ -201,6 +201,7 @@ jobs:
           GCP_PROJECT_ID: ${{ vars.GCP_PROD_PROJECT_ID }}
           AWS_ACCOUNT_ID: ${{ vars.AWS_PROD_ACCOUNT_ID }}
           API_GATEWAY_URL: ${{ vars.GCP_PROD_API_GATEWAY_URL }}
+          PROD_DOMAIN: ${{ vars.VERCEL_PROD_DOMAIN }}
           SCHEDULE_MANAGER_URL: ${{ vars.AWS_PROD_SCHEDULE_MANAGER_URL }}
           GCP_REGION: ${{ vars.GCP_PROD_REGION }}
           GAR_REPOSITORY: ${{ vars.GCP_PROD_ARTIFACT_REGISTRY_REPOSITORY }}
@@ -222,9 +223,8 @@ jobs:
           echo "$AWS_TFVARS_JSON" > "$RUNNER_TEMP/aws.auto.tfvars.json"
           jq --arg env prod --arg project "$GCP_PROJECT_ID" --arg repo "$GAR_REPOSITORY" \
             --arg api "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$GAR_REPOSITORY/attendance-api:$GITHUB_SHA" \
-            --arg front "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$GAR_REPOSITORY/attendance-frontend:$GITHUB_SHA" \
-            --arg schedule "$SCHEDULE_MANAGER_URL" --arg origin "$API_GATEWAY_URL" \
-            '.environment=$env | .project_id=$project | .artifact_registry_repository_id=$repo | .api_image=$api | .worker_image=$api | .frontend_image=$front | .aws_schedule_manager_url=$schedule | .sarvam_gateway_origin=$origin' \
+            --arg schedule "$SCHEDULE_MANAGER_URL" --arg origin "$API_GATEWAY_URL" --arg domain "$PROD_DOMAIN" \
+            '.environment=$env | .project_id=$project | .artifact_registry_repository_id=$repo | .api_image=$api | .worker_image=$api | .frontend_removal_stage=false | .vercel_prod_domain=$domain | .aws_schedule_manager_url=$schedule | .sarvam_gateway_origin=$origin' \
             "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tmp.json" && mv "$RUNNER_TEMP/gcp.tmp.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           jq --arg env prod --arg gateway "$API_GATEWAY_URL" '.environment=$env | .api_gateway_url=$gateway' \
             "$RUNNER_TEMP/aws.auto.tfvars.json" > "$RUNNER_TEMP/aws.tmp.json" && mv "$RUNNER_TEMP/aws.tmp.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
@@ -264,9 +264,7 @@ jobs:
           set -euo pipefail
           gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
           API_IMAGE="$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$GAR_REPOSITORY/attendance-api:$GITHUB_SHA"
-          FRONTEND_IMAGE="$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$GAR_REPOSITORY/attendance-frontend:$GITHUB_SHA"
           docker build -t "$API_IMAGE" backend && docker push "$API_IMAGE"
-          docker build -t "$FRONTEND_IMAGE" frontend && docker push "$FRONTEND_IMAGE"
       - name: Apply the exact reviewed GCP and AWS plan artifacts
         run: |
           set -euo pipefail
@@ -289,13 +287,17 @@ jobs:
           terraform -chdir=infra/aws apply -input=false -auto-approve "$RUNNER_TEMP/plans/aws.tfplan"
           JOB="$(terraform -chdir=infra/gcp output -raw migration_job_name)"
           gcloud run jobs execute "$JOB" --region '${{ vars.GCP_PROD_REGION }}' --wait
-          FRONTEND="$(terraform -chdir=infra/gcp output -raw frontend_url)"
           GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
-          curl --fail --silent --show-error --retry 8 --retry-delay 10 "$FRONTEND/" >/dev/null
           curl --fail --silent --show-error --retry 8 --retry-delay 10 "$GATEWAY/healthz" >/dev/null
           {
             echo '### Production cloud deployment'
             echo "- Commit: \`$GITHUB_SHA\`"
-            echo "- Frontend URL: $FRONTEND"
+            echo "- Frontend: protected Vercel deployment follows"
             echo "- API Gateway URL: $GATEWAY"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  frontend-prod:
+    if: github.ref == 'refs/heads/main' && inputs.release == true
+    needs: apply-prod
+    uses: ./.github/workflows/deploy-prod-frontend.yml
+    secrets: inherit

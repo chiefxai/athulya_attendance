@@ -1,0 +1,99 @@
+name: Deploy Production frontend to Vercel
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attendance-prod-vercel-frontend
+  cancel-in-progress: false
+
+jobs:
+  approve:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production-approval
+    steps:
+      - run: echo "Approve Production frontend for $GITHUB_SHA"
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: approve
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_PROD_TOKEN }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_PROD_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROD_PROJECT_ID }}
+      API_GATEWAY_URL: ${{ vars.GCP_PROD_API_GATEWAY_URL }}
+      PROD_DOMAIN: ${{ vars.VERCEL_PROD_DOMAIN }}
+      DEV_PROJECT_ID: prj_N5OOwbs1w45kqrdeUYf4f3xDBRA5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Verify isolated Production project and gateway
+        run: |
+          set -euo pipefail
+          test -n "$VERCEL_TOKEN" && test -n "$VERCEL_ORG_ID" && test -n "$VERCEL_PROJECT_ID"
+          test "$VERCEL_PROJECT_ID" != "$DEV_PROJECT_ID"
+          test "$PROD_DOMAIN" = "athulya.elvoryx.in" || { echo "Set the confirmed Production hostname in VERCEL_PROD_DOMAIN before release." >&2; exit 1; }
+          [[ "$API_GATEWAY_URL" =~ ^https://attendance-prod-[a-z0-9.-]+\.gateway\.dev$ ]]
+          curl --fail --silent --show-error "$API_GATEWAY_URL/health-check" >/dev/null
+          domains="$(curl --fail-with-body --silent --show-error --header "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v9/projects/$VERCEL_PROJECT_ID/domains?teamId=$VERCEL_ORG_ID&limit=100")"
+          jq -e --arg domain "$PROD_DOMAIN" 'any(.domains[]; .name == $domain and .verified == true and .gitBranch == null) and all(.domains[]; .name != "dev.calls.elvoryx.in" and .name != "preview.athulya.elvoryx.in") and (.pagination.next == null)' <<< "$domains" >/dev/null
+      - name: Configure Production API routing and release identity
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          jq -n --arg api "$API_GATEWAY_URL" '{"rewrites":[{"source":"/api/:path*","destination":($api + "/api/:path*")},{"source":"/((?!api/|assets/|release-environment.json).*)","destination":"/index.html"}]}' > vercel.json
+          mkdir -p public
+          jq -n --arg api "$API_GATEWAY_URL" --arg sha "$GITHUB_SHA" '{environment:"prod",apiGateway:$api,commit:$sha}' > public/release-environment.json
+          npm ci
+          npm run build
+      - name: Stage Production frontend
+        id: stage
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          npx vercel@68.1.0 pull --yes --environment=production --token="$VERCEL_TOKEN"
+          npx vercel@68.1.0 build --prod --token="$VERCEL_TOKEN"
+          npx vercel@68.1.0 deploy --prebuilt --prod --skip-domain --yes --token="$VERCEL_TOKEN" \
+            --meta "githubCommitSha=$GITHUB_SHA" --meta "releaseEnvironment=prod" 2>&1 | tee "$RUNNER_TEMP/prod-vercel.log"
+          url="$(grep -Eo 'https://[^[:space:]]+\.vercel\.app' "$RUNNER_TEMP/prod-vercel.log" | tail -n 1)"
+          [[ "$url" == https://*.vercel.app ]]
+          host="$(printf '%s' "$url" | sed 's|^https://||')"
+          deployment="$(curl --fail-with-body --silent --show-error --header "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v13/deployments/$host?teamId=$VERCEL_ORG_ID")"
+          id="$(jq -er --arg sha "$GITHUB_SHA" --arg project "$VERCEL_PROJECT_ID" 'select(.readyState == "READY" and .projectId == $project and .target == "production" and .meta.githubCommitSha == $sha and .meta.releaseEnvironment == "prod") | .id' <<< "$deployment")"
+          echo "deployment_id=$id" >> "$GITHUB_OUTPUT"
+          echo "deployment_url=$url" >> "$GITHUB_OUTPUT"
+      - name: Verify staged Production build and auth route
+        env:
+          DEPLOYMENT_URL: ${{ steps.stage.outputs.deployment_url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_PROD_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "$VERCEL_AUTOMATION_BYPASS_SECRET" ]]; then
+            args+=(-H "x-vercel-protection-bypass: $VERCEL_AUTOMATION_BYPASS_SECRET")
+          fi
+          curl --fail --silent --show-error "${args[@]}" "$DEPLOYMENT_URL/release-environment.json" | jq -e --arg api "$API_GATEWAY_URL" --arg sha "$GITHUB_SHA" '.environment == "prod" and .apiGateway == $api and .commit == $sha'
+          status="$(curl --silent --show-error "${args[@]}" -o "$RUNNER_TEMP/prod-auth.json" -w '%{http_code}' "$DEPLOYMENT_URL/api/auth/me")"
+          test "$status" = 401
+          jq -e '.error == "Sign-in required."' "$RUNNER_TEMP/prod-auth.json" >/dev/null
+      - name: Promote exact staged deployment
+        working-directory: frontend
+        env:
+          DEPLOYMENT_ID: ${{ steps.stage.outputs.deployment_id }}
+        run: |
+          set -euo pipefail
+          npx vercel@68.1.0 promote "$DEPLOYMENT_ID" --yes --token="$VERCEL_TOKEN"
+          python ../infra/scripts/verify_vercel_frontend.py prod "$API_GATEWAY_URL" "$PROD_DOMAIN"
+          echo "Production frontend: https://$PROD_DOMAIN ($DEPLOYMENT_ID)" >> "$GITHUB_STEP_SUMMARY"

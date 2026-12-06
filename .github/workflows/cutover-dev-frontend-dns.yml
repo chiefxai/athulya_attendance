@@ -1,0 +1,71 @@
+name: Cut over Dev frontend DNS to Vercel
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_hostname:
+        description: Enter dev.calls.elvoryx.in to confirm the DNS-only cutover
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: attendance-dev-frontend-dns
+  cancel-in-progress: false
+jobs:
+  approve:
+    if: github.ref == 'refs/heads/dev' && inputs.confirm_hostname == 'dev.calls.elvoryx.in'
+    runs-on: ubuntu-latest
+    environment: dev-approval
+    steps:
+      - run: echo "Approved targeted Dev frontend DNS cutover"
+  cutover:
+    if: github.ref == 'refs/heads/dev'
+    needs: approve
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      DNS_RECORD_ID: rec_cda0434349d908c8c3c08d5b
+      OLD_IP: 34.120.34.65
+      NEW_IP: 76.76.21.21
+    steps:
+      - name: Validate project alias and update only the Dev A record
+        run: |
+          set -euo pipefail
+          test -n "$VERCEL_TOKEN" && test -n "$VERCEL_ORG_ID" && test -n "$VERCEL_PROJECT_ID"
+          api() { curl --fail-with-body --silent --show-error --header "Authorization: Bearer $VERCEL_TOKEN" "$@"; }
+          alias="$(api "https://api.vercel.com/v4/aliases/dev.calls.elvoryx.in?teamId=$VERCEL_ORG_ID")"
+          deployment_id="$(jq -er --arg project "$VERCEL_PROJECT_ID" 'select(.projectId == $project) | .deploymentId' <<< "$alias")"
+          deployment="$(api "https://api.vercel.com/v13/deployments/$deployment_id?teamId=$VERCEL_ORG_ID")"
+          jq -e --arg project "$VERCEL_PROJECT_ID" 'select(.projectId == $project and .readyState == "READY") | .id' <<< "$deployment" >/dev/null
+          record="$(api "https://api.vercel.com/v4/domains/elvoryx.in/records?teamId=$VERCEL_ORG_ID&limit=100")"
+          value="$(jq -er --arg id "$DNS_RECORD_ID" '.records[] | select(.id == $id and .name == "dev.calls" and .type == "A") | .value' <<< "$record")"
+          if [[ "$value" == "$NEW_IP" ]]; then
+            echo "Dev record already points to Vercel."
+          elif [[ "$value" == "$OLD_IP" ]]; then
+            api --request PATCH --header "Content-Type: application/json" \
+              --data "$(jq -nc --arg value "$NEW_IP" '{value:$value}')" \
+              "https://api.vercel.com/v1/domains/records/$DNS_RECORD_ID?teamId=$VERCEL_ORG_ID" >/dev/null
+            echo "Updated only dev.calls A record."
+          else
+            echo "Unexpected current DNS value; refusing to overwrite." >&2
+            exit 1
+          fi
+          echo "DNS updated. Run the guarded Dev infrastructure retirement after validation." >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify public Dev hostname is served by Vercel
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            if curl --fail --silent --show-error --max-time 15 -D "$RUNNER_TEMP/dev-headers" https://dev.calls.elvoryx.in/ -o "$RUNNER_TEMP/dev-index" &&
+               grep -iq '^x-vercel-id:' "$RUNNER_TEMP/dev-headers" &&
+               grep -Eq '/assets/[^" ]+\.js' "$RUNNER_TEMP/dev-index"; then
+              echo "Verified HTTPS and frontend served by Vercel." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "DNS/TLS/frontend not yet verified; do not decommission GCP rollback infrastructure." >&2
+          exit 1

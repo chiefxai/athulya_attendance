@@ -1,6 +1,6 @@
 import unittest
 from pathlib import Path
-from verify_plan_resources import validate
+from verify_plan_resources import validate, requires_frontend_cutover
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -62,6 +62,20 @@ class WorkflowSafetyTests(unittest.TestCase):
 
     def test_structured_plan_accepts_environment_scoped_resources(self):
         self.assertTrue(validate({"resource_changes": [{"address": "google_storage_bucket.recordings", "type": "google_storage_bucket", "change": {"actions": ["create"], "after": {"name": "attendance-dev-recordings-unique"}}}]}, "gcp", "dev"))
+
+    def test_frontend_retirement_requires_cutover_and_rejects_unrelated_deletes(self):
+        frontend = {"address": "google_cloud_run_v2_service.frontend[0]", "change": {"actions": ["delete"]}}
+        self.assertTrue(requires_frontend_cutover({"resource_changes": [frontend]}, "gcp", "dev"))
+        self.assertTrue(requires_frontend_cutover({"resource_changes": [frontend]}, "gcp", "prod"))
+        with self.assertRaisesRegex(ValueError, "unrelated"):
+            requires_frontend_cutover({"resource_changes": [frontend, {"address": "google_storage_bucket.recordings", "change": {"actions": ["delete"]}}]}, "gcp", "dev")
+
+    def test_frontend_is_vercel_only_by_default(self):
+        terraform = (ROOT / "infra/gcp/main.tf").read_text()
+        self.assertIn('count               = var.frontend_removal_stage ? 1 : 0', terraform)
+        self.assertFalse((ROOT / ".github/workflows/deploy-dev-frontend-cloud.yml").exists())
+        full = (ROOT / ".github/workflows/deploy-dev-cloud.yml").read_text()
+        self.assertNotIn('docker build -t "$FRONTEND_IMAGE"', full)
 
     def test_schedule_manager_uses_throttled_gateway_and_constant_time_token(self):
         terraform = (ROOT / "infra/aws/eventbridge.tf").read_text()

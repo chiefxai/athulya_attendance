@@ -1,0 +1,59 @@
+name: Prepare Production frontend retirement
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_hostname:
+        description: Confirm the configured VERCEL_PROD_DOMAIN is live on Production Vercel
+        required: true
+        type: string
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: attendance-prod-cloud
+  cancel-in-progress: false
+jobs:
+  approve:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_hostname == 'athulya.elvoryx.in'
+    runs-on: ubuntu-latest
+    environment: production-approval
+    steps:
+      - run: echo "Approve legacy Production frontend deletion-protection update"
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    needs: approve
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROD_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_PROD_REGION }}
+      GCP_STATE_BUCKET: ${{ vars.GCP_PROD_TF_STATE_BUCKET }}
+      GCP_TFVARS_JSON: ${{ secrets.GCP_PROD_TFVARS_JSON }}
+      API_GATEWAY_URL: ${{ vars.GCP_PROD_API_GATEWAY_URL }}
+      PROD_DOMAIN: ${{ vars.VERCEL_PROD_DOMAIN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.GCP_PROD_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_PROD_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_PROD_DEPLOYER_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_PROD_PROJECT_ID }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - name: Prepare only the existing Production frontend for deletion
+        run: |
+          set -euo pipefail
+          test -n "$GCP_PROJECT_ID" && test -n "$GCP_REGION" && test -n "$GCP_TFVARS_JSON"
+          [[ "$GCP_STATE_BUCKET" == *attendance-prod* && "$GCP_STATE_BUCKET" != *attendance-dev* ]]
+          test "$(gcloud config get-value project)" = "$GCP_PROJECT_ID"
+          test "$PROD_DOMAIN" = "athulya.elvoryx.in"
+          printf '%s' "$GCP_TFVARS_JSON" | jq -e --arg project "$GCP_PROJECT_ID" --arg origin "$API_GATEWAY_URL" --arg domain "$PROD_DOMAIN" 'select(.environment == "prod" and .project_id == $project) | .frontend_removal_stage=false | .sarvam_gateway_origin=$origin | .vercel_prod_domain=$domain' > "$RUNNER_TEMP/prod.tfvars.json"
+          printf 'bucket = "%s"\nprefix = "attendance/prod/gcp"\n' "$GCP_STATE_BUCKET" > "$RUNNER_TEMP/gcp.backend.hcl"
+          terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/gcp.backend.hcl"
+          test "https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)" = "$API_GATEWAY_URL"
+          bash infra/scripts/prepare_frontend_removal.sh "$RUNNER_TEMP/prod.tfvars.json" prod
+          echo "Run the normal protected Production release to review and apply the retirement plan." >> "$GITHUB_STEP_SUMMARY"

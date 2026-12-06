@@ -132,11 +132,28 @@ variable "sarvam_gateway_origin" {
 }
 variable "api_image" { type = string }
 variable "worker_image" { type = string }
-variable "frontend_image" { type = string }
+variable "frontend_image" {
+  type    = string
+  default = ""
+}
+
+# Only used for the legacy frontend retirement. Normal plans never provision a Cloud Run frontend.
+variable "frontend_removal_stage" {
+  type    = bool
+  default = false
+}
+variable "vercel_prod_domain" {
+  type    = string
+  default = ""
+  validation {
+    condition     = contains(["", "athulya.elvoryx.in"], var.vercel_prod_domain)
+    error_message = "Production Vercel hostname must be explicitly configured as athulya.elvoryx.in."
+  }
+}
 variable "frontend_domain" {
   type        = string
   default     = ""
-  description = "Optional custom HTTPS domain for the Dev frontend. Point its A record at the Terraform output frontend_domain_ip."
+  description = "Legacy frontend hostname used only during retirement."
   validation {
     condition     = var.frontend_domain == "" || can(regex("^[a-z0-9.-]+$", lower(var.frontend_domain)))
     error_message = "frontend_domain must be a DNS hostname or an empty string."
@@ -1556,10 +1573,22 @@ resource "google_monitoring_alert_policy" "service_5xx" {
   depends_on  = [google_project_service.required]
 }
 
+moved {
+  from = google_cloud_run_v2_service.frontend
+  to   = google_cloud_run_v2_service.frontend[0]
+}
+
+moved {
+  from = google_cloud_run_v2_service_iam_member.frontend_public
+  to   = google_cloud_run_v2_service_iam_member.frontend_public[0]
+}
+
 resource "google_cloud_run_v2_service" "frontend" {
-  name     = "attendance-${var.environment}-frontend"
-  location = var.region
-  ingress  = "INGRESS_TRAFFIC_ALL"
+  count               = var.frontend_removal_stage ? 1 : 0
+  name                = "attendance-${var.environment}-frontend"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
   template {
     scaling { max_instance_count = var.environment == "dev" ? 3 : 10 }
     containers {
@@ -1576,29 +1605,30 @@ resource "google_cloud_run_v2_service" "frontend" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "frontend_public" {
-  name     = google_cloud_run_v2_service.frontend.name
-  location = google_cloud_run_v2_service.frontend.location
+  count    = var.frontend_removal_stage ? 1 : 0
+  name     = google_cloud_run_v2_service.frontend[0].name
+  location = google_cloud_run_v2_service.frontend[0].location
   role     = "roles/run.invoker"
   member   = "allUsers"
 }
 
 resource "google_compute_global_address" "frontend" {
-  count        = var.frontend_domain == "" ? 0 : 1
+  count        = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name         = "attendance-${var.environment}-frontend-ip"
   address_type = "EXTERNAL"
   ip_version   = "IPV4"
 }
 
 resource "google_compute_region_network_endpoint_group" "frontend" {
-  count                 = var.frontend_domain == "" ? 0 : 1
+  count                 = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name                  = "attendance-${var.environment}-frontend-neg"
   region                = var.region
   network_endpoint_type = "SERVERLESS"
-  cloud_run { service = google_cloud_run_v2_service.frontend.name }
+  cloud_run { service = google_cloud_run_v2_service.frontend[0].name }
 }
 
 resource "google_compute_backend_service" "frontend" {
-  count                 = var.frontend_domain == "" ? 0 : 1
+  count                 = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name                  = "attendance-${var.environment}-frontend-backend"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   protocol              = "HTTP"
@@ -1606,26 +1636,26 @@ resource "google_compute_backend_service" "frontend" {
 }
 
 resource "google_compute_url_map" "frontend" {
-  count           = var.frontend_domain == "" ? 0 : 1
+  count           = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name            = "attendance-${var.environment}-frontend-map"
   default_service = google_compute_backend_service.frontend[0].id
 }
 
 resource "google_compute_managed_ssl_certificate" "frontend" {
-  count = var.frontend_domain == "" ? 0 : 1
+  count = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name  = "attendance-${var.environment}-frontend-cert"
   managed { domains = [var.frontend_domain] }
 }
 
 resource "google_compute_target_https_proxy" "frontend" {
-  count            = var.frontend_domain == "" ? 0 : 1
+  count            = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name             = "attendance-${var.environment}-frontend-https-proxy"
   url_map          = google_compute_url_map.frontend[0].id
   ssl_certificates = [google_compute_managed_ssl_certificate.frontend[0].id]
 }
 
 resource "google_compute_global_forwarding_rule" "frontend_https" {
-  count                 = var.frontend_domain == "" ? 0 : 1
+  count                 = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name                  = "attendance-${var.environment}-frontend-https"
   target                = google_compute_target_https_proxy.frontend[0].id
   ip_address            = google_compute_global_address.frontend[0].address
@@ -1635,7 +1665,7 @@ resource "google_compute_global_forwarding_rule" "frontend_https" {
 }
 
 resource "google_compute_url_map" "frontend_http_redirect" {
-  count = var.frontend_domain == "" ? 0 : 1
+  count = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name  = "attendance-${var.environment}-frontend-http-redirect"
   default_url_redirect {
     https_redirect = true
@@ -1644,13 +1674,13 @@ resource "google_compute_url_map" "frontend_http_redirect" {
 }
 
 resource "google_compute_target_http_proxy" "frontend_redirect" {
-  count   = var.frontend_domain == "" ? 0 : 1
+  count   = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name    = "attendance-${var.environment}-frontend-http-proxy"
   url_map = google_compute_url_map.frontend_http_redirect[0].id
 }
 
 resource "google_compute_global_forwarding_rule" "frontend_http" {
-  count                 = var.frontend_domain == "" ? 0 : 1
+  count                 = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name                  = "attendance-${var.environment}-frontend-http"
   target                = google_compute_target_http_proxy.frontend_redirect[0].id
   ip_address            = google_compute_global_address.frontend[0].address
@@ -1704,10 +1734,10 @@ resource "google_api_gateway_gateway" "attendance" {
 }
 
 output "api_url" { value = google_cloud_run_v2_service.api.uri }
-output "frontend_url" { value = var.frontend_domain != "" ? "https://${var.frontend_domain}" : google_cloud_run_v2_service.frontend.uri }
-output "frontend_service_url" { value = google_cloud_run_v2_service.frontend.uri }
+output "frontend_url" { value = var.environment == "dev" ? "https://dev.calls.elvoryx.in" : var.vercel_prod_domain != "" ? "https://${var.vercel_prod_domain}" : "" }
+output "frontend_service_url" { value = try(google_cloud_run_v2_service.frontend[0].uri, "") }
 output "frontend_domain" { value = var.frontend_domain }
-output "frontend_domain_ip" { value = var.frontend_domain == "" ? "" : google_compute_global_address.frontend[0].address }
+output "frontend_domain_ip" { value = try(google_compute_global_address.frontend[0].address, "") }
 output "api_gateway_url" { value = google_api_gateway_gateway.attendance.default_hostname }
 output "postgres_private_ip" { value = local.postgres_private_ip }
 output "migration_job_name" { value = google_cloud_run_v2_job.migrate.name }

@@ -82,7 +82,7 @@ jobs:
           test -n "$AWS_TFVARS_JSON" || { echo "Set AWS_DEV_TFVARS_JSON in the dev environment." >&2; exit 1; }
           echo "$GCP_TFVARS_JSON" > "$RUNNER_TEMP/gcp.auto.tfvars.json"
           echo "$AWS_TFVARS_JSON" > "$RUNNER_TEMP/aws.auto.tfvars.json"
-          jq --arg environment dev '.environment=$environment | .object_storage_mode="gcs"' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          jq --arg environment dev '.environment=$environment | .object_storage_mode="gcs" | .frontend_removal_stage=false' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           printf 'bucket = "%s"\nprefix = "attendance/dev/gcp"\n' "$GCP_STATE_BUCKET" > "$RUNNER_TEMP/gcp.backend.hcl"
           terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/gcp.backend.hcl"

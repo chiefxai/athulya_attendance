@@ -10,7 +10,6 @@
   "redis_password_secret_id": "attendance-dev-redis-password",
   "api_image": "asia-south1-docker.pkg.dev/PROJECT/attendance-dev-images/attendance-api:COMMIT_SHA",
   "worker_image": "asia-south1-docker.pkg.dev/PROJECT/attendance-dev-images/attendance-api:COMMIT_SHA",
-  "frontend_image": "asia-south1-docker.pkg.dev/PROJECT/attendance-dev-images/attendance-frontend:COMMIT_SHA",
   "artifact_registry_repository_id": "attendance-dev-images",
   "object_storage_mode": "gcs",
   "frontend_domain": "dev.calls.elvoryx.in",
