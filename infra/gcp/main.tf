@@ -142,6 +142,14 @@ variable "frontend_removal_stage" {
   type    = bool
   default = false
 }
+variable "vercel_prod_domain" {
+  type    = string
+  default = ""
+  validation {
+    condition     = contains(["", "athulya.elvoryx.in"], var.vercel_prod_domain)
+    error_message = "Production Vercel hostname must be explicitly configured as athulya.elvoryx.in."
+  }
+}
 variable "frontend_domain" {
   type        = string
   default     = ""
@@ -1605,14 +1613,14 @@ resource "google_cloud_run_v2_service_iam_member" "frontend_public" {
 }
 
 resource "google_compute_global_address" "frontend" {
-  count        = (var.frontend_removal_stage) && var.frontend_domain != "" ? 1 : 0
+  count        = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name         = "attendance-${var.environment}-frontend-ip"
   address_type = "EXTERNAL"
   ip_version   = "IPV4"
 }
 
 resource "google_compute_region_network_endpoint_group" "frontend" {
-  count                 = (var.frontend_removal_stage) && var.frontend_domain != "" ? 1 : 0
+  count                 = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name                  = "attendance-${var.environment}-frontend-neg"
   region                = var.region
   network_endpoint_type = "SERVERLESS"
@@ -1620,7 +1628,7 @@ resource "google_compute_region_network_endpoint_group" "frontend" {
 }
 
 resource "google_compute_backend_service" "frontend" {
-  count                 = (var.frontend_removal_stage) && var.frontend_domain != "" ? 1 : 0
+  count                 = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name                  = "attendance-${var.environment}-frontend-backend"
   load_balancing_scheme = "EXTERNAL_MANAGED"
   protocol              = "HTTP"
@@ -1628,26 +1636,26 @@ resource "google_compute_backend_service" "frontend" {
 }
 
 resource "google_compute_url_map" "frontend" {
-  count           = (var.frontend_removal_stage) && var.frontend_domain != "" ? 1 : 0
+  count           = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name            = "attendance-${var.environment}-frontend-map"
   default_service = google_compute_backend_service.frontend[0].id
 }
 
 resource "google_compute_managed_ssl_certificate" "frontend" {
-  count = (var.frontend_removal_stage) && var.frontend_domain != "" ? 1 : 0
+  count = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name  = "attendance-${var.environment}-frontend-cert"
   managed { domains = [var.frontend_domain] }
 }
 
 resource "google_compute_target_https_proxy" "frontend" {
-  count            = (var.frontend_removal_stage) && var.frontend_domain != "" ? 1 : 0
+  count            = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name             = "attendance-${var.environment}-frontend-https-proxy"
   url_map          = google_compute_url_map.frontend[0].id
   ssl_certificates = [google_compute_managed_ssl_certificate.frontend[0].id]
 }
 
 resource "google_compute_global_forwarding_rule" "frontend_https" {
-  count                 = (var.frontend_removal_stage) && var.frontend_domain != "" ? 1 : 0
+  count                 = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name                  = "attendance-${var.environment}-frontend-https"
   target                = google_compute_target_https_proxy.frontend[0].id
   ip_address            = google_compute_global_address.frontend[0].address
@@ -1657,7 +1665,7 @@ resource "google_compute_global_forwarding_rule" "frontend_https" {
 }
 
 resource "google_compute_url_map" "frontend_http_redirect" {
-  count = (var.frontend_removal_stage) && var.frontend_domain != "" ? 1 : 0
+  count = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name  = "attendance-${var.environment}-frontend-http-redirect"
   default_url_redirect {
     https_redirect = true
@@ -1666,13 +1674,13 @@ resource "google_compute_url_map" "frontend_http_redirect" {
 }
 
 resource "google_compute_target_http_proxy" "frontend_redirect" {
-  count   = (var.frontend_removal_stage) && var.frontend_domain != "" ? 1 : 0
+  count   = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name    = "attendance-${var.environment}-frontend-http-proxy"
   url_map = google_compute_url_map.frontend_http_redirect[0].id
 }
 
 resource "google_compute_global_forwarding_rule" "frontend_http" {
-  count                 = (var.frontend_removal_stage) && var.frontend_domain != "" ? 1 : 0
+  count                 = var.frontend_removal_stage && var.frontend_domain != "" ? 1 : 0
   name                  = "attendance-${var.environment}-frontend-http"
   target                = google_compute_target_http_proxy.frontend_redirect[0].id
   ip_address            = google_compute_global_address.frontend[0].address
@@ -1726,7 +1734,7 @@ resource "google_api_gateway_gateway" "attendance" {
 }
 
 output "api_url" { value = google_cloud_run_v2_service.api.uri }
-output "frontend_url" { value = var.environment == "dev" ? "https://dev.calls.elvoryx.in" : "https://athulya.elvoryx.in" }
+output "frontend_url" { value = var.environment == "dev" ? "https://dev.calls.elvoryx.in" : var.vercel_prod_domain != "" ? "https://${var.vercel_prod_domain}" : "" }
 output "frontend_service_url" { value = try(google_cloud_run_v2_service.frontend[0].uri, "") }
 output "frontend_domain" { value = var.frontend_domain }
 output "frontend_domain_ip" { value = try(google_compute_global_address.frontend[0].address, "") }

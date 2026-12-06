@@ -15,10 +15,12 @@ def fetch(url):
         return error.code, error.headers, error.read(200000)
 
 
-def verify(environment="dev", expected_gateway=None):
-    hosts = ("preview.athulya.elvoryx.in", "dev.calls.elvoryx.in") if environment == "dev" else ("athulya.elvoryx.in",)
-    if environment == "prod" and not expected_gateway:
-        raise ValueError("Production gateway is required for frontend verification")
+def verify(environment="dev", expected_gateway=None, production_domain=None):
+    if environment not in ("dev", "prod"):
+        raise ValueError("Unknown environment")
+    if environment == "prod" and (not expected_gateway or production_domain != "athulya.elvoryx.in"):
+        raise ValueError("Explicit Production hostname and gateway required")
+    hosts = ("preview.athulya.elvoryx.in", "dev.calls.elvoryx.in") if environment == "dev" else (production_domain,)
     for host in hosts:
         origin = "https://" + host
         status, headers, body = fetch(origin + "/")

@@ -64,6 +64,7 @@ jobs:
     environment: dev
     env:
       GCP_PROJECT_ID: ${{ vars.GCP_DEV_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_DEV_REGION }}
       AWS_ACCOUNT_ID: ${{ vars.AWS_DEV_ACCOUNT_ID }}
       GCP_STATE_BUCKET: ${{ vars.GCP_DEV_TF_STATE_BUCKET }}
       AWS_STATE_BUCKET: ${{ vars.AWS_DEV_TF_STATE_BUCKET }}

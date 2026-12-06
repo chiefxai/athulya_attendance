@@ -11,7 +11,8 @@ if ! grep -Eq '^google_cloud_run_v2_service\.frontend(\[0\])?$' <<< "$state"; th
   exit 0
 fi
 gateway="$(jq -er .sarvam_gateway_origin "$vars")"
-python infra/scripts/verify_vercel_frontend.py "$environment" "$gateway"
+domain="$(jq -r '.vercel_prod_domain // ""' "$vars")"
+python infra/scripts/verify_vercel_frontend.py "$environment" "$gateway" "$domain"
 image="$(gcloud run services describe "attendance-$environment-frontend" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format=json | jq -er '.template.containers[0].image // .spec.template.spec.containers[0].image')"
 temp="$(mktemp)"
 plan="$(mktemp)"

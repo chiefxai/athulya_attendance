@@ -28,6 +28,7 @@ jobs:
       VERCEL_ORG_ID: ${{ vars.VERCEL_PROD_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROD_PROJECT_ID }}
       API_GATEWAY_URL: ${{ vars.GCP_PROD_API_GATEWAY_URL }}
+      PROD_DOMAIN: ${{ vars.VERCEL_PROD_DOMAIN }}
       DEV_PROJECT_ID: prj_N5OOwbs1w45kqrdeUYf4f3xDBRA5
     steps:
       - uses: actions/checkout@v4
@@ -43,10 +44,11 @@ jobs:
           set -euo pipefail
           test -n "$VERCEL_TOKEN" && test -n "$VERCEL_ORG_ID" && test -n "$VERCEL_PROJECT_ID"
           test "$VERCEL_PROJECT_ID" != "$DEV_PROJECT_ID"
+          test "$PROD_DOMAIN" = "athulya.elvoryx.in" || { echo "Set the confirmed Production hostname in VERCEL_PROD_DOMAIN before release." >&2; exit 1; }
           [[ "$API_GATEWAY_URL" =~ ^https://attendance-prod-[a-z0-9.-]+\.gateway\.dev$ ]]
           curl --fail --silent --show-error "$API_GATEWAY_URL/health-check" >/dev/null
           domains="$(curl --fail-with-body --silent --show-error --header "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v9/projects/$VERCEL_PROJECT_ID/domains?teamId=$VERCEL_ORG_ID&limit=100")"
-          jq -e 'any(.domains[]; .name == "athulya.elvoryx.in" and .verified == true and .gitBranch == null) and all(.domains[]; .name != "dev.calls.elvoryx.in" and .name != "preview.athulya.elvoryx.in") and (.pagination.next == null)' <<< "$domains" >/dev/null
+          jq -e --arg domain "$PROD_DOMAIN" 'any(.domains[]; .name == $domain and .verified == true and .gitBranch == null) and all(.domains[]; .name != "dev.calls.elvoryx.in" and .name != "preview.athulya.elvoryx.in") and (.pagination.next == null)' <<< "$domains" >/dev/null
       - name: Configure Production API routing and release identity
         working-directory: frontend
         run: |
@@ -93,5 +95,5 @@ jobs:
         run: |
           set -euo pipefail
           npx vercel@68.1.0 promote "$DEPLOYMENT_ID" --yes --token="$VERCEL_TOKEN"
-          python ../infra/scripts/verify_vercel_frontend.py prod "$API_GATEWAY_URL"
-          echo "Production frontend: https://athulya.elvoryx.in ($DEPLOYMENT_ID)" >> "$GITHUB_STEP_SUMMARY"
+          python ../infra/scripts/verify_vercel_frontend.py prod "$API_GATEWAY_URL" "$PROD_DOMAIN"
+          echo "Production frontend: https://$PROD_DOMAIN ($DEPLOYMENT_ID)" >> "$GITHUB_STEP_SUMMARY"

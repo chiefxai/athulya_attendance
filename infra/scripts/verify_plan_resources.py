@@ -120,7 +120,7 @@ def main():
         plan = json.loads(Path(args.plan_json).read_text())
         validate(plan, args.provider, args.environment)
         if requires_frontend_cutover(plan, args.provider, args.environment):
-            verify_vercel_frontend(args.environment, plan.get("variables", {}).get("sarvam_gateway_origin", {}).get("value"))
+            verify_vercel_frontend(args.environment, plan.get("variables", {}).get("sarvam_gateway_origin", {}).get("value"), plan.get("variables", {}).get("vercel_prod_domain", {}).get("value"))
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"Terraform planned-resource isolation check failed: {exc}", file=sys.stderr)
         return 1
