@@ -103,6 +103,32 @@ class WorkflowSafetyTests(unittest.TestCase):
             source = (ROOT / ".github/workflows" / workflow).read_text()
             self.assertLess(source.index("prepare_frontend_removal.sh"), source.index("retire_dev_frontend.sh"))
 
+    def test_dev_vercel_rewrites_and_smoke_checks(self):
+        from unittest.mock import patch
+        from verify_vercel_frontend import verify
+        workflow = (ROOT / ".github/workflows/deploy-dev-frontend.yml").read_text()
+        self.assertIn('"destination":"/index.html"', workflow)
+        self.assertLess(workflow.index('"source":"/api/:path*"'), workflow.index('"destination":"/index.html"'))
+        self.assertIn("Verify preview deep links and API before approval", workflow)
+        self.assertIn("Verify public Dev deep links and API after promotion", workflow)
+        def response(url, bypass=None):
+            if url.endswith("/api/auth/me"):
+                return 401, {"Content-Type": "application/json"}, b'{"error":"Sign-in required."}'
+            if url.endswith(".js"):
+                return 404, {}, b"not found"
+            return 200, {"x-vercel-id": "test"}, b'<script src="/assets/index.js"></script>'
+        with patch("verify_vercel_frontend.fetch", side_effect=response) as fetch:
+            verify("dev", dev_host_scope="public")
+            self.assertTrue(all(call.args[0].startswith("https://dev.calls.elvoryx.in/") and call.args[1] is None for call in fetch.call_args_list))
+            self.assertTrue(any(call.args[0].endswith("/attendance") for call in fetch.call_args_list))
+        def broken(url, bypass=None):
+            if url.endswith("/attendance"):
+                return 404, {}, b"not found"
+            return response(url, bypass)
+        with patch("verify_vercel_frontend.fetch", side_effect=broken):
+            with self.assertRaisesRegex(ValueError, "SPA route verification failed"):
+                verify("dev", dev_host_scope="public")
+
     def test_frontend_is_vercel_only_by_default(self):
         terraform = (ROOT / "infra/gcp/main.tf").read_text()
         self.assertIn('count               = var.frontend_removal_stage ? 1 : 0', terraform)

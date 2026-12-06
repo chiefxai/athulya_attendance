@@ -25,12 +25,16 @@ def fetch(url, bypass=None):
         return error.code, error.headers, error.read(200000)
 
 
-def verify(environment="dev", expected_gateway=None, production_domain=None):
+def verify(environment="dev", expected_gateway=None, production_domain=None, dev_host_scope="both"):
     if environment not in ("dev", "prod"):
         raise ValueError("Unknown environment")
     if environment == "prod" and (not expected_gateway or production_domain != "athulya.elvoryx.in"):
         raise ValueError("Explicit Production hostname and gateway required")
+    if dev_host_scope not in ("both", "preview", "public") or (environment == "prod" and dev_host_scope != "both"):
+        raise ValueError("Invalid frontend verification scope")
     hosts = ("preview.athulya.elvoryx.in", "dev.calls.elvoryx.in") if environment == "dev" else (production_domain,)
+    if environment == "dev" and dev_host_scope != "both":
+        hosts = (hosts[0] if dev_host_scope == "preview" else hosts[1],)
     for host in hosts:
         origin = "https://" + host
         # Preview may deliberately require Vercel authentication. Never bypass
@@ -55,7 +59,17 @@ def verify(environment="dev", expected_gateway=None, production_domain=None):
         data = json.loads(body)
         if not isinstance(data, dict) or data.get("error") != "Sign-in required.":
             raise ValueError(f"{host}: unexpected auth response")
-        print(f"Verified {host}: Vercel frontend and auth API")
+        if environment == "dev":
+            # BrowserRouter pages must work on direct navigation / reload.
+            for path in ("/attendance", "/scheduled-calls", "/settings/calling"):
+                route_status, route_headers, route_body = fetch(origin + path, bypass)
+                if route_status != 200 or not route_headers.get("x-vercel-id") or b"/assets/" not in route_body:
+                    raise ValueError(f"{host}{path}: SPA route verification failed (HTTP {route_status})")
+            # A nonexistent static asset must stay a 404 rather than serve HTML.
+            missing_status, _, _ = fetch(origin + "/assets/attendance-smoke-missing-asset.js", bypass)
+            if missing_status != 404:
+                raise ValueError(f"{host}: missing static asset must return 404, got HTTP {missing_status}")
+        print(f"Verified {host}: Vercel frontend, auth API and applicable SPA routes")
 
 
 if __name__ == "__main__":
