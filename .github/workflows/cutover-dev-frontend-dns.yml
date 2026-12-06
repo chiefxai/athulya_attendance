@@ -54,7 +54,7 @@ jobs:
             echo "Unexpected current DNS value; refusing to overwrite." >&2
             exit 1
           fi
-          echo "DNS updated. Cloud Run rollback resources retained." >> "$GITHUB_STEP_SUMMARY"
+          echo "DNS updated. Run the guarded Dev infrastructure retirement after validation." >> "$GITHUB_STEP_SUMMARY"
       - name: Verify public Dev hostname is served by Vercel
         run: |
           set -euo pipefail

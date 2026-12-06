@@ -90,7 +90,7 @@ jobs:
           test -n "$GCP_TFVARS_JSON" && test -n "$AWS_TFVARS_JSON" || { echo "Set GCP_DEV_TFVARS_JSON and AWS_DEV_TFVARS_JSON in the dev environment." >&2; exit 1; }
           echo "$GCP_TFVARS_JSON" > "$RUNNER_TEMP/gcp.auto.tfvars.json"
           echo "$AWS_TFVARS_JSON" > "$RUNNER_TEMP/aws.auto.tfvars.json"
-          jq --arg environment dev '.environment=$environment | .object_storage_mode="gcs"' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          jq --arg environment dev '.environment=$environment | .object_storage_mode="gcs" | .dev_frontend_removal_stage=false' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           jq --arg environment dev '.environment=$environment' "$RUNNER_TEMP/aws.auto.tfvars.json" > "$RUNNER_TEMP/aws.tfvars.json"
           mv "$RUNNER_TEMP/aws.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
@@ -112,11 +112,8 @@ jobs:
           test -n "$API_IMAGE" && test -n "$WORKER_IMAGE" || { echo "Could not read the live API and worker images; refusing an infrastructure apply that might roll back application code." >&2; exit 1; }
           jq --arg api "$API_IMAGE" --arg worker "$WORKER_IMAGE" '.api_image=$api | .worker_image=$worker' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
-          FRONTEND_IMAGE="$(gcloud run services describe attendance-dev-frontend --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format=json 2>/dev/null | jq -r '.template.containers[0].image // .spec.template.spec.containers[0].image // empty' || true)"
-          if [[ -n "$FRONTEND_IMAGE" ]]; then
-            jq --arg frontend "$FRONTEND_IMAGE" '.frontend_image=$frontend' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
-            mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
-          fi
+      - name: Prepare legacy Dev frontend removal after Vercel verification
+        run: bash infra/scripts/prepare_dev_frontend_removal.sh "$RUNNER_TEMP/gcp.auto.tfvars.json"
       - name: Apply AWS infrastructure
         run: |
           set -euo pipefail

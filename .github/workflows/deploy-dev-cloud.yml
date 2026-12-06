@@ -112,7 +112,7 @@ jobs:
           test -n "$GCP_TFVARS_JSON" && test -n "$AWS_TFVARS_JSON"
           echo "$GCP_TFVARS_JSON" > "$RUNNER_TEMP/gcp.auto.tfvars.json"
           echo "$AWS_TFVARS_JSON" > "$RUNNER_TEMP/aws.auto.tfvars.json"
-          jq --arg environment "dev" '.environment=$environment | .object_storage_mode="gcs"' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
+          jq --arg environment "dev" '.environment=$environment | .object_storage_mode="gcs" | .dev_frontend_removal_stage=false' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           jq --arg environment "dev" '.environment=$environment' "$RUNNER_TEMP/aws.auto.tfvars.json" > "$RUNNER_TEMP/aws.tfvars.json"
           mv "$RUNNER_TEMP/aws.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
@@ -156,16 +156,14 @@ jobs:
           set -euo pipefail
           gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
           API_IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${GAR_REPOSITORY}/attendance-api:${IMAGE_TAG}"
-          FRONTEND_IMAGE="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${GAR_REPOSITORY}/attendance-frontend:${IMAGE_TAG}"
           docker build -t "$API_IMAGE" backend
-          docker build -t "$FRONTEND_IMAGE" frontend
           docker push "$API_IMAGE"
-          docker push "$FRONTEND_IMAGE"
           echo "API_IMAGE=$API_IMAGE" >> "$GITHUB_ENV"
-          echo "FRONTEND_IMAGE=$FRONTEND_IMAGE" >> "$GITHUB_ENV"
-          jq --arg api "$API_IMAGE" --arg front "$FRONTEND_IMAGE" '.api_image=$api | .worker_image=$api | .frontend_image=$front' \
+          jq --arg api "$API_IMAGE" '.api_image=$api | .worker_image=$api' \
             "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.tfvars.json"
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
+      - name: Prepare legacy Dev frontend removal after Vercel verification
+        run: bash infra/scripts/prepare_dev_frontend_removal.sh "$RUNNER_TEMP/gcp.auto.tfvars.json"
       - name: Ensure GCP-backed AWS tokens have Secret Manager versions
         run: |
           set -euo pipefail
@@ -353,42 +351,11 @@ jobs:
           infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" "$RUNNER_TEMP/aws.auto.tfvars.json"
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/gcp-final-plan.json" --provider gcp --environment dev
           terraform -chdir=infra/gcp apply -lock-timeout=10m -input=false -auto-approve "$RUNNER_TEMP/gcp-final.tfplan"
-      - name: Install pinned Vercel CLI
-        working-directory: frontend
-        run: npm install --global "vercel@68.1.0"
-      - name: Build and publish Dev preview to Vercel
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      - name: Verify Dev API Gateway health
         run: |
           set -euo pipefail
-          API_GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
-          jq -n --arg api "$API_GATEWAY" '{"rewrites":[{"source":"/api/:path*","destination":($api + "/api/:path*")}]}' > frontend/vercel.json
-          vercel pull --yes --environment=preview
-          vercel build
-          vercel deploy --prebuilt --yes > "$RUNNER_TEMP/vercel-deploy.log"
-          VERCEL_DEV_FRONTEND_URL="$(grep -Eo 'https://[^[:space:]]+\.vercel\.app' "$RUNNER_TEMP/vercel-deploy.log" | tail -n 1)"
-          test -n "$VERCEL_DEV_FRONTEND_URL" || { cat "$RUNNER_TEMP/vercel-deploy.log"; echo 'Could not determine the Vercel deployment URL.' >&2; exit 1; }
-          curl --fail --silent --show-error --retry 8 --retry-delay 10 "$VERCEL_DEV_FRONTEND_URL/" >/dev/null
-          echo "VERCEL_DEV_FRONTEND_URL=$VERCEL_DEV_FRONTEND_URL" >> "$GITHUB_ENV"
-          {
-            echo "### Vercel Dev frontend"
-            echo "- Preview URL: ${VERCEL_DEV_FRONTEND_URL}"
-            echo "- API Gateway: ${API_GATEWAY}"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Remove pulled Vercel environment files
-        if: always()
-        run: rm -f .vercel/.env.*.local
-      - name: Verify Dev frontend and API Gateway health
-        run: |
-          set -euo pipefail
-          FRONTEND="$(terraform -chdir=infra/gcp output -raw frontend_service_url)"
-          FRONTEND_PUBLIC_URL="$(terraform -chdir=infra/gcp output -raw frontend_url)"
-          FRONTEND_DOMAIN_IP="$(terraform -chdir=infra/gcp output -raw frontend_domain_ip)"
           API_GATEWAY="https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
           API_SERVICE="$(terraform -chdir=infra/gcp output -raw api_url)"
-          curl --fail --silent --show-error --retry 8 --retry-delay 10 "$FRONTEND/" >/dev/null
           GATEWAY_STATUS="$(curl --silent --show-error --retry 8 --retry-delay 10 --output "$RUNNER_TEMP/api-gateway-health.txt" --write-out "%{http_code}" "$API_GATEWAY/health-check")"
           echo "API Gateway /health-check HTTP status: $GATEWAY_STATUS"
           cat "$RUNNER_TEMP/api-gateway-health.txt"
@@ -397,10 +364,6 @@ jobs:
             echo '### Dev cloud deployment'
             echo "- Commit: \`${GITHUB_SHA}\`"
             echo "- API image: \`${API_IMAGE}\`"
-            echo "- Frontend image: \`${FRONTEND_IMAGE}\`"
-            echo "- Vercel preview URL: ${VERCEL_DEV_FRONTEND_URL}"
-            echo "- Current GCP frontend URL: ${FRONTEND_PUBLIC_URL}"
-            if [ -n "$FRONTEND_DOMAIN_IP" ]; then echo "- Frontend DNS A record: ${FRONTEND_DOMAIN_IP}"; fi
             echo "- API Gateway URL: ${API_GATEWAY}"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Capture Terraform outputs for the Dev environment
@@ -408,11 +371,8 @@ jobs:
           set -euo pipefail
           {
             echo "GCP_DEV_API_URL=$(terraform -chdir=infra/gcp output -raw api_url)"
-            echo "VERCEL_DEV_FRONTEND_URL=${VERCEL_DEV_FRONTEND_URL}"
-            echo "GCP_DEV_FRONTEND_URL=$(terraform -chdir=infra/gcp output -raw frontend_url)"
-            echo "GCP_DEV_FRONTEND_SERVICE_URL=$(terraform -chdir=infra/gcp output -raw frontend_service_url)"
+            echo "GCP_DEV_FRONTEND_URL=https://dev.calls.elvoryx.in"
             echo "GCP_DEV_FRONTEND_DOMAIN=$(terraform -chdir=infra/gcp output -raw frontend_domain)"
-            echo "GCP_DEV_FRONTEND_DOMAIN_IP=$(terraform -chdir=infra/gcp output -raw frontend_domain_ip)"
             echo "GCP_DEV_API_GATEWAY_URL=https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
             echo "GCP_DEV_ARTIFACT_REGISTRY_REPOSITORY=$(terraform -chdir=infra/gcp output -raw artifact_registry_repository)"
             echo "GCP_DEV_RECORDINGS_BUCKET=$(terraform -chdir=infra/gcp output -raw recordings_bucket)"
@@ -429,8 +389,7 @@ jobs:
           github-token: ${{ secrets.GH_ENVIRONMENT_VARIABLES_TOKEN }}
           script: |
             const names = [
-              "GCP_DEV_API_URL", "VERCEL_DEV_FRONTEND_URL", "GCP_DEV_FRONTEND_URL", "GCP_DEV_FRONTEND_SERVICE_URL",
-              "GCP_DEV_FRONTEND_DOMAIN", "GCP_DEV_FRONTEND_DOMAIN_IP", "GCP_DEV_API_GATEWAY_URL",
+              "GCP_DEV_API_URL", "GCP_DEV_FRONTEND_URL", "GCP_DEV_FRONTEND_DOMAIN", "GCP_DEV_API_GATEWAY_URL",
               "GCP_DEV_ARTIFACT_REGISTRY_REPOSITORY", "GCP_DEV_RECORDINGS_BUCKET",
               "AWS_DEV_SCHEDULE_MANAGER_URL",
               "AWS_DEV_WORKER_QUEUE_URL", "AWS_DEV_WORKER_DLQ_URL",
