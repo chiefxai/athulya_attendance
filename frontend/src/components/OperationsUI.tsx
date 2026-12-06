@@ -8,7 +8,6 @@ import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import MoreVertRoundedIcon from "@mui/icons-material/MoreVertRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
-import CalendarMonthRoundedIcon from "@mui/icons-material/CalendarMonthRounded";
 import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 
@@ -34,70 +33,7 @@ export function PageHeader({ title, actions, titleActions, showOutboundOnly = fa
   );
 }
 
-// MUI's default input height is a content-box line height. Adding border-box
-// without replacing that height leaves insufficient space for native date text.
-// Give the input a full-height content area and reset Safari's date value layout.
-const headerDateFieldSx = {
-  minWidth: 0,
-  "& .MuiOutlinedInput-root": {
-    height: 44,
-    minWidth: 0,
-    alignItems: "center",
-    borderRadius: 1,
-    boxSizing: "border-box",
-  },
-  "& .MuiInputBase-input": {
-    height: "100%",
-    minWidth: 0,
-    width: "100%",
-    boxSizing: "border-box",
-    padding: "0 10px",
-    fontSize: 16,
-    lineHeight: 1.5,
-    color: "text.primary",
-    fontVariantNumeric: "tabular-nums",
-    "&::-webkit-date-and-time-value": {
-      textAlign: "left",
-      margin: 0,
-      minHeight: "1.5em",
-      lineHeight: 1.5,
-    },
-    "&::-webkit-datetime-edit": { padding: 0, lineHeight: 1.5 },
-    "&::-webkit-datetime-edit-fields-wrapper": { padding: 0 },
-    "&::-webkit-calendar-picker-indicator": { margin: 0, flexShrink: 0 },
-  },
-  "& .MuiInputLabel-root": { fontSize: 14 },
-} as const;
-
-/** Compact mobile date control; desktop retains its existing date field and Today button. */
-export function HeaderDateControls({ label, value, today, onChange, max, desktopWidth = 190, desktopActions }: { label: string; value: string; today: string; onChange: (value: string) => void; max?: string; desktopWidth?: number; desktopActions?: ReactNode }) {
-  const mobile = useMediaQuery(theme => theme.breakpoints.down("md"));
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const date = new Date(value + "T00:00:00Z");
-  const shortDate = Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" }).format(date);
-  const select = (next: string) => { onChange(next || today); setAnchor(null); };
-  if (mobile) return <>
-    <Button variant="outlined" color="inherit" aria-label={label + ": " + value} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} onClick={event => setAnchor(event.currentTarget)}
-      sx={{ minWidth: 0, minHeight: 44, px: 0.75, gap: 0.5, fontSize: 12, fontWeight: 650, whiteSpace: "nowrap", borderColor: "divider", borderRadius: 1, color: "text.primary" }}>
-      <CalendarMonthRoundedIcon sx={{ fontSize: 17, color: "text.secondary" }} />{shortDate}
-    </Button>
-    <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)}
-      anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}
-      PaperProps={{ sx: { p: 1.5, mt: 0.5, width: "min(280px, calc(100vw - 24px))", borderRadius: 1.5 } }}>
-      <Stack role="dialog" aria-label={label} spacing={1}>
-        <TextField type="date" size="small" fullWidth label={label} value={value} onChange={event => { if (event.target.value) select(event.target.value); }}
-          InputLabelProps={{ shrink: true }} inputProps={max ? { max } : undefined} sx={headerDateFieldSx} />
-        <Button variant="outlined" fullWidth onClick={() => select(today)} disabled={value === today} sx={{ minHeight: 44, borderRadius: 1 }}>Today</Button>
-      </Stack>
-    </Popover>
-  </>;
-  return <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "auto", minWidth: 0 }}>
-    {desktopActions && <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0 }}>{desktopActions}</Box>}
-    <TextField type="date" size="small" label={label} value={value} onChange={event => onChange(event.target.value || today)} InputLabelProps={{ shrink: true }} inputProps={max ? { max } : undefined}
-      sx={{ ...headerDateFieldSx, flex: "0 0 auto", width: desktopWidth }} />
-    <Button size="small" onClick={() => onChange(today)} disabled={value === today} variant="outlined" sx={{ minHeight: 44, flexShrink: 0, px: 1.5, whiteSpace: "nowrap", borderRadius: 1 }}>Today</Button>
-  </Box>;
-}
+export { HeaderDateControls } from "./HeaderDateControls";
 
 // Shared directory list styles: all four operational lists use the same shell,
 // scroll region and footer rather than independently sized table cards.
