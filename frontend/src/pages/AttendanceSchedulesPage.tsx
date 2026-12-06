@@ -264,7 +264,7 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
           </Typography>
           {displayDayHint && <Typography variant="caption" color="text.secondary">{displayDayHint}</Typography>}
           {!closed && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
-            ? <Chip size="small" color={stageStatus.status === "escalated" ? "warning" : "error"} label={stageStatus.status === "escalated" ? "Escalation" : "Review"} clickable onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
+            ? <StatusChip compact status={stageStatus.status === "escalated" ? "escalated" : "needs review"} labelOverride={stageStatus.status === "escalated" ? "Escalation" : "Review"} onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
             : <StatusChip compact status={displayStatus} />}
         </Stack>
         {reportedTime && <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>Actual · {dateTimeLabel(reportedTime)}</Typography>}
@@ -554,13 +554,13 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   {(row.caregiver?.id || row.employee?.id) && <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.5, fontSize: 11 }}>Staff ID · {row.caregiver?.id || row.employee?.id}</Typography>}
                   <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", mt: 0.5, pt: 0.5 }}>
                     <Grid size={{ xs: 6 }}>
-                      <Box sx={{ minWidth: 0, height: "100%", pt: 0.5, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25, lineHeight: 1.25 }, "& .MuiChip-clickable": { minHeight: 36 } }}>
+                      <Box sx={{ minWidth: 0, height: "100%", pt: 0.5, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25, lineHeight: 1.25 } }}>
                         <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.35 }}>Check in</Typography>
                         <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact externalStatus={schedule.status} stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={dutyBounds(schedule).start?.toISOString() || schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                       </Box>
                     </Grid>
                     <Grid size={{ xs: 6 }}>
-                      <Box sx={{ minWidth: 0, height: "100%", pt: 0.5, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25, lineHeight: 1.25 }, "& .MuiChip-clickable": { minHeight: 36 } }}>
+                      <Box sx={{ minWidth: 0, height: "100%", pt: 0.5, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25, lineHeight: 1.25 } }}>
                         <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.35 }}>Check out</Typography>
                         <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact externalStatus={schedule.status} stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={dutyBounds(schedule).end?.toISOString() || schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                       </Box>

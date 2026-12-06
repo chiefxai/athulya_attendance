@@ -147,7 +147,7 @@ export function MetricCard({ label, value, detail, icon, tint = "#e9efff", accen
   </Card>;
 }
 
-export function StatusChip({ status, compact = false }: { status: string; compact?: boolean }) {
+export function StatusChip({ status, compact = false, labelOverride, onClick }: { status: string; compact?: boolean; labelOverride?: string; onClick?: () => void }) {
   const normalized = String(status || "unknown").toLowerCase().trim().replaceAll(/[_-]+/g, " ").replaceAll(/\s+/g, " ");
   const compactLabels: Record<string, string> = {
     "attention required": "Review",
@@ -180,7 +180,7 @@ export function StatusChip({ status, compact = false }: { status: string; compac
   const escalationColors = normalized === "retry" || normalized === "retry scheduled" || normalized === "unresolved"
     ? { bgcolor: "#DC2626", color: "#fff", "&.MuiChip-filled": { bgcolor: "#DC2626" } }
     : normalized === "escalated" ? { bgcolor: "#F59E0B", color: "#1f2937", "&.MuiChip-filled": { bgcolor: "#F59E0B" } } : {};
-  return <Chip size="small" color={color} variant={color === "default" ? "outlined" : "filled"} label={label} sx={{ textTransform: "capitalize", fontWeight: 650, ...escalationColors, ...(compact ? { height: 22, fontSize: "0.72rem", "& .MuiChip-label": { px: 0.8 } } : {}) }} />;
+  return <Chip size="small" color={color} variant={color === "default" ? "outlined" : "filled"} label={labelOverride ?? label} onClick={onClick} clickable={onClick ? true : undefined} sx={{ textTransform: "capitalize", fontWeight: 650, ...escalationColors, ...(compact ? { height: 22, fontSize: "0.72rem", "& .MuiChip-label": { px: 0.8 } } : {}) }} />;
 }
 
 export function SectionCard({ title, subtitle, action, children }: { title: string; subtitle?: string; action?: ReactNode; children: ReactNode }) {
