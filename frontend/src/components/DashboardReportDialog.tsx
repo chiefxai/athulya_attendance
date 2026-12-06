@@ -20,7 +20,7 @@ function ReportPreviewTable({table}:{table:ReportTable}){
   {table.rows.length>10&&<TablePagination component="div" count={table.rows.length} page={page} rowsPerPage={limit} onPageChange={(_,v)=>setPage(v)} onRowsPerPageChange={e=>{setLimit(Number(e.target.value));setPage(0);}} rowsPerPageOptions={[10,25,50,100]} sx={{overflowX:"auto"}}/>}
  </Box>;
 }
-export function DashboardReportDialog({initialDate,today,now,isAdmin,onClose}:{initialDate:string;today:string;now:number;isAdmin:boolean;onClose:()=>void}){
+export function DashboardReportDialog({initialDate,today,now,isAdmin,userId,onClose}:{initialDate:string;today:string;now:number;isAdmin:boolean;userId:string;onClose:()=>void}){
  const [period,setPeriod]=useState<ReportPeriod>("daily");
  const [anchor,setAnchor]=useState(initialDate||today);
  const [range,setRange]=useState<ReportRange>(()=>reportPreset("daily",initialDate||today,today));
@@ -31,7 +31,7 @@ export function DashboardReportDialog({initialDate,today,now,isAdmin,onClose}:{i
  const [preview,setPreview]=useState(false);
  const wide=orgWide(options.type),attendance=includesAttendance(options.type);
  const validation=reportRangeError(range,today)||(wide&&((Date.parse(range.to)-Date.parse(range.from))/86400000+1>31)?"Call and integration reports support up to 31 days per export.":null);
- const source=useQuery({queryKey:["report-source",range.from,range.to],queryFn:()=>loadReportSource(range),enabled:!validation&&attendance&&!preview,staleTime:30000,refetchOnWindowFocus:false,retry:1});
+ const source=useQuery({queryKey:["report-source",userId,isAdmin,range.from,range.to],queryFn:()=>loadReportSource(range),enabled:!validation&&attendance&&!preview,staleTime:30000,refetchOnWindowFocus:false,retry:1});
  const filters=reportFilterOptions(source.data?.schedules||[],options.branch,options.manager);
  const invalidate=()=>{setReport(null);setError("");};
  const update=(next:Partial<ReportOptions>)=>{setOptions(old=>({...old,...next}));invalidate();};
@@ -48,7 +48,6 @@ export function DashboardReportDialog({initialDate,today,now,isAdmin,onClose}:{i
    const refreshed=attendance?await source.refetch():undefined;
    if(attendance&&(!refreshed?.data||refreshed.isError))throw Error("Attendance data unavailable.");
    const snapshot=refreshed?.data;
-   // Refetch can retain stale data after an error; reject failed refreshes.
    const generated=await loadDashboardReport(range,now,options,snapshot||{schedules:[],records:[]});
    setReport(generated);setPreview(true);
   }catch{setError("Unable to generate the complete report. Please retry or choose a smaller date range.");}finally{setBusy(false);}
