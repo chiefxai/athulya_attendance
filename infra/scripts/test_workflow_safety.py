@@ -66,13 +66,13 @@ class WorkflowSafetyTests(unittest.TestCase):
     def test_frontend_retirement_requires_cutover_and_rejects_unrelated_deletes(self):
         frontend = {"address": "google_cloud_run_v2_service.frontend[0]", "change": {"actions": ["delete"]}}
         self.assertTrue(requires_frontend_cutover({"resource_changes": [frontend]}, "gcp", "dev"))
-        self.assertFalse(requires_frontend_cutover({"resource_changes": [frontend]}, "gcp", "prod"))
+        self.assertTrue(requires_frontend_cutover({"resource_changes": [frontend]}, "gcp", "prod"))
         with self.assertRaisesRegex(ValueError, "unrelated"):
             requires_frontend_cutover({"resource_changes": [frontend, {"address": "google_storage_bucket.recordings", "change": {"actions": ["delete"]}}]}, "gcp", "dev")
 
-    def test_dev_frontend_is_vercel_only_by_default(self):
+    def test_frontend_is_vercel_only_by_default(self):
         terraform = (ROOT / "infra/gcp/main.tf").read_text()
-        self.assertIn('count               = var.environment == "prod" || var.dev_frontend_removal_stage ? 1 : 0', terraform)
+        self.assertIn('count               = var.frontend_removal_stage ? 1 : 0', terraform)
         self.assertFalse((ROOT / ".github/workflows/deploy-dev-frontend-cloud.yml").exists())
         full = (ROOT / ".github/workflows/deploy-dev-cloud.yml").read_text()
         self.assertNotIn('docker build -t "$FRONTEND_IMAGE"', full)

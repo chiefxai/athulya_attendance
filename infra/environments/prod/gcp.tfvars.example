@@ -10,7 +10,6 @@ redis_password_secret_id = "attendance-prod-redis-password"
 api_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
 worker_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
 artifact_registry_repository_id = "attendance-prod-images"
-frontend_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-frontend:COMMIT_SHA"
 aws_schedule_manager_url = ""
 default_organization_id = "REPLACE_WITH_TEST_ORGANIZATION_ID"
 api_secret_env = {

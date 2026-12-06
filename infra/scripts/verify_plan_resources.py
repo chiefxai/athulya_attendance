@@ -79,9 +79,9 @@ def validate(plan, provider, environment):
     return True
 
 
-# Existing Dev frontend resources only. Match the actual Terraform addresses,
+# Existing frontend resources only. Match the actual Terraform addresses,
 # not arbitrary resource names containing "frontend".
-DEV_FRONTEND_ADDRESSES = {
+FRONTEND_ADDRESSES = {
     "google_cloud_run_v2_service.frontend",
     "google_cloud_run_v2_service_iam_member.frontend_public",
     "google_compute_global_address.frontend",
@@ -98,13 +98,13 @@ DEV_FRONTEND_ADDRESSES = {
 
 
 def requires_frontend_cutover(plan, provider, environment):
-    if provider != "gcp" or environment != "dev":
+    if provider != "gcp" or environment not in ("dev", "prod"):
         return False
     deleted = [change.get("address", "").removesuffix("[0]") for change in plan.get("resource_changes", [])
                if "delete" in change.get("change", {}).get("actions", [])]
-    if not any(address in DEV_FRONTEND_ADDRESSES for address in deleted):
+    if not any(address in FRONTEND_ADDRESSES for address in deleted):
         return False
-    unrelated = set(deleted) - DEV_FRONTEND_ADDRESSES
+    unrelated = set(deleted) - FRONTEND_ADDRESSES
     if unrelated:
         raise ValueError("Frontend retirement plan also deletes unrelated resources: " + ", ".join(sorted(unrelated)))
     return True
@@ -120,7 +120,7 @@ def main():
         plan = json.loads(Path(args.plan_json).read_text())
         validate(plan, args.provider, args.environment)
         if requires_frontend_cutover(plan, args.provider, args.environment):
-            verify_vercel_frontend()
+            verify_vercel_frontend(args.environment, plan.get("variables", {}).get("sarvam_gateway_origin", {}).get("value"))
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         print(f"Terraform planned-resource isolation check failed: {exc}", file=sys.stderr)
         return 1
