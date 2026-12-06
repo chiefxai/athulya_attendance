@@ -1,4 +1,4 @@
-import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget } from "../components/DashboardUI";
+import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget , dashboardSectionSpacing } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
 import {useMemo,useState} from "react";
 import {useQuery} from "@tanstack/react-query";
@@ -28,7 +28,7 @@ export function PerformanceAnalyticsDashboard({date,isToday,model,ready,onOpenDu
  const data=query.isSuccess?query.data:null;
  const openGroup=(type:"branch"|"manager")=>{setPage(0);setGroupView(type);};
  const openDuty=(title:string,duties:Duty[])=>{setGroupView(null);onOpenDuties(title,duties);};
- return <Stack spacing={{xs:1,sm:1.5}}>
+ return <Stack spacing={dashboardSectionSpacing}>
   <Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Performance Analytics</Typography>
   <DashboardWidgetGrid>
     {([{label:"Branch-wise attendance",key:"branch",groups:branches},{label:"Care manager performance",key:"manager",groups:managers}] as const).filter(item=>widgetVisible(preferences,item.key)).map(item=><DashboardWidget key={item.key} size={widgetSize(preferences,item.key,6)}><SectionCard title={item.label} subtitle="Selected-date duties and confirmed caregiver stages · attention first" action={<Button size="small" disabled={!ready} onClick={()=>openGroup(item.key)}>View all</Button>}>{ready?<GroupTable groups={item.groups.slice(0,5)} onOpen={openDuty}/>:<Typography variant="body2" color="text.secondary" sx={{py:3}}>Attendance data unavailable.</Typography>}</SectionCard></DashboardWidget>)}
