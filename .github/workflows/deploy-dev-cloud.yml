@@ -167,6 +167,8 @@ jobs:
           mv "$RUNNER_TEMP/gcp.tfvars.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
       - name: Prepare legacy Dev frontend removal after Vercel verification
         run: bash infra/scripts/prepare_frontend_removal.sh "$RUNNER_TEMP/gcp.auto.tfvars.json" dev
+      - name: Retire verified legacy Dev frontend in dependency order
+        run: bash infra/scripts/retire_dev_frontend.sh "$RUNNER_TEMP/gcp.auto.tfvars.json"
       - name: Ensure GCP-backed AWS tokens have Secret Manager versions
         run: |
           set -euo pipefail

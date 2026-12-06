@@ -79,6 +79,30 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("state mv -lock-timeout=10m", script)
         self.assertNotIn("terraform -chdir=infra/gcp apply", script)
 
+    def test_ordered_frontend_retirement_is_exact_and_resumable(self):
+        from verify_frontend_retirement_plan import verify
+        script = (ROOT / "infra/scripts/retire_dev_frontend.sh").read_text()
+        order = script.split("<<'ORDER'\n", 1)[1].split("\nORDER", 1)[0].splitlines()
+        from verify_plan_resources import FRONTEND_ADDRESSES
+        self.assertEqual({line.split("|")[0] for line in order}, FRONTEND_ADDRESSES)
+        self.assertEqual(len(order), len(FRONTEND_ADDRESSES))
+        self.assertLess(script.index("google_compute_global_forwarding_rule.frontend_https|"), script.index("google_compute_target_https_proxy.frontend|"))
+        self.assertLess(script.index("google_compute_target_https_proxy.frontend|"), script.index("google_compute_url_map.frontend|"))
+        self.assertLess(script.index("google_compute_url_map.frontend|"), script.index("google_compute_backend_service.frontend|"))
+        self.assertLess(script.index("google_compute_backend_service.frontend|"), script.index("google_compute_region_network_endpoint_group.frontend|"))
+        self.assertLess(script.index("google_compute_region_network_endpoint_group.frontend|"), script.index("google_cloud_run_v2_service.frontend|"))
+        self.assertIn("Already absent:", script)
+        address = "google_compute_target_https_proxy.frontend[0]"
+        deletion = {"address": address, "change": {"actions": ["delete"], "before": {"name": "attendance-dev-frontend-https-proxy", "project": "dev-project"}}}
+        self.assertTrue(verify({"resource_changes": [deletion]}, address, "https-proxy", "dev-project"))
+        with self.assertRaises(ValueError):
+            verify({"resource_changes": [deletion, {"address": "google_cloud_run_v2_service.api", "change": {"actions": ["delete"]}}]}, address, "https-proxy", "dev-project")
+        with self.assertRaises(ValueError):
+            verify({"resource_changes": [deletion]}, address, "https-proxy", "prod-project")
+        for workflow in ("deploy-dev-infra.yml", "deploy-dev-cloud.yml"):
+            source = (ROOT / ".github/workflows" / workflow).read_text()
+            self.assertLess(source.index("prepare_frontend_removal.sh"), source.index("retire_dev_frontend.sh"))
+
     def test_frontend_is_vercel_only_by_default(self):
         terraform = (ROOT / "infra/gcp/main.tf").read_text()
         self.assertIn('count               = var.frontend_removal_stage ? 1 : 0', terraform)
