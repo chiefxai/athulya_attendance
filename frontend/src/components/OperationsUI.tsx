@@ -1,7 +1,7 @@
 import { attendanceClosureLabel } from "../utils/attendanceDuty";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Alert, Box, Button, Card, CardContent, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, Popover, Stack, TableContainer, TextField, Typography, useMediaQuery } from "@mui/material";
+import { Alert, Avatar, Box, Button, ButtonBase, Card, CardContent, Chip, DialogTitle, Drawer, IconButton, InputAdornment, Menu, MenuItem, Popover, Stack, TableContainer, TextField, Typography, useMediaQuery } from "@mui/material";
 import type { TableContainerProps } from "@mui/material/TableContainer";
 import FilterListRoundedIcon from "@mui/icons-material/FilterListRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
@@ -9,6 +9,8 @@ import MoreVertRoundedIcon from "@mui/icons-material/MoreVertRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import CalendarMonthRoundedIcon from "@mui/icons-material/CalendarMonthRounded";
+import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
+import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 
 export function DemoDataNotice({ children = "Illustrative preview data — live feeds will appear when the backend list and analytics APIs are connected." }: { children?: string }) {
   return <Alert severity="info" icon={false} sx={{ py: 0, border: "1px solid #dbe6ff", bgcolor: "#f2f6ff", color: "#49618a", "& .MuiAlert-message": { py: 0.85, fontSize: 12 } }}>{children}</Alert>;
@@ -88,17 +90,50 @@ export function OperationsTable({ children, sx, ...props }: TableContainerProps)
   >{children}</TableContainer>;
 }
 
+const DirectoryMobileCardContext = createContext(false);
+
 export function DirectoryMobileCard({ children }: { children: ReactNode }) {
-  return <Card variant="outlined" sx={{ borderColor: "#e2e8f0", borderRadius: 1, bgcolor: "#fff", boxShadow: "none", overflow: "hidden" }}>
-    <CardContent sx={{ p: { xs: 0.75, sm: 2 }, "&:last-child": { pb: { xs: 0.75, sm: 2 } } }}>{children}</CardContent>
+  return <Card variant="outlined" sx={{ minWidth: 0, borderColor: "#e2e8f0", borderRadius: 1, bgcolor: "#fff", boxShadow: "none", overflow: "hidden" }}>
+    <CardContent sx={{ p: { xs: 1, sm: 1.25 }, "&:last-child": { pb: { xs: 1, sm: 1.25 } } }}>
+      <DirectoryMobileCardContext.Provider value={true}>{children}</DirectoryMobileCardContext.Provider>
+    </CardContent>
   </Card>;
 }
 
-export function DirectoryMobileField({ label, children }: { label: string; children: ReactNode }) {
-  return <Box sx={{ minWidth: 0, height: "100%", p: { xs: 0.75, sm: 1.15 }, border: "1px solid #edf1f5", borderRadius: 1, bgcolor: "#f8fafc" }}>
-    <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ display: "block", mb: 0.35, letterSpacing: ".025em" }}>{label}</Typography>
-    <Typography component="div" variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{children || "—"}</Typography>
+/** The detail trigger is a button, not a clickable card containing other buttons.
+ * Status chips, phone links and menus remain independent keyboard/touch targets.
+ */
+export function DirectoryMobileHeader({ name, subtitle, avatar = false, status, actions, onOpen }: { name: string; subtitle?: ReactNode; avatar?: boolean; status?: ReactNode; actions?: ReactNode; onOpen: () => void }) {
+  const initials = (name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("") || "?").toUpperCase();
+  return <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
+    <ButtonBase onClick={onOpen} aria-label={"View details for " + name}
+      sx={{ flex: "1 1 0", minWidth: 0, minHeight: 44, borderRadius: 1, textAlign: "left", justifyContent: "flex-start", alignItems: "center", gap: 0.75, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 1 } }}>
+      {avatar && <Avatar aria-hidden="true" variant="rounded" sx={{ width: 34, height: 34, flexShrink: 0, bgcolor: "primary.light", color: "primary.main", fontSize: 12, fontWeight: 750, borderRadius: 1 }}>{initials}</Avatar>}
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography component="span" display="block" sx={{ fontSize: 14, lineHeight: 1.3, fontWeight: 750, overflowWrap: "anywhere" }}>{name}</Typography>
+        {subtitle != null && <Typography component="span" display="block" variant="caption" color="text.secondary" sx={{ lineHeight: 1.35, fontSize: 11, overflowWrap: "anywhere" }}>{subtitle}</Typography>}
+      </Box>
+      {status != null && <Box component="span" sx={{ maxWidth: "46%", minWidth: 0, flexShrink: 1, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", px: 0.75, py: 0.25, fontSize: 11, lineHeight: 1.2 } }}>{status}</Box>}
+      <ChevronRightRoundedIcon aria-hidden="true" sx={{ color: "text.secondary", fontSize: 19, flexShrink: 0 }} />
+    </ButtonBase>
+    {actions && <Box sx={{ flexShrink: 0, "& .MuiIconButton-root": { width: 40, height: 44 } }}>{actions}</Box>}
   </Box>;
+}
+
+export function DirectoryMobileField({ label, children }: { label: string; children: ReactNode }) {
+  const flat = useContext(DirectoryMobileCardContext);
+  return <Box sx={flat ? { minWidth: 0, height: "100%", "& .MuiButton-root": { maxWidth: "100%", minWidth: 0, justifyContent: "flex-start", overflowWrap: "anywhere", whiteSpace: "normal", minHeight: 36 } } : { minWidth: 0, height: "100%", p: { xs: 0.75, sm: 1.15 }, border: "1px solid #edf1f5", borderRadius: 1, bgcolor: "#f8fafc" }}>
+    <Typography variant="caption" color="text.secondary" fontWeight={flat ? 500 : 700} sx={{ display: "block", mb: flat ? 0.25 : 0.35, fontSize: flat ? 11 : undefined, letterSpacing: flat ? 0 : ".025em" }}>{label}</Typography>
+    <Typography component="div" variant="body2" fontWeight={600} sx={{ fontSize: flat ? 13 : undefined, overflowWrap: "anywhere" }}>{children || "—"}</Typography>
+  </Box>;
+}
+
+/** Existing full-screen mobile detail panels get an immediate, labelled back control. */
+export function DirectoryProfileTitle({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  return <DialogTitle><Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.5, md: 0 }, minWidth: 0 }}>
+    <IconButton aria-label="Back to records" onClick={onClose} sx={{ display: { xs: "inline-flex", md: "none" }, width: 44, height: 44, flexShrink: 0 }}><ArrowBackRoundedIcon /></IconButton>
+    <Box sx={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>{children}</Box>
+  </Box></DialogTitle>;
 }
 
 export function MetricCard({ label, value, detail, icon, tint = "#e9efff", accent = "#1557c0", tag, onClick, compact = false }: { label: string; value: string; detail?: string; icon: ReactNode; tint?: string; accent?: string; tag?: string; onClick?: () => void; compact?: boolean }) {

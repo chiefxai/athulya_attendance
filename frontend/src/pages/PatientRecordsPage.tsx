@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import { AxiosError } from "axios";
 import { fetchAttendance, fetchPatients, updatePatient, type AttendanceRecord, type CreatePatientPayload, type PatientRecord } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileField, DirectoryActions, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryActions, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { AddressFields } from "../components/AddressFields";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
 
@@ -101,18 +101,15 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       {query.isLoading && <LinearProgress />}
       {isMobile ? <Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map((row) => <DirectoryMobileCard key={`${row.id}:${row.assignedStaff}`}>
-          <Stack spacing={{xs:1,sm:1.5}}>
-            <Stack spacing={0.4}>
-              <Typography variant="subtitle1" fontWeight={750} sx={{ lineHeight: 1.25, overflowWrap: "anywhere" }}>{row.name}</Typography>
-              <Typography variant="caption" color="text.secondary">Patient ID · {row.id}</Typography>
-            </Stack>
-            <Grid container spacing={1}>
-              <Grid size={{ xs: 6 }}><DirectoryMobileField label="UHID">{row.patientUhid}</DirectoryMobileField></Grid>
-              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Branch">{row.branch}</DirectoryMobileField></Grid>
-              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Care category">{row.careCategory}</DirectoryMobileField></Grid>
-              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Assigned caregiver">{row.assignedStaff || "—"}</DirectoryMobileField></Grid>
+          <Stack spacing={0.75}>
+            <DirectoryMobileHeader name={row.name} subtitle={`Patient ID · ${row.id}`} avatar onOpen={() => setViewPatient(row)}
+              actions={<DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setViewPatient(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} />} />
+            <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", pt: 0.75 }}>
+              <Grid size={6}><DirectoryMobileField label="UHID">{row.patientUhid}</DirectoryMobileField></Grid>
+              <Grid size={6}><DirectoryMobileField label="Branch">{row.branch}</DirectoryMobileField></Grid>
+              <Grid size={6}><DirectoryMobileField label="Care category">{row.careCategory}</DirectoryMobileField></Grid>
+              <Grid size={6}><DirectoryMobileField label="Assigned caregiver">{row.assignedStaff || "—"}</DirectoryMobileField></Grid>
             </Grid>
-            <Stack direction="row" justifyContent="flex-end"><DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setViewPatient(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} /></Stack>
           </Stack>
         </DirectoryMobileCard>)}
         {query.isSuccess && filtered.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>No patient records match these filters.</Typography>}
@@ -147,7 +144,7 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={closeEditDialog} disabled={updateMutation.isPending}>Cancel</Button><Button variant="contained" onClick={savePatient} disabled={updateMutation.isPending || !newPatient.id.trim() || !newPatient.name.trim() || !newPatient.address.trim()}>Update patient</Button></DialogActions>
     </Dialog>
-    <Dialog open={Boolean(viewPatient)} onClose={() => setViewPatient(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>{viewPatient && <><DialogTitle>Patient profile · {viewPatient.name}</DialogTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
+    <Dialog open={Boolean(viewPatient)} onClose={() => setViewPatient(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>{viewPatient && <><DirectoryProfileTitle onClose={() => setViewPatient(null)}>Patient profile · {viewPatient.name}</DirectoryProfileTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
       <Grid container spacing={{xs:1,sm:1.5}}>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient ID</Typography><Typography>{viewPatient.id}</Typography></Grid>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient UHID</Typography><Typography>{viewPatient.patientUhid || "Not provided"}</Typography></Grid>

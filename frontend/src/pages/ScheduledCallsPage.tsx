@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
-import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileField, directoryProfileDialogSx, directoryProfilePaperSx, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, directoryProfileDialogSx, directoryProfilePaperSx, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 
 import { appDateKey } from "../utils/dateTime";
 import { dutyStageInstants, shiftCallDate, stageFallsOnDate } from "../utils/scheduledCallDates";
@@ -231,7 +231,7 @@ export function ScheduledCallsPage() {
   const patientCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk || "—"}</Typography></>;
   const caregiverCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.caregiverName}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.caregiverId ? "Staff ID · " + row.caregiverId : "—"}</Typography></>;
   const dutyCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.dutyTime}</Typography><Typography variant="caption" color="text.secondary" display="block">{dutyDateLabel(row.dutyDate)}</Typography></>;
-  const statusCell = (row: Row) => <><StatusChip status={row.queueStatus} />{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}{row.queueStatus === "needs attention" && row.systemItem?.latestAttemptStatus ? " · " + row.systemItem.latestAttemptStatus.replaceAll(/[_-]/g, " ") : ""}</Typography> : null}</>;
+  const statusCell = (row: Row, showChip = true) => <>{showChip && <StatusChip status={row.queueStatus} />}{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}{row.queueStatus === "needs attention" && row.systemItem?.latestAttemptStatus ? " · " + row.systemItem.latestAttemptStatus.replaceAll(/[_-]/g, " ") : ""}</Typography> : null}</>;
   const nextCell = (row: Row) => row.systemItem?.queueRunAt && row.queueStatus === "queued" ? <><Typography variant="body2" fontWeight={650}>{timeLabel(row.systemItem.queueRunAt)}</Typography><Typography variant="caption" color="text.secondary" display="block">{dateLabel(appDateKey(row.systemItem.queueRunAt))}</Typography></> : <Typography variant="body2">{row.callTime}</Typography>;
   const emptyMessage = rows.length ? "No call items match these filters." : "No calls are scheduled for " + dateText + ".";
   return <Stack spacing={{xs:1,md:1.75}} sx={{height:{xs:"auto",md:"calc(100dvh - 152px)"},minHeight:{xs:0,md:320},pb:0,minWidth:0}}>
@@ -262,15 +262,20 @@ export function ScheduledCallsPage() {
       </OperationsTable>}
       {isMobile&&<Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map(row => <DirectoryMobileCard key={row.key}>
-          <Stack spacing={{xs:1,sm:1.25}}>
-            <Stack direction="row" justifyContent="space-between" alignItems="flex-start">{patientCell(row)}{actionMenu(row)}</Stack>
-            {caregiverCell(row)}
-            <Grid container spacing={1}>
+          <Stack spacing={0.75}>
+            <DirectoryMobileHeader name={row.schedule.patient.name || "Patient"}
+              subtitle={`Schedule ${row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk || "—"}`}
+              status={<StatusChip compact status={row.queueStatus} />} onOpen={() => { setSelectedRowKey(row.key); setDetailsTab(0); }} actions={actionMenu(row)} />
+            <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>{caregiverCell(row)}</Box>
+            <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", pt: 0.75 }}>
               <Grid size={6}><DirectoryMobileField label="Call stage">{row.stage}</DirectoryMobileField></Grid>
               <Grid size={6}><DirectoryMobileField label="Duty time">{dutyCell(row)}</DirectoryMobileField></Grid>
-              <Grid size={6}><DirectoryMobileField label="Call status">{statusCell(row)}</DirectoryMobileField></Grid>
-              <Grid size={6}><DirectoryMobileField label="Next call">{nextCell(row)}</DirectoryMobileField></Grid>
             </Grid>
+            {((row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed") || !!row.attemptNumber) && <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>{statusCell(row, false)}</Box>}
+            <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, minWidth: 0, bgcolor: "background.default", px: 0.75, py: 0.5, borderRadius: 1 }}>
+              <Typography variant="caption" color="text.secondary">Next call</Typography>
+              <Box sx={{ textAlign: "right", minWidth: 0, overflowWrap: "anywhere" }}>{nextCell(row)}</Box>
+            </Box>
           </Stack>
         </DirectoryMobileCard>)}
         {schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !filtered.length && <Typography color="text.secondary" textAlign="center" sx={{ py: 4 }}>{emptyMessage}</Typography>}
@@ -280,7 +285,7 @@ export function ScheduledCallsPage() {
 
     <Dialog open={Boolean(selectedRow)} onClose={() => setSelectedRowKey(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>
       {selectedRow && <>
-        <DialogTitle>Scheduled Call Details<Typography variant="body2" color="text.secondary">{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk} · {selectedRow.stage}</Typography></DialogTitle>
+        <DirectoryProfileTitle onClose={() => setSelectedRowKey(null)}>Scheduled Call Details<Typography variant="body2" color="text.secondary">{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk} · {selectedRow.stage}</Typography></DirectoryProfileTitle>
         <Tabs value={detailsTab} onChange={(_, value) => setDetailsTab(value)} sx={{ px: 2 }}><Tab label="Overview" /><Tab label="Call History" /></Tabs>
         <DialogContent dividers>
           <Stack spacing={{xs:1,sm:2}}>
