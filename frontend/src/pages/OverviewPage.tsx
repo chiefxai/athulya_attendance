@@ -125,7 +125,7 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
  {id==="performance"&&<PerformanceAnalyticsDashboard date={dashboardDate} isToday={dashboardDate===today} model={model} ready={ready} onOpenDuties={open} preferences={preferences}/>}
  </Box>)}
  {isAdmin&&!preferences.order.some(id=>sectionVisible(preferences,id))&&<Alert severity="info" action={<Button color="inherit" onClick={()=>setCustomize(true)}>Customize</Button>}>All dashboard widgets are hidden.</Alert>}
- {reportOpen&&<DashboardReportDialog initialDate={dashboardDate} today={today} now={now} onClose={()=>setReportOpen(false)}/>}
+ {reportOpen&&<DashboardReportDialog initialDate={dashboardDate} today={today} now={now} isAdmin={isAdmin} onClose={()=>setReportOpen(false)}/>}
  {isAdmin&&customize&&<DashboardCustomizeDialog value={preferences} onClose={()=>setCustomize(false)} onSave={savePreferences}/>}
     <Dialog open={Boolean(drilldown)} onClose={()=>setDrilldown(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
       <DialogTitle>{drilldown?.title}</DialogTitle><DialogContent dividers>
