@@ -8,7 +8,7 @@ const compile=(path,imports={})=>{
  return "data:text/javascript;base64,"+Buffer.from(code).toString("base64");
 };
 const {buildAttendanceGroups,buildCaregiverRows}=await import(compile("../src/utils/attendanceGroups.ts",{"./attendanceDuty":compile("../src/utils/attendanceDuty.ts")}));
-const duty=(id,patient,manager,caregivers)=>{const schedule={id,patient:{id:patient},careManager:{id:manager},caregivers:caregivers.map(id=>({id,name:id})),startTime:"08:00"};return {schedule,caregiverRows:buildCaregiverRows(schedule,[])};};
+const duty=(id,patient,manager,caregivers,date="2026-12-06")=>{const schedule={id,patient:{id:patient},careManager:{id:manager},caregivers:caregivers.map(id=>({id,name:id})),date,startTime:"08:00"};return {schedule,caregiverRows:buildCaregiverRows(schedule,[])};};
 test("groups same patient and manager across schedules; counts distinct caregivers",()=>{
  const a=duty("s1","p1","m1",["c1","c2"]),b=duty("s2","p1","m1",["c1","c3"]);
  const groups=buildAttendanceGroups([a,b,duty("s3","p2","m1",["c1"]),duty("s4","p1","m2",["c4"])]);
@@ -33,4 +33,27 @@ test("mobile groups default expanded; no duplicate detail footer",()=>{
  assert.ok(source.includes('label="Caregiver assignment"'));
  assert.ok(source.includes('aria-label="Close attendance details"'));
  assert.ok(!source.includes('<DialogActions'));
+});
+
+test("same patient, manager and caregiver on different source dates stay separate, including overnight overlap",()=>{
+ const previous=duty("s1","p1","m1",["c1"],"2026-12-05");
+ previous.schedule.startTime="20:00";previous.schedule.endTime="08:00";
+ const today=duty("s2","p1","m1",["c1"],"2026-12-06");
+ const extra=duty("s3","p1","m1",["c2"],"2026-12-06");
+ const groups=buildAttendanceGroups([previous,today,extra]);
+ assert.equal(groups.length,2);
+ assert.deepEqual(groups[0].duties,[previous]);
+ assert.equal(groups[0].caregiverCount,1);
+ assert.deepEqual(groups[1].duties,[today,extra]);
+ assert.equal(groups[1].caregiverCount,2);
+});
+test("date-only and serialized same-day dates group, unknown dates remain separate",()=>{
+ const a=duty("a","p1","m1",["c1"],"2026-12-06");
+ const b=duty("b","p1","m1",["c2"],"2026-12-06T00:00:00.000Z");
+ const c=duty("c","p1","m1",["c1"],null);
+ const d=duty("d","p1","m1",["c1"],null);
+ const e=duty("e","p1","m1",["c1"],"2026-02-31");
+ const groups=buildAttendanceGroups([a,b,c,d,e]);
+ assert.equal(groups.length,4);
+ assert.deepEqual(groups[0].duties,[a,b]);
 });

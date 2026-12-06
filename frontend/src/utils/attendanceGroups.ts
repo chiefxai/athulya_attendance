@@ -22,14 +22,17 @@ export function buildCaregiverRows(schedule: AthulyaSchedule, localTasks: Attend
 type Duty = { schedule: AthulyaSchedule; caregiverRows: CaregiverRow[] };
 const clean = (value: string | null | undefined) => String(value || "").trim();
 
-// Input must already be date- and permission-scoped. Missing patient or manager IDs
-// are not guessed from names. Retain original schedule objects and order.
+// The selected-date query may include overnight duties from the previous day.
+// Group only within the original source duty date, never the selected calendar date.
+// Missing identity or date falls back to the individual schedule.
 export function buildAttendanceGroups<T extends Duty>(duties: T[]) {
   const groups = new Map<string, { key: string; duties: T[]; caregiverCount: number }>();
   for (const duty of duties) {
     const patient = clean(duty.schedule.patient.id) || (clean(duty.schedule.patient.uhid) ? "uhid:" + clean(duty.schedule.patient.uhid) : "");
     const manager = clean(duty.schedule.careManager.id);
-    const key = patient && manager ? JSON.stringify(["patient-manager", patient, manager]) : JSON.stringify(["schedule", duty.schedule.id]);
+    const sourceDate = clean(duty.schedule.date).slice(0, 10);
+    const validDate = /^\d{4}-\d{2}-\d{2}$/.test(sourceDate) && Number.isFinite(Date.parse(sourceDate + "T00:00:00Z")) && new Date(sourceDate + "T00:00:00Z").toISOString().slice(0, 10) === sourceDate;
+    const key = patient && manager && validDate ? JSON.stringify(["patient-manager-date", patient, manager, sourceDate]) : JSON.stringify(["schedule", duty.schedule.id]);
     let group = groups.get(key);
     if (!group) { group = { key, duties: [], caregiverCount: 0 }; groups.set(key, group); }
     group.duties.push(duty);
