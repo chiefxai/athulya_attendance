@@ -1,0 +1,80 @@
+/* Shared by the pre-React boot screen and the initial session check. */
+.startup-shell {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 24px;
+  background: radial-gradient(ellipse at 50% 36%, #fff 0%, #f6f8fc 65%);
+  color: #17253b;
+  font-family: Inter, "Segoe UI", sans-serif;
+}
+.startup-content {
+  width: min(100%, 320px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.startup-mark {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  margin-bottom: 24px;
+}
+.startup-mark::before,
+.startup-mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid #dbe7f7;
+  border-radius: 50%;
+}
+.startup-mark::after {
+  border-color: #1557c0 transparent transparent transparent;
+  animation: startup-spin 1.2s linear infinite;
+}
+.startup-mark span {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 15px;
+  background: #1557c0;
+  color: #fff;
+  font-size: 30px;
+  font-weight: 800;
+  box-shadow: 0 8px 24px rgba(21,87,192,.16);
+}
+.startup-brand { font-size: 21px; font-weight: 750; letter-spacing: .065em; }
+.startup-subtitle { margin-top: 5px; color: #69778d; font-size: 13px; }
+.startup-track {
+  width: min(180px, 100%);
+  height: 3px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #dce7f6;
+  margin: 30px 0 14px;
+}
+.startup-track span {
+  display: block;
+  height: 100%;
+  width: 40%;
+  border-radius: 3px;
+  background: #1557c0;
+  animation: startup-slide 1.6s ease-in-out infinite;
+}
+.startup-message { color: #69778d; font-size: 13px; min-height: 2.5em; line-height: 1.5; }
+@keyframes startup-spin { to { transform: rotate(360deg); } }
+@keyframes startup-slide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(260%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .startup-mark::after, .startup-track span { animation: none; }
+  .startup-track span { transform: translateX(75%); }
+}

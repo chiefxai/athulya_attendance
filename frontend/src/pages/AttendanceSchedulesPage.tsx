@@ -548,7 +548,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
             <Stack spacing={0.75} sx={{ p: 0 }}>
               {multiDuty ? <Box>
                 <Typography variant="body2" fontWeight={750}>{first.patient.name || "Patient"}</Typography>
-                <Typography variant="caption" color="text.secondary">Patient ID · {first.patient.uhid || first.patient.id || "—"}</Typography>
+                <Typography variant="caption" color="text.secondary" display="block">Patient ID · {first.patient.uhid || first.patient.id || "—"}</Typography>
+                <Typography variant="caption" color="text.secondary" display="block">Duty date · {scheduleDateLabel(first.date, selectedDate)}</Typography>
               </Box> : <DirectoryMobileHeader name={first.patient.name || "Patient"}
                 subtitle={<>Schedule {first.athulyaScheduleId || first.athulyaSchedulePk || "—"} · {scheduleDateLabel(first.date, selectedDate)}{matchesStageFilter(first, "overnight", selectedDate) ? " · Overnight" : ""}</>}
                 status={<StatusChip compact status={group.duties[0].status} />} onOpen={() => openDetails(first)} />}
@@ -641,6 +642,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     >
                       <Typography variant="body2" fontWeight={700}>{schedule.patient.name || "—"}</Typography>
                       <Typography variant="caption" color="text.secondary" display="block">Care Manager · {schedule.careManager.name || schedule.careManager.id || "Unassigned"}</Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">Duty date · {scheduleDateLabel(schedule.date, selectedDate)}</Typography>
                       {count > 1 && <Chip icon={<GroupsRoundedIcon />} size="small" label={count + " Caregivers" + (group.caregiverCount !== count ? " · " + group.caregiverCount + " shown" : "")} sx={{ mt: 0.5, bgcolor: "primary.light", color: "primary.dark", fontWeight: 700, borderRadius: 1, "& .MuiChip-icon": { color: "inherit" } }}/>}
                     </TableCell>}
                     <TableCell

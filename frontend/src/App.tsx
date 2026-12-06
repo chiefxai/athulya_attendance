@@ -22,6 +22,7 @@ import { ScheduledCallsPage } from "./pages/ScheduledCallsPage";
 import { MobileNavigation } from "./components/MobileNavigation";
 import { PageHeaderTargetContext } from "./components/OperationsUI";
 import { LoginPage } from "./pages/LoginPage";
+import { StartupLoading } from "./components/StartupLoading";
 import { CareManagersPage } from "./pages/CareManagersPage";
 import { OperationsPage } from "./pages/OperationsPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
@@ -115,7 +116,7 @@ function App() {
     </Box>
   );
 
-  if (!authChecked) return <Box sx={{ minHeight: "100vh", display: "grid", placeItems: "center" }}><Typography color="text.secondary">Checking sign-in…</Typography></Box>;
+  if (!authChecked) return <StartupLoading />;
   if (!user) return <LoginPage onSignedIn={setUser} />;
   if (user.mustChangePassword || changePasswordOpen) return <ChangePasswordPage user={user} required={user.mustChangePassword === true} onChanged={(updatedUser) => { setUser(updatedUser); setChangePasswordOpen(false); }} onCancel={user.mustChangePassword ? undefined : () => setChangePasswordOpen(false)} onSignOut={() => void logout()} />;
 
