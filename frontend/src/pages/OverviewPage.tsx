@@ -2,7 +2,7 @@ import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidg
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
-import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip, LinearProgress, Stack, TablePagination, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip, LinearProgress, Stack, TablePagination, Typography } from "@mui/material";
 import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
 import { DashboardReportDialog } from "../components/DashboardReportDialog";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
@@ -19,7 +19,7 @@ import { PerformanceAnalyticsDashboard } from "../components/PerformanceAnalytic
 import { IntegrationMonitoringDashboard } from "../components/IntegrationMonitoringDashboard";
 import { CallOperationsDashboard } from "../components/CallOperationsDashboard";
 import { AttendanceTrendChart } from "../components/BusinessCharts";
-import { PageHeader, StatusChip, directoryProfileDialogSx, directoryProfilePaperSx } from "../components/OperationsUI";
+import { HeaderDateControls, PageHeader, StatusChip, directoryProfileDialogSx, directoryProfilePaperSx } from "../components/OperationsUI";
 import { appDateKey, formatAppDate } from "../utils/dateTime";
 import { buildAttendanceDashboard, dutyCategories, dutyLabels, shiftDashboardDate, type DutyCategory } from "../utils/dashboardAttendance";
 
@@ -80,7 +80,10 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
   const attention=model.selected.filter(row=>row.category==="attention");
   const dateText=formatAppDate(dashboardDate+"T12:00:00+05:30");
   return <Stack spacing={{xs:1,sm:2}}>
-    <PageHeader title="Dashboard" titleActions={<Tooltip title="Export report"><IconButton size="small" aria-label="Export report" onClick={()=>setReportOpen(true)} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><FileDownloadOutlinedIcon fontSize="small"/></IconButton></Tooltip>} actions={<Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">{isAdmin&&<Tooltip title="Customize dashboard"><IconButton aria-label="Customize dashboard" onClick={()=>setCustomize(true)} sx={{display:{xs:"inline-flex",md:"none"},width:44,height:44}}><TuneRoundedIcon fontSize="small"/></IconButton></Tooltip>}{isAdmin&&<Button sx={{display:{xs:"none",md:"inline-flex"}}} size="small" startIcon={<TuneRoundedIcon/>} onClick={()=>setCustomize(true)}>Customize</Button>}<TextField type="date" size="small" label="Dashboard date" value={dashboardDate} onChange={event=>selectDate(event.target.value)} InputLabelProps={{shrink:true}} inputProps={{max:today}} sx={{width:{xs:140,sm:175}}}/><Button size="small" onClick={()=>selectDate(today)} disabled={dashboardDate===today}>Today</Button></Stack>}/>
+    <PageHeader title="Dashboard" titleActions={<>
+      <Tooltip title="Export report"><IconButton size="small" aria-label="Export report" onClick={()=>setReportOpen(true)} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><FileDownloadOutlinedIcon fontSize="small"/></IconButton></Tooltip>
+      {isAdmin&&<Tooltip title="Customize dashboard"><IconButton aria-label="Customize dashboard" onClick={()=>setCustomize(true)} sx={{display:{xs:"inline-flex",md:"none"},width:44,height:44}}><TuneRoundedIcon fontSize="small"/></IconButton></Tooltip>}
+    </>} actions={<HeaderDateControls label="Dashboard date" value={dashboardDate} today={today} max={today} onChange={selectDate} desktopWidth={175} desktopActions={isAdmin?<Button size="small" startIcon={<TuneRoundedIcon/>} onClick={()=>setCustomize(true)}>Customize</Button>:undefined}/>}/>
     {needsAttendance && query.isError && <Alert severity="error" action={<Button color="inherit" onClick={()=>void query.refetch()}>Retry</Button>}>Could not load complete dashboard data.</Alert>}
     {needsAttendance && query.isLoading && <LinearProgress/>}
     {needsAttendance && dashboardDate!==today && <Typography variant="caption" color="text.secondary">Showing duties scheduled for {dateText} using their latest recorded status, not a historical snapshot.</Typography>}

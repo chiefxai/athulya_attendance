@@ -122,8 +122,8 @@ function App() {
   return (
     <Box sx={{ display: "flex", minHeight: "100dvh", width: "100%", overflowX: "hidden", "--mobile-header-height": headerHeight + "px", "--mobile-page-top-gap": "4px", "--mobile-nav-height": "calc(61px + env(safe-area-inset-bottom, 0px))", "--mobile-page-bottom-gap": "calc(var(--mobile-nav-height) + 4px)" }}>
       <AppBar ref={setHeaderElement} position="fixed" elevation={0} color="inherit" sx={{ borderBottom: "1px solid #e8eeeb", bgcolor: "rgba(255,255,255,.9)", backdropFilter: "blur(10px)", width: { md: `calc(100% - ${drawerWidth}px)` }, ml: { md: `${drawerWidth}px` } }}>
-        <Toolbar sx={{ minHeight: { xs: "52px !important", md: "72px !important" }, px: { xs: 1, md: 4 }, py: { xs: 0.5, md: 0 }, pt: { xs: "max(4px, env(safe-area-inset-top, 0px))", md: 0 } }}>
-          <Box ref={setHeaderTarget} sx={{ flex: 1, minWidth: 0 }} />
+        <Toolbar sx={{ minHeight: { xs: "52px !important", md: "72px !important" }, pl: { xs: "max(8px, env(safe-area-inset-left, 0px))", md: 4 }, pr: { xs: "max(8px, env(safe-area-inset-right, 0px))", md: 4 }, py: { xs: 0.75, md: 0 }, pt: { xs: "calc(6px + env(safe-area-inset-top, 0px))", md: 0 } }}>
+          <Box ref={setHeaderTarget} sx={{ flex: 1, minWidth: 0, maxWidth: "100%" }} />
         </Toolbar>
       </AppBar>
       <Box component="nav" sx={{ width: { xs: 0, md: drawerWidth }, flex: { xs: "0 0 0px", md: `0 0 ${drawerWidth}px` }, minWidth: 0 }} aria-label="Primary navigation">

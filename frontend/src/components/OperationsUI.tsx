@@ -19,16 +19,26 @@ export function PageHeader({ title, actions, titleActions, showOutboundOnly = fa
   const target = useContext(PageHeaderTargetContext);
   if (!target) return null;
   return createPortal(
-    <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ xs: "stretch", sm: "center" }} spacing={{ xs: 0.5, sm: 1, md: 2 }} sx={{ width: "100%", minWidth: 0 }}>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0, flex: 1, flexWrap: "wrap" }}>
-        <Typography variant="h5" sx={{ fontWeight: 750,fontSize:{xs:20,md:24},lineHeight:1.25 }} noWrap>{title}</Typography>
-        {showOutboundOnly && <Chip label="Outbound only" size="small" sx={{ bgcolor: "#edf6f2", color: "#246b59", fontWeight: 650 }} />}
-        {titleActions}
-      </Stack>
-      {actions && <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ width: { xs: "100%", sm: "auto" }, justifyContent: { xs: "flex-start", sm: "flex-end" }, flexShrink: 0 }}>{actions}</Stack>}
-    </Stack>,
+    <Box sx={{ display: "flex", flexDirection: { xs: "column", md: "row" }, justifyContent: "space-between", alignItems: { xs: "stretch", md: "center" }, gap: { xs: 0.75, md: 2 }, width: "100%", minWidth: 0 }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.5, md: 1 }, minWidth: 0, flex: { xs: "0 0 auto", md: 1 }, minHeight: { xs: 40, md: "auto" } }}>
+        <Typography component="h1" variant="h5" sx={{ fontWeight: 750, fontSize: { xs: 19, sm: 21, md: 24 }, lineHeight: 1.25, minWidth: 0, flex: { xs: 1, md: "0 1 auto" }, overflowWrap: "anywhere" }}>{title}</Typography>
+        {showOutboundOnly && <Chip label="Outbound only" size="small" sx={{ bgcolor: "#edf6f2", color: "#246b59", fontWeight: 650, flexShrink: 0 }} />}
+        {titleActions && <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0, gap: 0.25, ml: { xs: "auto", md: 0 }, "& .MuiIconButton-root": { width: { xs: 44 }, height: { xs: 44 } } }}>{titleActions}</Box>}
+      </Box>
+      {actions && <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", minWidth: 0, maxWidth: "100%", width: { xs: "100%", md: "auto" }, justifyContent: { xs: "flex-start", md: "flex-end" }, flexShrink: { xs: 1, md: 0 }, "& > *": { minWidth: 0, maxWidth: "100%" } }}>{actions}</Box>}
+    </Box>,
     target,
   );
+}
+
+/** Shared date toolbar: the title row never competes with a native date input. */
+export function HeaderDateControls({ label, value, today, onChange, max, desktopWidth = 190, desktopActions }: { label: string; value: string; today: string; onChange: (value: string) => void; max?: string; desktopWidth?: number; desktopActions?: ReactNode }) {
+  return <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.75, md: 1 }, width: { xs: "100%", md: "auto" }, minWidth: 0 }}>
+    {desktopActions && <Box sx={{ display: { xs: "none", md: "flex" }, alignItems: "center", flexShrink: 0 }}>{desktopActions}</Box>}
+    <TextField type="date" size="small" label={label} value={value} onChange={event => onChange(event.target.value || today)} InputLabelProps={{ shrink: true }} inputProps={max ? { max } : undefined}
+      sx={{ flex: { xs: "1 1 0", md: "0 0 auto" }, width: { xs: 0, md: desktopWidth }, minWidth: 0, "& .MuiInputBase-root": { minHeight: { xs: 44, md: 40 }, minWidth: 0 }, "& input": { minWidth: 0, boxSizing: "border-box", fontSize: { xs: 14, md: 16 } } }} />
+    <Button size="small" onClick={() => onChange(today)} disabled={value === today} variant="outlined" sx={{ minHeight: { xs: 44, md: 36 }, flexShrink: 0, px: { xs: 1.25, md: 1 }, whiteSpace: "nowrap", borderRadius: 1 }}>Today</Button>
+  </Box>;
 }
 
 // Shared directory list styles: all four operational lists use the same shell,
@@ -158,7 +168,7 @@ export function SearchFilterBar({
     {(showDone||isMobile)&&<Button variant="contained" fullWidth onClick={()=>setAnchorEl(null)} sx={{minHeight:44}}>Done</Button>}
   </Stack>;
   return <>
-    <Stack direction="row" useFlexGap flexWrap="wrap" spacing={{xs:0.5,md:1.25}} alignItems="center" sx={{ p: { xs: 0.75, md: 2 }, borderBottom: "1px solid #e8edf3", minWidth: 0 }}>
+    <Stack direction="row" useFlexGap flexWrap="wrap" spacing={{xs:0.75,md:1.25}} alignItems="center" sx={{ p: { xs: 0.75, md: 2 }, borderBottom: "1px solid #e8edf3", minWidth: 0 }}>
       <TextField
         fullWidth
         size="small"
@@ -166,10 +176,10 @@ export function SearchFilterBar({
         inputProps={{"aria-label":searchLabel}}
         value={search}
         onChange={(event) => onSearchChange(event.target.value)}
-        sx={{ flex: "1 1 150px", minWidth: 0 }}
+        sx={{ flex: { xs: "1 1 120px", md: "1 1 150px" }, minWidth: 0, "& .MuiInputBase-root": { minHeight: { xs: 44, md: 40 } } }}
         InputProps={{ startAdornment: <InputAdornment position="start"><SearchRoundedIcon fontSize="small" color="action" /></InputAdornment> }}
       />
-      <Stack direction="row" spacing={0.5} alignItems="center" justifyContent="space-between" flexWrap="wrap">
+      <Stack direction="row" useFlexGap spacing={0.5} alignItems="center" justifyContent="flex-end" flexWrap="wrap" sx={{ maxWidth: "100%", minWidth: 0, flexShrink: 0, "& > .MuiButton-root": { minHeight: { xs: 44, md: 36 } } }}>
         {actions}
         {isMobile?<IconButton color={activeFilters?"primary":"default"} aria-label={"Filters"+(activeFilters?", "+activeFilters+" active":"")} aria-haspopup="dialog" aria-expanded={open} onClick={event=>setAnchorEl(event.currentTarget)} sx={{width:44,height:44,border:"1px solid",borderColor:activeFilters?"primary.main":"divider",borderRadius:1,position:"relative"}}><FilterListRoundedIcon/>{activeFilters>0&&<Box component="span" sx={{position:"absolute",right:1,top:0,bgcolor:"primary.main",color:"primary.contrastText",borderRadius:10,minWidth:16,fontSize:10,lineHeight:"16px"}}>{activeFilters}</Box>}</IconButton>:<Button
           variant={activeFilters ? "contained" : "outlined"}

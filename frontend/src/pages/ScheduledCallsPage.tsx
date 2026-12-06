@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
-import { PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileField, directoryProfileDialogSx, directoryProfilePaperSx, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileField, directoryProfileDialogSx, directoryProfilePaperSx, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 
 import { appDateKey } from "../utils/dateTime";
 import { dutyStageInstants, shiftCallDate, stageFallsOnDate } from "../utils/scheduledCallDates";
@@ -235,10 +235,7 @@ export function ScheduledCallsPage() {
   const nextCell = (row: Row) => row.systemItem?.queueRunAt && row.queueStatus === "queued" ? <><Typography variant="body2" fontWeight={650}>{timeLabel(row.systemItem.queueRunAt)}</Typography><Typography variant="caption" color="text.secondary" display="block">{dateLabel(appDateKey(row.systemItem.queueRunAt))}</Typography></> : <Typography variant="body2">{row.callTime}</Typography>;
   const emptyMessage = rows.length ? "No call items match these filters." : "No calls are scheduled for " + dateText + ".";
   return <Stack spacing={{xs:1,md:1.75}} sx={{height:{xs:"auto",md:"calc(100dvh - 152px)"},minHeight:{xs:0,md:320},pb:0,minWidth:0}}>
-    <PageHeader title="Scheduled Calls" actions={<Stack direction="row" spacing={1} alignItems="center" sx={{ width: { xs: "100%", sm: "auto" } }}>
-      <TextField type="date" size="small" label="Schedule date" value={selectedDate} onChange={event => selectDate(event.target.value || todayInIndia())} InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 }, flex: { xs: 1, sm: "initial" } }} />
-      <Button size="small" onClick={() => selectDate(todayInIndia())} disabled={selectedDate === todayInIndia()}>Today</Button>
-    </Stack>} />
+    <PageHeader title="Scheduled Calls" actions={<HeaderDateControls label="Schedule date" value={selectedDate} today={todayInIndia()} onChange={selectDate}/>} />
     <Card sx={operationsListCardSx}>
       {(schedulesQuery.isLoading || systemCallsQuery.isFetching) && <LinearProgress sx={{ flexShrink: 0 }} />}
       {schedulesQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not load Athulya schedules. Check the Athulya sync status in Settings.</Alert>}

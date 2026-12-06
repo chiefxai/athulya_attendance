@@ -92,7 +92,7 @@ export function SettingsPage({ section }: { section: "calling" | "api" | "athuly
   };
 
   return <Stack spacing={{xs:1,sm:1.5}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:360}, minWidth: 0, overflow:{xs:"visible",md:"hidden"}, boxSizing:"border-box" }}>
-    <PageHeader title="Settings" actions={<Tabs value={section} onChange={(_, value: "calling" | "api" | "athulya") => navigate(`/settings/${value}`)} aria-label="Settings sections" variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
+    <PageHeader title="Settings" actions={<Tabs value={section} onChange={(_, value: "calling" | "api" | "athulya") => navigate(`/settings/${value}`)} aria-label="Settings sections" variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ width: { xs: "100%", md: "auto" }, minWidth: 0, minHeight: { xs: 42, md: 48 }, "& .MuiTab-root": { minWidth: { xs: 0, md: 90 }, minHeight: { xs: 42, md: 48 }, px: { xs: 1.25, md: 2 }, fontSize: { xs: 12, md: 14 }, whiteSpace: "nowrap" }, "& .MuiTabs-scrollButtons": { width: { xs: 28, md: 40 } } }}>
       <Tab value="calling" label="Call Settings" />
       <Tab value="api" label="API Configuration" />
       <Tab value="athulya" label="Athulya Integration" />
