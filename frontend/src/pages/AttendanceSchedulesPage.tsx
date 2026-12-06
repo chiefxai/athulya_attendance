@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { buildAttendanceGroups, buildCaregiverRows, type CaregiverAssignmentFilter } from "../utils/attendanceGroups";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,6 +10,7 @@ import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded
 import PendingActionsRoundedIcon from "@mui/icons-material/PendingActionsRounded";
 import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
+import GroupsRoundedIcon from "@mui/icons-material/GroupsRounded";
 import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
@@ -295,6 +297,9 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const [manager, setManager] = useState("");
   const [dutyFilter, setDutyFilter] = useState<DutyFilter>("all");
   const [stageFilter, setStageFilter] = useState<StageFilter>("all");
+  const [caregiverFilter, setCaregiverFilter] = useState<CaregiverAssignmentFilter>("all");
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  useEffect(() => setCollapsedGroups(new Set()), [selectedDate]);
   const [, setClockTick] = useState(0);
   const [hoveredCaregiver, setHoveredCaregiver] = useState<{ scheduleId: string; rowKey: string | null } | null>(null);
   const [sortBy, setSortBy] = useState<ScheduleSort>("check_in_descending");
@@ -412,11 +417,13 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   })) });
   const enrichedSchedules = schedulesData.map((schedule) => {
     const localTasks = matchingAttendance(schedule, attendanceData);
-    return { schedule, localTasks, status: unifiedAttendanceStatus(schedule, localTasks, clockNow) };
+    return { schedule, localTasks, caregiverRows: buildCaregiverRows(schedule, localTasks), status: unifiedAttendanceStatus(schedule, localTasks, clockNow) };
   });
+  const dateGroups = buildAttendanceGroups(enrichedSchedules);
+  const groupBySchedule = new Map(dateGroups.flatMap(group => group.duties.map(duty => [duty.schedule.id, group] as const)));
   const branchOptions = [...new Set(schedulesData.map(schedule => schedule.branch).filter(Boolean))].sort();
   const managerOptions = [...new Map(schedulesData.filter(schedule => schedule.careManager.id).map(schedule => [schedule.careManager.id, schedule.careManager.name || schedule.careManager.id])).entries()].sort((a,b) => a[1].localeCompare(b[1]));
-  const scopedSchedules = enrichedSchedules.filter(({ schedule, localTasks }) => (!branch || schedule.branch === branch) && (!manager || schedule.careManager.id === manager) && matchesStageFilter(schedule, stageFilter, selectedDate) && (!search.trim() || [schedule.athulyaScheduleId, schedule.athulyaSchedulePk, schedule.patient.name, schedule.patient.uhid, ...schedule.caregivers.flatMap(c => [c.name,c.id]), ...localTasks.flatMap(record => [record.employee.name,record.employee.id])].join(" ").toLowerCase().includes(search.trim().toLowerCase())));
+  const scopedSchedules = enrichedSchedules.filter(({ schedule, localTasks }) => (caregiverFilter === "all" || (caregiverFilter === "single" ? groupBySchedule.get(schedule.id)?.caregiverCount === 1 : (groupBySchedule.get(schedule.id)?.caregiverCount || 0) > 1)) && (!branch || schedule.branch === branch) && (!manager || schedule.careManager.id === manager) && matchesStageFilter(schedule, stageFilter, selectedDate) && (!search.trim() || [schedule.athulyaScheduleId, schedule.athulyaSchedulePk, schedule.patient.name, schedule.patient.uhid, schedule.careManager.name, schedule.careManager.id, ...schedule.caregivers.flatMap(c => [c.name,c.id]), ...localTasks.flatMap(record => [record.employee.name,record.employee.id])].join(" ").toLowerCase().includes(search.trim().toLowerCase())));
   const sortedSchedules = scopedSchedules.filter(({status}) => matchesDutyFilter(status,dutyFilter)).sort((left, right) => {
     const a = left.schedule;
     const b = right.schedule;
@@ -440,17 +447,18 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     }
     return descending ? -comparison : comparison;
   });
-  useEffect(() => setPage(0), [selectedDate, sortBy, search, branch, manager, stageFilter, dutyFilter]);
-  useEffect(() => setPage(current => Math.min(current, Math.max(0, Math.ceil(sortedSchedules.length / rowsPerPage) - 1))), [sortedSchedules.length, rowsPerPage]);
-  const safePage = Math.min(page, Math.max(0, Math.ceil(sortedSchedules.length / rowsPerPage) - 1));
-  const pageRows = sortedSchedules.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
+  const visibleGroups = buildAttendanceGroups(sortedSchedules);
+  useEffect(() => setPage(0), [selectedDate, sortBy, search, branch, manager, stageFilter, dutyFilter, caregiverFilter]);
+  useEffect(() => setPage(current => Math.min(current, Math.max(0, Math.ceil(visibleGroups.length / rowsPerPage) - 1))), [visibleGroups.length, rowsPerPage]);
+  const safePage = Math.min(page, Math.max(0, Math.ceil(visibleGroups.length / rowsPerPage) - 1));
+  const pageGroups = visibleGroups.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
   const countFor = (filter: DutyFilter) => scopedSchedules.filter(({status}) => matchesDutyFilter(status,filter)).length;
   const today = todayInIndia(new Date(clockNow));
   const dateChoice = selectedDate === today ? "today" : selectedDate === shiftDate(today,-1) ? "yesterday" : selectedDate === shiftDate(today,1) ? "tomorrow" : "selected date";
   const selectDate = (value: string) => { setSelectedDate(value); setBranch(""); setManager(""); setPage(0); };
   const kpiValue = (filter: DutyFilter) => schedules.isSuccess && (filter === "all" || attendance.isSuccess) ? countFor(filter).toLocaleString() : "—";
   const dutyFilterSummary = ({ all: "", upcoming: "Upcoming", in_progress: "In Progress", attention: "Attention Required", completed: "Completed", "completed in Athulya": "Completed in Athulya", cancelled: "Cancelled / closed" } satisfies Record<DutyFilter, string>)[dutyFilter];
-  const clearFilters = () => { setSearch(""); setBranch(""); setManager(""); setDutyFilter("all"); setStageFilter("all"); };
+  const clearFilters = () => { setSearch(""); setBranch(""); setManager(""); setDutyFilter("all"); setStageFilter("all"); setCaregiverFilter("all"); };
   const dateLabel = selectedDate
     ? new Date(`${selectedDate}T12:00:00+05:30`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" })
     : "Choose a date";
@@ -512,7 +520,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       {attendance.isError && <Alert severity="warning" sx={{ m: { xs: 0.5, sm: 2 } }}>Attendance updates could not be loaded.</Alert>}
       {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 0.5, sm: 2 }, mt: 0.5, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
       {schedulesData.length >= 5000 && <Alert severity="warning">Schedule limit reached; results and KPI totals may be incomplete.</Alert>}
-      <SearchFilterBar stickyOnMobile search={search} onSearchChange={setSearch} searchLabel="Search patient, caregiver, staff ID or schedule ID" resultCount={sortedSchedules.length} resultLabel="duties" showResultCount={false} filterSummary={dutyFilterSummary} showDone activeFilters={Number(!!branch) + Number(!!manager) + Number(dutyFilter !== "all") + Number(stageFilter !== "all")} onClearFilters={clearFilters} filters={<>
+      <SearchFilterBar stickyOnMobile search={search} onSearchChange={setSearch} searchLabel="Search patient, caregiver, care manager or schedule ID" resultCount={sortedSchedules.length} resultLabel="duties" showResultCount={false} filterSummary={[dutyFilterSummary, caregiverFilter === "single" ? "Single caregiver" : caregiverFilter === "multiple" ? "Multiple caregivers" : ""].filter(Boolean).join(" · ")} showDone activeFilters={Number(!!branch) + Number(!!manager) + Number(dutyFilter !== "all") + Number(stageFilter !== "all") + Number(caregiverFilter !== "all")} onClearFilters={clearFilters} filters={<>
           <FormControl component="fieldset">
             <FormLabel component="legend" sx={{ fontSize: 13, fontWeight: 600 }}>Attendance stage</FormLabel>
             <RadioGroup value={stageFilter} onChange={event => setStageFilter(event.target.value as StageFilter)} sx={{ "& .MuiFormControlLabel-label": { fontSize: 13 }, "& .MuiRadio-root": { py: 0.5 } }}>
@@ -525,27 +533,36 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           <Divider />
           <TextField select size="small" label="Branch" value={branch} onChange={event => setBranch(event.target.value)}><MenuItem value="">All branches</MenuItem>{branchOptions.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
           {isAdmin && <TextField select size="small" label="Care manager" value={manager} onChange={event => setManager(event.target.value)}><MenuItem value="">All care managers</MenuItem>{managerOptions.map(([id,name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}</TextField>}
+          <TextField select size="small" label="Caregiver assignment" value={caregiverFilter} onChange={event => setCaregiverFilter(event.target.value as CaregiverAssignmentFilter)}><MenuItem value="all">All assignments</MenuItem><MenuItem value="single">Single caregiver</MenuItem><MenuItem value="multiple">Multiple caregivers</MenuItem></TextField>
           <TextField select size="small" label="Duty status" value={dutyFilter} onChange={event => setDutyFilter(event.target.value as DutyFilter)}>{([["all","All statuses"],["upcoming","Upcoming"],["in_progress","In progress"],["attention","Attention required"],["completed","Completed (all)"],["completed in Athulya","Completed in Athulya"],["cancelled","Cancelled / closed"]] as const).map(([value,label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
         </>} />
       {isMobile && <Stack spacing={1} sx={operationsListMobileSx}>
-        {pageRows.map(({ schedule, localTasks, status }) => {
-          const claimed = new Set<string>();
-          const rows: Array<{ key: string; caregiver: AthulyaSchedule["caregivers"][number] | null; employee: AttendanceRecord["employee"] | null; records: AttendanceRecord[] }> = schedule.caregivers.map((caregiver, index) => {
-            const matched = localTasks.filter((record) => !claimed.has(record.sessionId) && caregiverMatchesAttendance(record, caregiver));
-            matched.forEach((record) => claimed.add(record.sessionId));
-            const latest = matched.reduce<AttendanceRecord | null>((current, candidate) =>
-              !current || new Date(candidate.updatedAt).getTime() > new Date(current.updatedAt).getTime() ? candidate : current, null);
-            return { key: caregiver.id + ":" + index, caregiver, employee: null, records: latest ? [latest] : [] };
-          });
-          localTasks.filter((record) => !claimed.has(record.sessionId)).forEach((record) => rows.push({ key: "attendance:" + record.sessionId, caregiver: null, employee: record.employee, records: [record] }));
-          if (!rows.length) rows.push({ key: "none", caregiver: null, employee: null, records: [] });
+        {pageGroups.map(group => {
+          const first = group.duties[0].schedule;
+          const count = groupBySchedule.get(first.id)?.caregiverCount ?? group.caregiverCount;
+          const multiple = count > 1;
+          const expanded = !multiple || !collapsedGroups.has(group.key);
+          const multiDuty = group.duties.length > 1;
           const emptyLabel = attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—";
-          return <DirectoryMobileCard key={schedule.id}>
-            <Stack spacing={1} sx={{ p: 0 }}>
-              <DirectoryMobileHeader name={schedule.patient.name || "Patient"}
-                subtitle={<>Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"} · {scheduleDateLabel(schedule.date, selectedDate)}{matchesStageFilter(schedule, "overnight", selectedDate) ? " · Overnight" : ""}</>}
-                status={<StatusChip compact status={status} />} onOpen={() => openDetails(schedule)} />
-              <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.3, overflowWrap: "anywhere" }}>{schedule.service || "Service not specified"}</Typography>
+          return <DirectoryMobileCard key={group.key}>
+            <Stack spacing={0.75} sx={{ p: 0 }}>
+              {multiDuty ? <Box>
+                <Typography variant="body2" fontWeight={750}>{first.patient.name || "Patient"}</Typography>
+                <Typography variant="caption" color="text.secondary">Patient ID · {first.patient.uhid || first.patient.id || "—"}</Typography>
+              </Box> : <DirectoryMobileHeader name={first.patient.name || "Patient"}
+                subtitle={<>Schedule {first.athulyaScheduleId || first.athulyaSchedulePk || "—"} · {scheduleDateLabel(first.date, selectedDate)}{matchesStageFilter(first, "overnight", selectedDate) ? " · Overnight" : ""}</>}
+                status={<StatusChip compact status={group.duties[0].status} />} onOpen={() => openDetails(first)} />}
+              <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>Care Manager · {first.careManager.name || first.careManager.id || "Unassigned"}</Typography>
+              {multiple && <Button fullWidth aria-expanded={expanded} onClick={() => setCollapsedGroups(previous => {
+                const next = new Set(previous);
+                if (next.has(group.key)) next.delete(group.key); else next.add(group.key);
+                return next;
+              })} startIcon={<GroupsRoundedIcon />} endIcon={<ExpandMoreRoundedIcon sx={{ transform: expanded ? "rotate(180deg)" : "none" }} />} sx={{ justifyContent: "flex-start", bgcolor: "primary.light", color: "primary.dark", borderRadius: 1, minHeight: 40, px: 1, "& .MuiButton-endIcon": { ml: "auto" } }}>
+                {count} Caregivers{group.caregiverCount !== count ? " · " + group.caregiverCount + " shown" : ""}
+              </Button>}
+              {expanded && group.duties.map(({schedule, caregiverRows: rows, status}) => <Stack key={schedule.id} spacing={0.75} sx={multiple ? { borderLeft: "3px solid", borderColor: "primary.main", pl: 1 } : {}}>
+                {multiDuty && <DirectoryMobileHeader name={"Schedule " + (schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—")} subtitle={<>{scheduleDateLabel(schedule.date, selectedDate)}{matchesStageFilter(schedule, "overnight", selectedDate) ? " · Overnight" : ""}</>} status={<StatusChip compact status={status}/>} onOpen={() => openDetails(schedule)} />}
+                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.3, overflowWrap: "anywhere" }}>{schedule.service || "Service not specified"}</Typography>
               <Stack spacing={0.75} divider={<Divider flexItem />}>
                 {rows.map((row) => <Box key={row.key} sx={{ minWidth: 0 }}>
                   <Typography variant="body2" fontWeight={700} sx={{ mb: 0.25, fontSize: 13, overflowWrap: "anywhere" }}>
@@ -568,6 +585,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   </Grid>
                 </Box>)}
               </Stack>
+              </Stack>)}
             </Stack>
           </DirectoryMobileCard>;
         })}
@@ -583,20 +601,10 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
             <TableCell>Actions</TableCell>
           </TableRow></TableHead>
           <TableBody>
-            {pageRows.map(({ schedule, localTasks, status }) => {
-              const claimedSessionIds = new Set<string>();
-              const caregiverRows: Array<{ key: string; caregiver: AthulyaSchedule["caregivers"][number] | null; employee: AttendanceRecord["employee"] | null; records: AttendanceRecord[] }> = schedule.caregivers.map((caregiver, caregiverIndex) => {
-                const matched = localTasks.filter((record) =>
-                  !claimedSessionIds.has(record.sessionId) && caregiverMatchesAttendance(record, caregiver));
-                matched.forEach((record) => claimedSessionIds.add(record.sessionId));
-                const latest = matched.reduce<AttendanceRecord | null>((current, candidate) =>
-                  !current || new Date(candidate.updatedAt).getTime() > new Date(current.updatedAt).getTime() ? candidate : current, null);
-                return { key: "caregiver:" + caregiver.id + ":" + caregiverIndex, caregiver, employee: null as AttendanceRecord["employee"] | null, records: latest ? [latest] : [] };
-              });
-              localTasks.filter((record) => !claimedSessionIds.has(record.sessionId)).forEach((record) => {
-                caregiverRows.push({ key: "attendance:" + record.sessionId, caregiver: null, employee: record.employee, records: [record] });
-              });
-              if (!caregiverRows.length) caregiverRows.push({ key: "none", caregiver: null, employee: null, records: [] });
+            {pageGroups.map(group => {
+              const groupRowCount = group.duties.reduce((sum, duty) => sum + duty.caregiverRows.length, 0);
+              const count = groupBySchedule.get(group.duties[0].schedule.id)?.caregiverCount ?? group.caregiverCount;
+              return <Fragment key={group.key}>{group.duties.map(({schedule, caregiverRows, status}, dutyIndex) => {
               const emptyLabel = attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—";
               return <Fragment key={schedule.id}>
                 {caregiverRows.map((caregiverRow, caregiverIndex) => {
@@ -622,18 +630,18 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   return <TableRow key={caregiverRow.key} sx={{
                     "& > .MuiTableCell-root": { borderBottomColor: "divider" },
                   }}>
-                    {caregiverIndex === 0 && <TableCell
-                      rowSpan={caregiverRows.length}
+                    {dutyIndex === 0 && caregiverIndex === 0 && <TableCell
+                      rowSpan={groupRowCount}
                       tabIndex={0}
                       onMouseEnter={enterScheduleGroup}
                       onMouseLeave={leaveScheduleGroup}
                       onFocus={enterScheduleGroup}
                       onBlur={leaveScheduleGroup}
-                      sx={{ minWidth: 190, verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
+                      sx={{ minWidth: 190, verticalAlign: "middle", ...(count > 1 ? { borderLeft: "3px solid", borderLeftColor: "primary.main" } : {}), ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
                     >
                       <Typography variant="body2" fontWeight={700}>{schedule.patient.name || "—"}</Typography>
-                      <Typography variant="caption" color="text.secondary" display="block">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography>
-                      <Typography variant="caption" color="text.secondary" display="block">Shift date · {scheduleDateLabel(schedule.date, selectedDate)}</Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">Care Manager · {schedule.careManager.name || schedule.careManager.id || "Unassigned"}</Typography>
+                      {count > 1 && <Chip icon={<GroupsRoundedIcon />} size="small" label={count + " Caregivers" + (group.caregiverCount !== count ? " · " + group.caregiverCount + " shown" : "")} sx={{ mt: 0.5, bgcolor: "primary.light", color: "primary.dark", fontWeight: 700, borderRadius: 1, "& .MuiChip-icon": { color: "inherit" } }}/>}
                     </TableCell>}
                     <TableCell
                       tabIndex={0}
@@ -659,7 +667,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       onFocus={enterScheduleGroup}
                       onBlur={leaveScheduleGroup}
                       sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
-                    >{schedule.service || "—"}</TableCell>}
+                    ><Typography variant="body2">{schedule.service || "—"}</Typography><Typography variant="caption" display="block" color="text.secondary">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography><Typography variant="caption" display="block" color="text.secondary">{scheduleDateLabel(schedule.date, selectedDate)}</Typography></TableCell>}
                   <TableCell tabIndex={0} onMouseEnter={enterCaregiverRow} onMouseLeave={leaveCaregiverRow} onFocus={enterCaregiverRow} onBlur={leaveCaregiverRow} sx={{ minWidth: 165, ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}>
                     <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact externalStatus={schedule.status} stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={dutyBounds(schedule).start?.toISOString() || schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                   </TableCell>
@@ -670,13 +678,13 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><DirectoryActions name={schedule.patient.name || "Duty"} actions={[{label:"View details",onClick:()=>openDetails(schedule)}]} /></TableCell>}
                 </TableRow>;})}
               </Fragment>;
-            })}
+            })}</Fragment>;})}
             {schedules.isSuccess && sortedSchedules.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}>{schedulesData.length ? "No duties match the selected filters." : "No schedules found for " + dateLabel + "."}</TableCell></TableRow>}
           </TableBody>
         </Table>
       </OperationsTable>
       </>}
-      <TablePagination component="div" count={sortedSchedules.length} page={safePage} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Schedules per page"} sx={operationsListPaginationSx} />
+      <TablePagination component="div" count={visibleGroups.length} page={safePage} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Patient groups per page"} sx={operationsListPaginationSx} />
     </Card>
 
     <Dialog open={Boolean(selectedSchedule)} onClose={closeDetails} fullWidth maxWidth={false} aria-labelledby="attendance-details-title" sx={{ "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } }} PaperProps={{ sx: { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0, pt:{xs:"env(safe-area-inset-top, 0px)",md:0},pb:{xs:"env(safe-area-inset-bottom, 0px)",md:0}, display: "flex", flexDirection: "column" } }}>
