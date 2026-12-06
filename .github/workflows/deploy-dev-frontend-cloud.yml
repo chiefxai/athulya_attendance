@@ -1,11 +1,7 @@
-name: Deploy Dev frontend to Cloud Run
+name: Dev frontend Cloud Run rollback (manual only)
 
 on:
-  push:
-    branches: [dev]
-    paths:
-      - "frontend/**"
-      - ".github/workflows/deploy-dev-frontend-cloud.yml"
+  # Temporary rollback option until DNS/TLS/API cutover is verified.
   workflow_dispatch:
 
 permissions:
@@ -81,15 +77,15 @@ jobs:
             --format='value(status.url)')"
           test -n "$FRONTEND_URL"
           echo "FRONTEND_URL=$FRONTEND_URL" >> "$GITHUB_ENV"
-      - name: Verify Dev custom hostname serves the new controls
+      - name: Verify Cloud Run rollback service serves the new controls
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --retry 8 --retry-delay 10 \
-            https://dev.calls.elvoryx.in/ -o "$RUNNER_TEMP/dev-index.html"
+            "$FRONTEND_URL/" -o "$RUNNER_TEMP/dev-index.html"
           ASSET_PATH="$(grep -Eo '/assets/[^" ]+\.js' "$RUNNER_TEMP/dev-index.html" | head -n 1)"
           test -n "$ASSET_PATH" || { echo "Could not find the Dev frontend JavaScript bundle." >&2; exit 1; }
           curl --fail --silent --show-error --retry 8 --retry-delay 10 \
-            "https://dev.calls.elvoryx.in$ASSET_PATH" -o "$RUNNER_TEMP/dev-app.js"
+            "$FRONTEND_URL$ASSET_PATH" -o "$RUNNER_TEMP/dev-app.js"
           grep -Fq "Scheduled calls" "$RUNNER_TEMP/dev-app.js"
           grep -Fq "Retry now" "$RUNNER_TEMP/dev-app.js"
           {
@@ -97,6 +93,5 @@ jobs:
             echo "- Commit: ${GITHUB_SHA}"
             echo "- Cloud Run service: ${SERVICE_NAME}"
             echo "- Service URL: ${FRONTEND_URL}"
-            echo "- Custom URL: https://dev.calls.elvoryx.in"
             echo "- Verified Scheduled calls navigation and Retry now controls in the served bundle."
           } >> "$GITHUB_STEP_SUMMARY"
