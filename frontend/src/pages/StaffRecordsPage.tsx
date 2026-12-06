@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
+import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import { AxiosError } from "axios";
@@ -111,7 +112,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     <PageHeader eyebrow="WORKFORCE / ATTENDANCE ASSIGNMENTS" title="Care Givers" description="Manage care giver profiles and review their attendance assignments." />
     {query.isError && <Alert severity="error">Could not load care giver records from the backend.</Alert>}
     <Card sx={operationsListCardSx}>
-      <SearchFilterBar
+      <SearchFilterBar stickyOnMobile
         search={search}
         onSearchChange={(value) => { setSearch(value); setPage(0); }}
         searchLabel="Search caregiver name, staff ID or mobile"
@@ -151,7 +152,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
           <TableCell><DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setSelected(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} /></TableCell>
         </TableRow>)}{query.isSuccess && filtered.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No caregivers match these filters.</TableCell></TableRow>}</TableBody>
       </Table></OperationsTable>}
-      <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Caregivers per page"} sx={operationsListPaginationSx} />
+      <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Caregivers per page"} sx={operationsListPaginationSx} />
     </Card>
     <Dialog open={canEdit && editOpen} onClose={closeEditDialog} fullWidth maxWidth="sm">
       <DialogTitle>Edit caregiver record</DialogTitle>

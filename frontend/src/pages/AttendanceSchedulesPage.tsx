@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
+import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip, Typography } from "@mui/material";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
@@ -511,8 +512,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       {attendance.isError && <Alert severity="warning" sx={{ m: { xs: 0.5, sm: 2 } }}>Attendance updates could not be loaded.</Alert>}
       {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 0.5, sm: 2 }, mt: 0.5, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
       {schedulesData.length >= 5000 && <Alert severity="warning">Schedule limit reached; results and KPI totals may be incomplete.</Alert>}
-      <Box sx={{ flexShrink: 0 }}>
-        <SearchFilterBar search={search} onSearchChange={setSearch} searchLabel="Search patient, caregiver, staff ID or schedule ID" resultCount={sortedSchedules.length} resultLabel="duties" showResultCount={false} filterSummary={dutyFilterSummary} showDone activeFilters={Number(!!branch) + Number(!!manager) + Number(dutyFilter !== "all") + Number(stageFilter !== "all")} onClearFilters={clearFilters} filters={<>
+      <SearchFilterBar stickyOnMobile search={search} onSearchChange={setSearch} searchLabel="Search patient, caregiver, staff ID or schedule ID" resultCount={sortedSchedules.length} resultLabel="duties" showResultCount={false} filterSummary={dutyFilterSummary} showDone activeFilters={Number(!!branch) + Number(!!manager) + Number(dutyFilter !== "all") + Number(stageFilter !== "all")} onClearFilters={clearFilters} filters={<>
           <FormControl component="fieldset">
             <FormLabel component="legend" sx={{ fontSize: 13, fontWeight: 600 }}>Attendance stage</FormLabel>
             <RadioGroup value={stageFilter} onChange={event => setStageFilter(event.target.value as StageFilter)} sx={{ "& .MuiFormControlLabel-label": { fontSize: 13 }, "& .MuiRadio-root": { py: 0.5 } }}>
@@ -527,8 +527,6 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           {isAdmin && <TextField select size="small" label="Care manager" value={manager} onChange={event => setManager(event.target.value)}><MenuItem value="">All care managers</MenuItem>{managerOptions.map(([id,name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}</TextField>}
           <TextField select size="small" label="Duty status" value={dutyFilter} onChange={event => setDutyFilter(event.target.value as DutyFilter)}>{([["all","All statuses"],["upcoming","Upcoming"],["in_progress","In progress"],["attention","Attention required"],["completed","Completed (all)"],["completed in Athulya","Completed in Athulya"],["cancelled","Cancelled / closed"]] as const).map(([value,label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
         </>} />
-
-      </Box>
       {isMobile && <Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map(({ schedule, localTasks, status }) => {
           const claimed = new Set<string>();
@@ -678,7 +676,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         </Table>
       </OperationsTable>
       </>}
-      <TablePagination component="div" count={sortedSchedules.length} page={safePage} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Schedules per page"} sx={operationsListPaginationSx} />
+      <TablePagination component="div" count={sortedSchedules.length} page={safePage} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Schedules per page"} sx={operationsListPaginationSx} />
     </Card>
 
     <Dialog open={Boolean(selectedSchedule)} onClose={closeDetails} fullWidth maxWidth={false} aria-labelledby="attendance-details-title" sx={{ "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } }} PaperProps={{ sx: { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0, pt:{xs:"env(safe-area-inset-top, 0px)",md:0},pb:{xs:"env(safe-area-inset-bottom, 0px)",md:0}, display: "flex", flexDirection: "column" } }}>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
+import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
@@ -241,7 +242,7 @@ export function ScheduledCallsPage() {
       {schedulesQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not load Athulya schedules. Check the Athulya sync status in Settings.</Alert>}
       {systemCallsQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not verify the system call queue. Queue status is not available.</Alert>}
       {retryMessage && <Alert severity={retryMutation.isError ? "error" : "success"} sx={{ m: 2, flexShrink: 0 }}>{retryMessage}</Alert>}
-      <SearchFilterBar search={search} onSearchChange={value => { setSearch(value); setPage(0); }} searchLabel="Search patient, caregiver, staff or schedule ID"
+      <SearchFilterBar stickyOnMobile search={search} onSearchChange={value => { setSearch(value); setPage(0); }} searchLabel="Search patient, caregiver, staff or schedule ID"
         activeFilters={Number(stageFilter !== "all") + Number(statusFilter !== "all")} onClearFilters={() => { setStageFilter("all"); setStatusFilter("all"); setPage(0); }} resultCount={filtered.length} resultLabel="calls" showDone
         filters={<>
           <FormControl size="small" fullWidth><InputLabel id="scheduled-stage-label">Call stage</InputLabel><Select labelId="scheduled-stage-label" value={stageFilter} label="Call stage" onChange={event => { setStageFilter(event.target.value); setPage(0); }}><MenuItem value="all">All stages</MenuItem><MenuItem value="check_in">Check-in</MenuItem><MenuItem value="check_out">Check-out</MenuItem></Select></FormControl>
@@ -280,7 +281,7 @@ export function ScheduledCallsPage() {
         </DirectoryMobileCard>)}
         {schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !filtered.length && <Typography color="text.secondary" textAlign="center" sx={{ py: 4 }}>{emptyMessage}</Typography>}
       </Stack>}
-      <TablePagination component="div" sx={operationsListPaginationSx} count={filtered.length} page={safePage} onPageChange={(_, next) => setPage(next)} rowsPerPage={rowsPerPage} onRowsPerPageChange={event => { setRowsPerPage(Number(event.target.value)); setPage(0); }} rowsPerPageOptions={isMobile?[5,10,25]:[10,25,50,100]} labelRowsPerPage={isMobile?"Rows":"Rows per page"} />
+      <TablePagination component="div" sx={operationsListPaginationSx} count={filtered.length} page={safePage} onPageChange={(_, next) => { setPage(next); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={event => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile?[5,10,25]:[10,25,50,100]} labelRowsPerPage={isMobile?"Rows":"Rows per page"} />
     </Card>
 
     <Dialog open={Boolean(selectedRow)} onClose={() => setSelectedRowKey(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>

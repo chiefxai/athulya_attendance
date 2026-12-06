@@ -172,6 +172,7 @@ export function SearchFilterBar({
   showResultCount = true,
   filterSummary,
   showDone = false,
+  stickyOnMobile = false,
 }: {
   search: string;
   onSearchChange: (value: string) => void;
@@ -185,6 +186,7 @@ export function SearchFilterBar({
   showResultCount?: boolean;
   filterSummary?: string;
   showDone?: boolean;
+  stickyOnMobile?: boolean;
 }) {
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const open = Boolean(anchorEl);
@@ -195,7 +197,7 @@ export function SearchFilterBar({
     {(showDone||isMobile)&&<Button variant="contained" fullWidth onClick={()=>setAnchorEl(null)} sx={{minHeight:44}}>Done</Button>}
   </Stack>;
   return <>
-    <Stack direction="row" useFlexGap flexWrap="wrap" spacing={{xs:0.75,md:1.25}} alignItems="center" sx={{ p: { xs: 0.75, md: 2 }, borderBottom: "1px solid #e8edf3", minWidth: 0 }}>
+    <Stack direction="row" useFlexGap flexWrap="wrap" spacing={{xs:0.75,md:1.25}} alignItems="center" sx={{ p: { xs: 0.75, md: 2 }, borderBottom: "1px solid #e8edf3", minWidth: 0, ...(stickyOnMobile ? { flexShrink: 0, position: { xs: "sticky", md: "static" }, top: { xs: "var(--mobile-header-height, 72px)", md: "auto" }, zIndex: { xs: 2, md: "auto" }, bgcolor: { xs: "background.paper", md: "transparent" }, borderTopLeftRadius: { xs: 4, md: 0 }, borderTopRightRadius: { xs: 4, md: 0 } } : {}) }}>
       <TextField
         fullWidth
         size="small"
