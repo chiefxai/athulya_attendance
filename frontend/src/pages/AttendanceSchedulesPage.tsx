@@ -14,6 +14,7 @@ import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchAthulyaSyncRuns, fetchCallingSettings, fetchServerClock, fetchSessionArtifacts, serverNow, startAthulyaSync, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
 import { HeaderDateControls, PageHeader, StatusChip, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileHeader, attendanceClosureLabel, attendanceClosureReason, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
+import { attendanceStageReviewChip, isAttendanceUnreachable } from "../utils/attendanceStagePresentation";
 import { dutyBounds, scheduledInstant, matchingAttendance, unifiedAttendanceStatus, caregiverMatchesAttendance, type AttendanceStatus } from "../utils/attendanceDuty";
 
 type ScheduleSortKey = "check_in" | "check_out" | "status" | "patient" | "caregivers" | "service";
@@ -163,6 +164,7 @@ function localStageHint(records: AttendanceRecord[], stage: "checkIn" | "checkOu
     const count = limit ? ` · ${attempt} of ${limit}` : ` · ${attempt}`;
     return `Care manager retry${count}${current.value.nextCallAt ? ` · ${compactScheduleTime(current.value.nextCallAt, scheduleDate)}` : ""}`;
   }
+  if (isAttendanceUnreachable(current.value.status, current.reason)) return "Care manager retry limit reached";
   if (current.value.status === "unresolved") return "Manual follow-up needed";
   return null;
 }
@@ -264,7 +266,7 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
           </Typography>
           {displayDayHint && <Typography variant="caption" color="text.secondary">{displayDayHint}</Typography>}
           {!closed && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
-            ? <StatusChip compact status={stageStatus.status === "escalated" ? "escalated" : "needs review"} labelOverride={stageStatus.status === "escalated" ? "Escalation" : "Review"} onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
+            ? <StatusChip compact {...attendanceStageReviewChip(stageStatus.status, reason)} onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
             : <StatusChip compact status={displayStatus} />}
         </Stack>
         {reportedTime && <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>Actual · {dateTimeLabel(reportedTime)}</Typography>}
@@ -785,12 +787,14 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       const stageKey = isCheckIn ? "check_in" : "check_out";
                       const closed = record.sessionStatus === "cancelled" && state.status !== "confirmed";
                       const eligible = !["completed", "cancelled"].includes(record.sessionStatus) && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(state.status);
+                      const unreachable = !closed && isAttendanceUnreachable(state.status, record.stageReasons[stage]);
                       return <Grid key={stage} size={{ xs: 12, sm: 6 }}>
                         <Stack spacing={1} sx={{ p: 1.5, height: "100%", border: "1px solid", borderColor: "divider", borderRadius: 1.5, boxSizing: "border-box" }}>
-                          <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap><Typography fontWeight={750}>{isCheckIn ? "Check-in" : "Check-out"}</Typography><StatusChip compact status={state.status === "confirmed" ? (isCheckIn ? "Checked In" : "Checked Out") : closed ? ((isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount) === 0 ? "call skipped" : "verification stopped") : state.status} /></Stack>
+                          <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap><Typography fontWeight={750}>{isCheckIn ? "Check-in" : "Check-out"}</Typography><StatusChip compact status={state.status === "confirmed" ? (isCheckIn ? "Checked In" : "Checked Out") : closed ? ((isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount) === 0 ? "call skipped" : "verification stopped") : unreachable ? "unreachable" : state.status} /></Stack>
                           <Detail label="Scheduled attendance" value={dateTimeLabel(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt)} />
                           <Detail label="Actual attendance" value={state.reportedAt ? dateTimeLabel(state.reportedAt) : null} />
                           <Typography variant="caption" color="text.secondary">Call attempts: {isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount}</Typography>
+                          {unreachable && <Typography variant="caption" color="error.main">Care manager retry limit reached</Typography>}
                           {!closed && state.nextCallAt && <Detail label="Next call" value={dateTimeLabel(state.nextCallAt)} />}
                           <Button size="small" variant="outlined" onClick={() => setDetailsTab("calls")}>View calls</Button>
                           {eligible && <Button size="small" variant="contained" color="success" onClick={() => openReview(selectedSchedule, record.sessionId, stageKey)}>{state.status === "escalated" ? "Review escalation" : "Mark as Completed"}</Button>}
