@@ -36,7 +36,7 @@ export function PageHeader({ title, actions, titleActions, showOutboundOnly = fa
 export const operationsListCardSx={display:"flex",flexDirection:"column",flex:{xs:"0 0 auto",md:"1 1 0"},minHeight:0,minWidth:0,overflow:{xs:"visible",md:"hidden"},borderRadius:{xs:1,md:1}} as const;
 export const operationsListTableSx={flex:1,minHeight:0,overflow:"auto"} as const;
 export const operationsListMobileSx={p:0.5,minHeight:0,minWidth:0,display:"grid",gridTemplateColumns:{xs:"minmax(0,1fr)",sm:"repeat(2,minmax(0,1fr))"},gap:0.75,"& > *":{m:"0 !important",minWidth:0}} as const;
-export const operationsListPaginationSx={flexShrink:0,overflowX:"auto","& .MuiTablePagination-toolbar":{px:{xs:0.5,sm:2},minHeight:{xs:44,sm:52}},"& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":{fontSize:{xs:12,sm:14}}} as const;
+export const operationsListPaginationSx={flexShrink:0,overflowX:"auto","& .MuiTablePagination-toolbar":{px:{xs:0.5,md:2},minHeight:{xs:44,md:52}},"& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":{fontSize:{xs:12,sm:14}}} as const;
 
 export function OperationsTable({ children, sx, ...props }: TableContainerProps) {
   return <TableContainer
@@ -162,7 +162,8 @@ export function SearchFilterBar({
       <TextField
         fullWidth
         size="small"
-        label={searchLabel}
+        label={isMobile?"Search":searchLabel}
+        inputProps={{"aria-label":searchLabel}}
         value={search}
         onChange={(event) => onSearchChange(event.target.value)}
         sx={{ flex: "1 1 150px", minWidth: 0 }}

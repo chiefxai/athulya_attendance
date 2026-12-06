@@ -18,8 +18,8 @@ export function MobileNavigation({items,userName,userContact,onChangePassword,on
  useEffect(()=>{setOpen(false);},[pathname,mobile]);
  if(!mobile)return null;
  return <>
-  <Box component="nav" aria-label="Mobile navigation" sx={{position:"fixed",left:0,right:0,bottom:0,zIndex:1100,bgcolor:"background.paper",borderTop:"1px solid",borderColor:"divider",pb:"env(safe-area-inset-bottom, 0px)",px:"max(0px, env(safe-area-inset-left, 0px))",display:"flex",height:"var(--mobile-nav-height)",boxSizing:"border-box"}}>
-   {primary.map(item=>{const active=navigationMatches(pathname,item.path);return <ButtonBase key={item.path} component={NavLink} to={item.path} aria-current={active?"page":undefined} aria-label={item.label} sx={{...tabSx,color:active?"primary.main":"text.secondary",bgcolor:active?"action.selected":"transparent"}}>
+  <Box component="nav" aria-label="Mobile navigation" sx={{position:"fixed",left:0,right:0,bottom:0,zIndex:1100,bgcolor:"background.paper",borderTop:"1px solid",borderColor:"divider",pb:"env(safe-area-inset-bottom, 0px)",pl:"env(safe-area-inset-left, 0px)",pr:"env(safe-area-inset-right, 0px)",display:"flex",height:"var(--mobile-nav-height)",boxSizing:"border-box"}}>
+   {primary.map(item=>{const active=navigationMatches(pathname,item.path);return <ButtonBase key={item.path} component={NavLink} to={item.path} end={item.path==="/"} aria-current={active?"page":undefined} aria-label={item.label} sx={{...tabSx,color:active?"primary.main":"text.secondary",bgcolor:active?"action.selected":"transparent"}}>
     <Box sx={{display:"grid",placeItems:"center",width:40,height:28,borderRadius:1,bgcolor:active?"primary.light":"transparent"}}>{item.icon}</Box>
     <Typography component="span" sx={{fontSize:{xs:10,sm:12},fontWeight:active?750:550,lineHeight:1.2,whiteSpace:"nowrap"}}>{shortLabels[item.path]||item.label}</Typography>
    </ButtonBase>})}

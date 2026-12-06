@@ -26,7 +26,6 @@ const theme = createTheme({
     button: { textTransform: "none", fontWeight: 650 },
   },
   components: {
-    MuiCssBaseline: { styleOverrides: { body: { overscrollBehaviorY: "none" } } },
     MuiDialogTitle: { styleOverrides: { root: { "@media (max-width:599.95px)": { padding: 8 } } } },
     MuiDialogContent: { styleOverrides: { root: { "@media (max-width:599.95px)": { padding: 8 } } } },
     MuiDialogActions: { styleOverrides: { root: { "@media (max-width:599.95px)": { padding: 8 } } } },
