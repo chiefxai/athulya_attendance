@@ -20,7 +20,7 @@ jq --arg image "$image" '.frontend_image=$image | .dev_frontend_removal_stage=tr
 # JSON input must have a .json suffix for Terraform to parse it.
 mv "$temp" "$temp.json"
 temp="$temp.json"
-terraform -chdir=infra/gcp plan -lock-timeout=10m -input=false -var-file="$temp" -target='google_cloud_run_v2_service.frontend[0]' -out="$plan"
+terraform -chdir=infra/gcp plan -lock-timeout=10m -input=false -var-file="$temp" -target=google_cloud_run_v2_service.frontend -target=google_cloud_run_v2_service_iam_member.frontend_public -out="$plan"
 terraform -chdir=infra/gcp show -json "$plan" > "$json"
 jq -e '[.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])] | all(.address == "google_cloud_run_v2_service.frontend[0]" and .change.actions == ["update"] and .change.after.deletion_protection == false)' "$json" >/dev/null
 python infra/scripts/verify_plan_resources.py --plan-json "$json" --provider gcp --environment dev

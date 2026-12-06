@@ -24,7 +24,7 @@ def verify():
         if status != 401 or "application/json" not in headers.get("Content-Type", "").lower():
             raise ValueError(f"{host}: expected unauthenticated JSON response from /api/auth/me")
         data = json.loads(body)
-        if not isinstance(data, dict) or "error" not in data:
+        if not isinstance(data, dict) or data.get("error") != "Sign-in required.":
             raise ValueError(f"{host}: unexpected auth response")
         print(f"Verified {host}: Vercel frontend and auth API")
 
