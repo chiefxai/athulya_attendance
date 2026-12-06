@@ -12,7 +12,7 @@ import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchAthulyaSyncRuns, fetchCallingSettings, fetchServerClock, fetchSessionArtifacts, serverNow, startAthulyaSync, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
-import { HeaderDateControls, PageHeader, StatusChip, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, attendanceClosureLabel, attendanceClosureReason, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { HeaderDateControls, PageHeader, StatusChip, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileHeader, attendanceClosureLabel, attendanceClosureReason, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
 import { dutyBounds, scheduledInstant, matchingAttendance, unifiedAttendanceStatus, caregiverMatchesAttendance, type AttendanceStatus } from "../utils/attendanceDuty";
 
@@ -487,7 +487,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   });
 
   return <Stack spacing={{xs:1,md:1.75}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:440}, pb:0, minWidth: 0, overflow: { md: "hidden" } }}>
-    <PageHeader title="Attendance" titleActions={<Tooltip title={scheduleSync.isPending ? "Starting refresh…" : activeScheduleSync ? "Syncing schedules…" : "Refresh schedules"}><span style={{display:"inline-flex"}}><IconButton size="small" aria-label="Refresh schedules for selected date" aria-busy={scheduleSync.isPending || Boolean(activeScheduleSync)} disabled={scheduleSync.isPending || Boolean(activeScheduleSync)} onClick={() => scheduleSync.mutate()} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><SyncRoundedIcon fontSize="small" sx={scheduleSync.isPending || activeScheduleSync ? {animation:"attendanceRefreshSpin 1.2s linear infinite","@keyframes attendanceRefreshSpin":{"0%":{transform:"rotate(0deg)"},"100%":{transform:"rotate(360deg)"}},"@media (prefers-reduced-motion: reduce)":{animation:"none"}} : undefined}/></IconButton></span></Tooltip>} actions={<HeaderDateControls label="Schedule date" value={selectedDate} today={today} onChange={selectDate}/>} />
+    <PageHeader title="Attendance" inlineMobileActions titleActions={<Tooltip title={scheduleSync.isPending ? "Starting refresh…" : activeScheduleSync ? "Syncing schedules…" : "Refresh schedules"}><span style={{display:"inline-flex"}}><IconButton size="small" aria-label="Refresh schedules for selected date" aria-busy={scheduleSync.isPending || Boolean(activeScheduleSync)} disabled={scheduleSync.isPending || Boolean(activeScheduleSync)} onClick={() => scheduleSync.mutate()} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><SyncRoundedIcon fontSize="small" sx={scheduleSync.isPending || activeScheduleSync ? {animation:"attendanceRefreshSpin 1.2s linear infinite","@keyframes attendanceRefreshSpin":{"0%":{transform:"rotate(0deg)"},"100%":{transform:"rotate(360deg)"}},"@media (prefers-reduced-motion: reduce)":{animation:"none"}} : undefined}/></IconButton></span></Tooltip>} actions={<HeaderDateControls label="Schedule date" value={selectedDate} today={today} onChange={selectDate}/>} />
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", sm: "repeat(5,minmax(0,1fr))" }, gap: { xs: 0.75, sm: 1.25 }, flexShrink: 0 }}>
       {([
         { key: "all", label: "Total Duties", icon: <EventAvailableRoundedIcon />, tint: "#e9efff", accent: "#1557c0" },
@@ -542,31 +542,25 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           const emptyLabel = attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—";
           return <DirectoryMobileCard key={schedule.id}>
             <Stack spacing={1} sx={{ p: 0 }}>
-              <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="subtitle1" fontWeight={750} sx={{ lineHeight: 1.25, overflowWrap: "anywhere" }}>{schedule.patient.name || "Patient"}</Typography>
-                  <Typography variant="caption" color="text.secondary" display="block">Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"}</Typography>
-                      <Typography variant="caption" color="text.secondary" display="block">Shift date · {scheduleDateLabel(schedule.date, selectedDate)}</Typography>
-                </Box>
-                <Stack spacing={0.5} alignItems="flex-end"><StatusChip compact status={status} />{matchesStageFilter(schedule, "overnight", selectedDate) && <Typography variant="caption" color="text.secondary">Overnight</Typography>}</Stack>
-              </Stack>
-              <Typography variant="body2" color="text.secondary">{schedule.service || "Service not specified"}</Typography>
-              <Divider />
-              <Stack spacing={{xs:1,sm:1.25}} divider={<Divider flexItem />}>
+              <DirectoryMobileHeader name={schedule.patient.name || "Patient"}
+                subtitle={<>Schedule {schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—"} · {scheduleDateLabel(schedule.date, selectedDate)}{matchesStageFilter(schedule, "overnight", selectedDate) ? " · Overnight" : ""}</>}
+                status={<StatusChip compact status={status} />} onOpen={() => openDetails(schedule)} />
+              <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.3, overflowWrap: "anywhere" }}>{schedule.service || "Service not specified"}</Typography>
+              <Stack spacing={0.75} divider={<Divider flexItem />}>
                 {rows.map((row) => <Box key={row.key} sx={{ minWidth: 0 }}>
-                  <Typography variant="body2" fontWeight={700} sx={{ mb: 0.75, overflowWrap: "anywhere" }}>
+                  <Typography variant="body2" fontWeight={700} sx={{ mb: 0.25, fontSize: 13, overflowWrap: "anywhere" }}>
                     {row.caregiver?.name || row.employee?.name || (row.caregiver || row.employee ? "Caregiver" : "No caregiver assigned")}
                   </Typography>
-                  {(row.caregiver?.id || row.employee?.id) && <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: -0.75, mb: 0.75 }}>Staff ID · {row.caregiver?.id || row.employee?.id}</Typography>}
-                  <Grid container spacing={0.75}>
+                  {(row.caregiver?.id || row.employee?.id) && <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.5, fontSize: 11 }}>Staff ID · {row.caregiver?.id || row.employee?.id}</Typography>}
+                  <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", mt: 0.5, pt: 0.5 }}>
                     <Grid size={{ xs: 6 }}>
-                      <Box sx={{ p: 0.9, minWidth: 0, height: "100%", borderRadius: 1.5, bgcolor: "#f7f9fb" }}>
+                      <Box sx={{ minWidth: 0, height: "100%", pt: 0.5, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25, lineHeight: 1.25 }, "& .MuiChip-clickable": { minHeight: 36 } }}>
                         <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.35 }}>Check in</Typography>
                         <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact externalStatus={schedule.status} stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={dutyBounds(schedule).start?.toISOString() || schedule.startTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                       </Box>
                     </Grid>
                     <Grid size={{ xs: 6 }}>
-                      <Box sx={{ p: 0.9, minWidth: 0, height: "100%", borderRadius: 1.5, bgcolor: "#f7f9fb" }}>
+                      <Box sx={{ minWidth: 0, height: "100%", pt: 0.5, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25, lineHeight: 1.25 }, "& .MuiChip-clickable": { minHeight: 36 } }}>
                         <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.35 }}>Check out</Typography>
                         <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact externalStatus={schedule.status} stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={dutyBounds(schedule).end?.toISOString() || schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                       </Box>
@@ -574,7 +568,6 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   </Grid>
                 </Box>)}
               </Stack>
-              <Button size="small" variant="outlined" onClick={() => openDetails(schedule)} sx={{ alignSelf: "flex-start", minHeight: 40 }}>View details</Button>
             </Stack>
           </DirectoryMobileCard>;
         })}

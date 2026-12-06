@@ -1,13 +1,16 @@
 import { attendanceClosureLabel } from "../utils/attendanceDuty";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Alert, Box, Button, Card, CardContent, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, Popover, Stack, TableContainer, TextField, Typography, useMediaQuery } from "@mui/material";
+import { Alert, Avatar, Box, Button, ButtonBase, Card, CardContent, Chip, DialogTitle, Drawer, IconButton, InputAdornment, Menu, MenuItem, Popover, Stack, TableContainer, TextField, Typography, useMediaQuery } from "@mui/material";
 import type { TableContainerProps } from "@mui/material/TableContainer";
 import FilterListRoundedIcon from "@mui/icons-material/FilterListRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import MoreVertRoundedIcon from "@mui/icons-material/MoreVertRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
+import CalendarMonthRoundedIcon from "@mui/icons-material/CalendarMonthRounded";
+import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
+import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 
 export function DemoDataNotice({ children = "Illustrative preview data — live feeds will appear when the backend list and analytics APIs are connected." }: { children?: string }) {
   return <Alert severity="info" icon={false} sx={{ py: 0, border: "1px solid #dbe6ff", bgcolor: "#f2f6ff", color: "#49618a", "& .MuiAlert-message": { py: 0.85, fontSize: 12 } }}>{children}</Alert>;
@@ -15,29 +18,49 @@ export function DemoDataNotice({ children = "Illustrative preview data — live 
 
 export const PageHeaderTargetContext = createContext<HTMLElement | null>(null);
 
-export function PageHeader({ title, actions, titleActions, showOutboundOnly = false }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode; titleActions?: ReactNode; showOutboundOnly?: boolean }) {
+export function PageHeader({ title, actions, titleActions, showOutboundOnly = false, inlineMobileActions = false }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode; titleActions?: ReactNode; showOutboundOnly?: boolean; inlineMobileActions?: boolean }) {
   const target = useContext(PageHeaderTargetContext);
   if (!target) return null;
   return createPortal(
-    <Box sx={{ display: "flex", flexDirection: { xs: "column", md: "row" }, justifyContent: "space-between", alignItems: { xs: "stretch", md: "center" }, gap: { xs: 0.75, md: 2 }, width: "100%", minWidth: 0 }}>
-      <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.5, md: 1 }, minWidth: 0, flex: { xs: "0 0 auto", md: 1 }, minHeight: { xs: 40, md: "auto" } }}>
-        <Typography component="h1" variant="h5" sx={{ fontWeight: 750, fontSize: { xs: 19, sm: 21, md: 24 }, lineHeight: 1.25, minWidth: 0, flex: { xs: 1, md: "0 1 auto" }, overflowWrap: "anywhere" }}>{title}</Typography>
+    <Box sx={{ display: "flex", flexDirection: { xs: inlineMobileActions ? "row" : "column", md: "row" }, justifyContent: "space-between", alignItems: { xs: inlineMobileActions ? "center" : "stretch", md: "center" }, gap: { xs: inlineMobileActions ? 0.5 : 0.75, md: 2 }, width: "100%", minWidth: 0 }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.5, md: 1 }, minWidth: 0, flex: { xs: inlineMobileActions ? "1 1 0" : "0 0 auto", md: 1 }, minHeight: { xs: 44, md: "auto" } }}>
+        <Typography component="h1" variant="h5" sx={{ fontWeight: 750, fontSize: { xs: inlineMobileActions ? 17 : 19, sm: 21, md: 24 }, lineHeight: 1.25, minWidth: 0, flex: { xs: 1, md: "0 1 auto" }, overflowWrap: "anywhere", whiteSpace: { xs: inlineMobileActions ? "nowrap" : "normal", md: "normal" }, overflow: { xs: inlineMobileActions ? "hidden" : "visible", md: "visible" }, textOverflow: "ellipsis" }} title={title}>{title}</Typography>
         {showOutboundOnly && <Chip label="Outbound only" size="small" sx={{ bgcolor: "#edf6f2", color: "#246b59", fontWeight: 650, flexShrink: 0 }} />}
-        {titleActions && <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0, gap: 0.25, ml: { xs: "auto", md: 0 }, "& .MuiIconButton-root": { width: { xs: 44 }, height: { xs: 44 } } }}>{titleActions}</Box>}
+        {titleActions && <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0, gap: { xs: inlineMobileActions ? 0 : 0.25, md: 0.25 }, ml: { xs: "auto", md: 0 }, "& .MuiIconButton-root": { width: { xs: inlineMobileActions ? 40 : 44, md: 36 }, height: { xs: 44, md: 36 } } }}>{titleActions}</Box>}
       </Box>
-      {actions && <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", minWidth: 0, maxWidth: "100%", width: { xs: "100%", md: "auto" }, justifyContent: { xs: "flex-start", md: "flex-end" }, flexShrink: { xs: 1, md: 0 }, "& > *": { minWidth: 0, maxWidth: "100%" } }}>{actions}</Box>}
+      {actions && <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", minWidth: 0, maxWidth: "100%", width: { xs: inlineMobileActions ? "auto" : "100%", md: "auto" }, justifyContent: { xs: inlineMobileActions ? "flex-end" : "flex-start", md: "flex-end" }, flexShrink: { xs: inlineMobileActions ? 0 : 1, md: 0 }, "& > *": { minWidth: 0, maxWidth: "100%" } }}>{actions}</Box>}
     </Box>,
     target,
   );
 }
 
-/** Shared date toolbar: the title row never competes with a native date input. */
+/** Compact mobile date control; desktop retains its existing date field and Today button. */
 export function HeaderDateControls({ label, value, today, onChange, max, desktopWidth = 190, desktopActions }: { label: string; value: string; today: string; onChange: (value: string) => void; max?: string; desktopWidth?: number; desktopActions?: ReactNode }) {
-  return <Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.75, md: 1 }, width: { xs: "100%", md: "auto" }, minWidth: 0 }}>
-    {desktopActions && <Box sx={{ display: { xs: "none", md: "flex" }, alignItems: "center", flexShrink: 0 }}>{desktopActions}</Box>}
+  const mobile = useMediaQuery(theme => theme.breakpoints.down("md"));
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const date = new Date(value + "T00:00:00Z");
+  const shortDate = Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" }).format(date);
+  const select = (next: string) => { onChange(next || today); setAnchor(null); };
+  if (mobile) return <>
+    <Button variant="outlined" color="inherit" aria-label={label + ": " + value} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} onClick={event => setAnchor(event.currentTarget)}
+      sx={{ minWidth: 0, minHeight: 44, px: 0.75, gap: 0.5, fontSize: 12, fontWeight: 650, whiteSpace: "nowrap", borderColor: "divider", borderRadius: 1, color: "text.primary" }}>
+      <CalendarMonthRoundedIcon sx={{ fontSize: 17, color: "text.secondary" }} />{shortDate}
+    </Button>
+    <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)}
+      anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}
+      PaperProps={{ sx: { p: 1.5, mt: 0.5, width: "min(280px, calc(100vw - 24px))", borderRadius: 1.5 } }}>
+      <Stack role="dialog" aria-label={label} spacing={1}>
+        <TextField type="date" size="small" fullWidth label={label} value={value} onChange={event => { if (event.target.value) select(event.target.value); }}
+          InputLabelProps={{ shrink: true }} inputProps={max ? { max } : undefined} sx={{ "& .MuiInputBase-root": { minHeight: 44 }, "& input": { minWidth: 0 } }} />
+        <Button variant="outlined" fullWidth onClick={() => select(today)} disabled={value === today} sx={{ minHeight: 44, borderRadius: 1 }}>Today</Button>
+      </Stack>
+    </Popover>
+  </>;
+  return <Box sx={{ display: "flex", alignItems: "center", gap: 1, width: "auto", minWidth: 0 }}>
+    {desktopActions && <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0 }}>{desktopActions}</Box>}
     <TextField type="date" size="small" label={label} value={value} onChange={event => onChange(event.target.value || today)} InputLabelProps={{ shrink: true }} inputProps={max ? { max } : undefined}
-      sx={{ flex: { xs: "1 1 0", md: "0 0 auto" }, width: { xs: 0, md: desktopWidth }, minWidth: 0, "& .MuiInputBase-root": { minHeight: { xs: 44, md: 40 }, minWidth: 0 }, "& input": { minWidth: 0, boxSizing: "border-box", fontSize: { xs: 14, md: 16 } } }} />
-    <Button size="small" onClick={() => onChange(today)} disabled={value === today} variant="outlined" sx={{ minHeight: { xs: 44, md: 36 }, flexShrink: 0, px: { xs: 1.25, md: 1 }, whiteSpace: "nowrap", borderRadius: 1 }}>Today</Button>
+      sx={{ flex: "0 0 auto", width: desktopWidth, minWidth: 0, "& .MuiInputBase-root": { minHeight: 40, minWidth: 0 }, "& input": { minWidth: 0, boxSizing: "border-box", fontSize: 16 } }} />
+    <Button size="small" onClick={() => onChange(today)} disabled={value === today} variant="outlined" sx={{ minHeight: 36, flexShrink: 0, px: 1, whiteSpace: "nowrap", borderRadius: 1 }}>Today</Button>
   </Box>;
 }
 
@@ -67,17 +90,50 @@ export function OperationsTable({ children, sx, ...props }: TableContainerProps)
   >{children}</TableContainer>;
 }
 
+const DirectoryMobileCardContext = createContext(false);
+
 export function DirectoryMobileCard({ children }: { children: ReactNode }) {
-  return <Card variant="outlined" sx={{ borderColor: "#e2e8f0", borderRadius: 1, bgcolor: "#fff", boxShadow: "none", overflow: "hidden" }}>
-    <CardContent sx={{ p: { xs: 0.75, sm: 2 }, "&:last-child": { pb: { xs: 0.75, sm: 2 } } }}>{children}</CardContent>
+  return <Card variant="outlined" sx={{ minWidth: 0, borderColor: "#e2e8f0", borderRadius: 1, bgcolor: "#fff", boxShadow: "none", overflow: "hidden" }}>
+    <CardContent sx={{ p: { xs: 1, sm: 1.25 }, "&:last-child": { pb: { xs: 1, sm: 1.25 } } }}>
+      <DirectoryMobileCardContext.Provider value={true}>{children}</DirectoryMobileCardContext.Provider>
+    </CardContent>
   </Card>;
 }
 
-export function DirectoryMobileField({ label, children }: { label: string; children: ReactNode }) {
-  return <Box sx={{ minWidth: 0, height: "100%", p: { xs: 0.75, sm: 1.15 }, border: "1px solid #edf1f5", borderRadius: 1, bgcolor: "#f8fafc" }}>
-    <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ display: "block", mb: 0.35, letterSpacing: ".025em" }}>{label}</Typography>
-    <Typography component="div" variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{children || "—"}</Typography>
+/** The detail trigger is a button, not a clickable card containing other buttons.
+ * Status chips, phone links and menus remain independent keyboard/touch targets.
+ */
+export function DirectoryMobileHeader({ name, subtitle, avatar = false, status, actions, onOpen }: { name: string; subtitle?: ReactNode; avatar?: boolean; status?: ReactNode; actions?: ReactNode; onOpen: () => void }) {
+  const initials = (name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("") || "?").toUpperCase();
+  return <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0 }}>
+    <ButtonBase onClick={onOpen} aria-label={"View details for " + name}
+      sx={{ flex: "1 1 0", minWidth: 0, minHeight: 44, borderRadius: 1, textAlign: "left", justifyContent: "flex-start", alignItems: "center", gap: 0.75, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 1 } }}>
+      {avatar && <Avatar aria-hidden="true" variant="rounded" sx={{ width: 34, height: 34, flexShrink: 0, bgcolor: "primary.light", color: "primary.main", fontSize: 12, fontWeight: 750, borderRadius: 1 }}>{initials}</Avatar>}
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography component="span" display="block" sx={{ fontSize: 14, lineHeight: 1.3, fontWeight: 750, overflowWrap: "anywhere" }}>{name}</Typography>
+        {subtitle != null && <Typography component="span" display="block" variant="caption" color="text.secondary" sx={{ lineHeight: 1.35, fontSize: 11, overflowWrap: "anywhere" }}>{subtitle}</Typography>}
+      </Box>
+      {status != null && <Box component="span" sx={{ maxWidth: "46%", minWidth: 0, flexShrink: 1, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", px: 0.75, py: 0.25, fontSize: 11, lineHeight: 1.2 } }}>{status}</Box>}
+      <ChevronRightRoundedIcon aria-hidden="true" sx={{ color: "text.secondary", fontSize: 19, flexShrink: 0 }} />
+    </ButtonBase>
+    {actions && <Box sx={{ flexShrink: 0, "& .MuiIconButton-root": { width: 40, height: 44 } }}>{actions}</Box>}
   </Box>;
+}
+
+export function DirectoryMobileField({ label, children }: { label: string; children: ReactNode }) {
+  const flat = useContext(DirectoryMobileCardContext);
+  return <Box sx={flat ? { minWidth: 0, height: "100%", "& .MuiButton-root": { maxWidth: "100%", minWidth: 0, justifyContent: "flex-start", overflowWrap: "anywhere", whiteSpace: "normal", minHeight: 36 } } : { minWidth: 0, height: "100%", p: { xs: 0.75, sm: 1.15 }, border: "1px solid #edf1f5", borderRadius: 1, bgcolor: "#f8fafc" }}>
+    <Typography variant="caption" color="text.secondary" fontWeight={flat ? 500 : 700} sx={{ display: "block", mb: flat ? 0.25 : 0.35, fontSize: flat ? 11 : undefined, letterSpacing: flat ? 0 : ".025em" }}>{label}</Typography>
+    <Typography component="div" variant="body2" fontWeight={600} sx={{ fontSize: flat ? 13 : undefined, overflowWrap: "anywhere" }}>{children || "—"}</Typography>
+  </Box>;
+}
+
+/** Existing full-screen mobile detail panels get an immediate, labelled back control. */
+export function DirectoryProfileTitle({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  return <DialogTitle><Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.5, md: 0 }, minWidth: 0 }}>
+    <IconButton aria-label="Back to records" onClick={onClose} sx={{ display: { xs: "inline-flex", md: "none" }, width: 44, height: 44, flexShrink: 0 }}><ArrowBackRoundedIcon /></IconButton>
+    <Box sx={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>{children}</Box>
+  </Box></DialogTitle>;
 }
 
 export function MetricCard({ label, value, detail, icon, tint = "#e9efff", accent = "#1557c0", tag, onClick, compact = false }: { label: string; value: string; detail?: string; icon: ReactNode; tint?: string; accent?: string; tag?: string; onClick?: () => void; compact?: boolean }) {

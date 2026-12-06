@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import { AxiosError } from "axios";
 import { fetchAttendance, fetchStaff, updateStaff, type AttendanceRecord, type CreateStaffPayload, type StaffRecord } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileField, DirectoryActions, DirectoryPhone, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryActions, DirectoryPhone, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { INDIAN_MOBILE_ERROR, normalizeIndianMobile } from "../utils/phone";
 import { AddressFields } from "../components/AddressFields";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
@@ -127,18 +127,15 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       {query.isLoading && <LinearProgress />}
       {isMobile ? <Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map((row) => <DirectoryMobileCard key={`${row.id}:${row.assignmentId}`}>
-          <Stack spacing={{xs:1,sm:1.5}}>
-            <Stack spacing={0.4}>
-              <Typography variant="subtitle1" fontWeight={750} sx={{ lineHeight: 1.25, overflowWrap: "anywhere" }}>{row.name}</Typography>
-              <Typography variant="caption" color="text.secondary">Staff ID · {row.id}</Typography>
-            </Stack>
-            <Grid container spacing={1}>
-              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Company">{displayCompanyName(row.companyName)}</DirectoryMobileField></Grid>
-              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Branch">{row.branch}</DirectoryMobileField></Grid>
-              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Mobile"><DirectoryPhone phone={row.phoneNumber} masked={row.phoneMasked} /></DirectoryMobileField></Grid>
-              <Grid size={{ xs: 6 }}><DirectoryMobileField label="Language">{row.language.toUpperCase()}</DirectoryMobileField></Grid>
+          <Stack spacing={0.75}>
+            <DirectoryMobileHeader name={row.name} subtitle={`Staff ID · ${row.id}`} avatar onOpen={() => setSelected(row)}
+              actions={<DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setSelected(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} />} />
+            <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", pt: 0.75 }}>
+              <Grid size={6}><DirectoryMobileField label="Company">{displayCompanyName(row.companyName)}</DirectoryMobileField></Grid>
+              <Grid size={6}><DirectoryMobileField label="Branch">{row.branch}</DirectoryMobileField></Grid>
+              <Grid size={6}><DirectoryMobileField label="Mobile"><DirectoryPhone phone={row.phoneNumber} masked={row.phoneMasked} /></DirectoryMobileField></Grid>
+              <Grid size={6}><DirectoryMobileField label="Language">{row.language.toUpperCase()}</DirectoryMobileField></Grid>
             </Grid>
-            <Stack direction="row" justifyContent="flex-end"><DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setSelected(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} /></Stack>
           </Stack>
         </DirectoryMobileCard>)}
         {query.isSuccess && filtered.length === 0 && <Typography color="text.secondary" align="center" sx={{ py: 5 }}>No care givers match these filters.</Typography>}
@@ -173,7 +170,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={closeEditDialog} disabled={updateMutation.isPending}>Cancel</Button><Button variant="contained" onClick={saveStaff} disabled={updateMutation.isPending || !staffForm.id.trim() || !staffForm.name.trim() || !staffForm.phoneNumber.trim() || !staffForm.address.trim()}>Update staff</Button></DialogActions>
     </Dialog>
-    <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>{selected && <><DialogTitle>Caregiver profile · {selected.name}</DialogTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
+    <Dialog open={Boolean(selected)} onClose={() => setSelected(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>{selected && <><DirectoryProfileTitle onClose={() => setSelected(null)}>Caregiver profile · {selected.name}</DirectoryProfileTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
       <Grid container spacing={{xs:1,sm:1.5}}>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Staff ID</Typography><Typography>{selected.id}</Typography></Grid>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Mobile number</Typography><Typography><DirectoryPhone phone={selected.phoneNumber} masked={selected.phoneMasked} /></Typography></Grid>

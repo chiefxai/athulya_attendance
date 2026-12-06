@@ -145,7 +145,7 @@ function App() {
           <Route path="/assignments/new" element={<Navigate to="/attendance" replace />} />
           <Route path="/settings" element={user.role === "admin" ? <Navigate to="/settings/calling" replace /> : <Navigate to="/" replace />} />
           <Route path="/settings/calling" element={user.role === "admin" ? <SettingsPage section="calling" /> : <Navigate to="/" replace />} />
-          <Route path="/settings/api" element={user.role === "admin" ? <SettingsPage section="api" /> : <Navigate to="/" replace />} />
+          <Route path="/settings/api" element={<Navigate to={user.role === "admin" ? "/settings/calling" : "/"} replace />} />
           <Route path="/settings/athulya" element={user.role === "admin" ? <SettingsPage section="athulya" /> : <Navigate to="/" replace />} />
           <Route path="/api-access" element={<Navigate to="/" replace />} />
           <Route path="*" element={<OverviewPage key={user.id+":"+user.role} isAdmin={user.role === "admin"} userId={user.id} />} />

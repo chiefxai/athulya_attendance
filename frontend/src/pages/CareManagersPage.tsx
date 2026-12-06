@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Card, CardContent, Chip, CircularProgress, FormControl, Grid, InputLabel, MenuItem, Select, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import { AxiosError } from "axios";
 import { fetchCareManagers, provisionCareManagerAccount, resetCareManagerPassword, setCareManagerActive, type CareManager } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileField, DirectoryActions, DirectoryPhone, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, OperationsTable, SearchFilterBar, operationsListCardSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryActions, DirectoryPhone, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, OperationsTable, SearchFilterBar, operationsListCardSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { formatAppDate, formatAppDateTime } from "../utils/dateTime";
 
 type ManagerSortKey = "name" | "phone" | "status" | "lastLogin";
@@ -121,11 +121,17 @@ export function CareManagersPage() {
         {query.isLoading ? <Stack alignItems="center" sx={{ py: 5 }}><CircularProgress /></Stack> : isMobile ? <Stack spacing={1} sx={operationsListMobileSx}>
           {pageManagers.map((manager) => {
             const active = manager.active && manager.accountActive === true;
-            return <DirectoryMobileCard key={manager.id}><Stack spacing={{xs:1,sm:1.5}}>
-              <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}><Stack spacing={.4}><Typography variant="subtitle1" fontWeight={750}>{managerName(manager)}</Typography><Typography variant="caption" color="text.secondary">Athulya ID · {manager.athulyaCareManagerId}</Typography></Stack><Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} /></Stack>
-              <Grid container spacing={1}><Grid size={{ xs: 6 }}><DirectoryMobileField label="Phone"><DirectoryPhone phone={manager.phone} /></DirectoryMobileField></Grid><Grid size={{ xs: 6 }}><DirectoryMobileField label="Last login">{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</DirectoryMobileField></Grid></Grid>
-              <Stack direction="row" justifyContent="flex-end"><DirectoryActions name={managerName(manager)} actions={actionsFor(manager)} /></Stack>
-            </Stack></DirectoryMobileCard>;
+            return <DirectoryMobileCard key={manager.id}>
+              <Stack spacing={0.75}>
+                <DirectoryMobileHeader name={managerName(manager)} subtitle={`Athulya ID · ${manager.athulyaCareManagerId}`} avatar
+                  status={<Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} />}
+                  onOpen={() => setProfileId(manager.id)} actions={<DirectoryActions name={managerName(manager)} actions={actionsFor(manager)} />} />
+                <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", pt: 0.75 }}>
+                  <Grid size={6}><DirectoryMobileField label="Phone"><DirectoryPhone phone={manager.phone} /></DirectoryMobileField></Grid>
+                  <Grid size={6}><DirectoryMobileField label="Last login">{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</DirectoryMobileField></Grid>
+                </Grid>
+              </Stack>
+            </DirectoryMobileCard>;
           })}
           {query.isSuccess && filteredManagers.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>{managers.length === 0 ? "No Care Manager IDs have been imported yet. Sync Athulya schedules to load them." : "No Care Managers match your search or filters."}</Typography>}
         </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}><Table size="small" stickyHeader aria-label="Care manager accounts" sx={{ minWidth: 680 }}>
@@ -143,7 +149,7 @@ export function CareManagersPage() {
     </Card>
 
     <Dialog open={Boolean(profile)} onClose={() => setProfileId(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>
-      {profile && <><DialogTitle>Care manager profile · {managerName(profile)}</DialogTitle><DialogContent dividers>
+      {profile && <><DirectoryProfileTitle onClose={() => setProfileId(null)}>Care manager profile · {managerName(profile)}</DirectoryProfileTitle><DialogContent dividers>
         <Grid container spacing={{xs:1,sm:2}} sx={{ pt: 1 }}>
           <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Athulya ID">{profile.athulyaCareManagerId}</DirectoryMobileField></Grid>
           <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Mobile number"><DirectoryPhone phone={profile.phone} /></DirectoryMobileField></Grid>
