@@ -233,3 +233,30 @@ test("Athulya partial stages are independent and timing correction preserves con
     assert.ok(attempt?.id);
   }
 });
+
+test("single caregiver mixed fallback stores original nulls and permits both resolved stages",{skip:!url},async(t)=>{
+  assert.equal(new URL(url).pathname,"/attendance_dispatch_test");
+  const pool=new Pool({connectionString:url,max:4});t.after(()=>pool.end());
+  const repository=new PostgresRepository(pool);
+  const {sourceRecords,resolveCaregiverTiming}=require("../src/infrastructure/integrations/athulya-platform");
+  const org="athulya-single-stage-fallback",date="2030-01-02";
+  for(const missing of ["check_in","check_out"]){
+    const scheduleId=randomUUID(),schedulePk=randomUUID();
+    const caregiver={caregiver_schedule_id:456,caregiver_id:"c1",caregiver_name:"Synthetic caregiver",caregiver_phone:"+916000000001",status:"Pending",sc_start_time:missing==="check_in"?null:"09:00:00",sc_end_time:missing==="check_out"?null:"19:00:00"};
+    const [item]=sourceRecords([{schedule_id:scheduleId,schedule_pk:schedulePk,schedule_date:date,start_time:"08:00:00",end_time:"20:00:00",schedule_status:"Pending",patient_id:"p",client_name:"Synthetic",caregiver_schedule_count:1,caregiver_schedules:[caregiver]}]);
+    await repository.upsertAthulyaSchedules(org,[item]);
+    const timing=resolveCaregiverTiming(item,item.caregivers[0]);
+    assert.equal(timing.source,"mixed");
+    const stored=(await pool.query(`SELECT c.* FROM athulya_schedule_caregivers c JOIN athulya_schedules s ON s.id=c.schedule_id WHERE s.organization_id=$1 AND s.athulya_schedule_id=$2`,[org,scheduleId])).rows[0];
+    assert.equal(stored.timing_source,"mixed");
+    assert.equal(stored.raw_start_time,caregiver.sc_start_time);
+    assert.equal(stored.raw_end_time,caregiver.sc_end_time);
+    assert.ok(stored.effective_start_at && stored.effective_end_at);
+    const {session}=await repository.createAthulyaAttendanceSession({organizationId:org,scheduleId,schedulePk,caregiverId:"c1",staff:{id:"c1",name:"Synthetic caregiver",phoneNumber:"+916000000001"},patient:{id:"p",name:"Synthetic"},fromNumber:"+918000000001",language:"en",scheduledStartAt:timing.scheduledStartAt,scheduledEndAt:timing.scheduledEndAt,sourceStatus:"pending",metadata:{athulyaScheduleDate:date}});
+    assert.equal(session.checkInTask.status,"scheduled");
+    assert.equal(session.checkOutTask.status,"scheduled");
+    const row=(await pool.query("SELECT * FROM attendance_sessions WHERE id=$1",[session.id])).rows[0];
+    assert.equal(await repository.athulyaSessionTimingCurrent(row,pool,"check_in"),true);
+    assert.equal(await repository.athulyaSessionTimingCurrent(row,pool,"check_out"),true);
+  }
+});
