@@ -307,6 +307,15 @@ export async function retryAttendanceTasksNow(taskIds: string[]) {
   return { enqueued };
 }
 
+export async function retryUnqueuedAthulyaCall(source: {scheduleId:string;caregiverId:string;stage:"check_in"|"check_out";scheduledAt:string}) {
+  try {
+    const response=await api.post<{enqueued:Array<{taskId:string;stage:string;attemptId:string;jobId:string|null}>}>("/attendance-tasks/retry",{source,confirmedSource:true});
+    return response.data;
+  } catch(error) {
+    throw new Error(axios.isAxiosError(error)?error.response?.data?.error||error.message:error instanceof Error?error.message:"Could not queue this call.");
+  }
+}
+
 export async function fetchAthulyaSchedules(params: { fromDate?: string; toDate?: string; limit?: number; offset?: number } = {}) {
   const response = await api.get<AthulyaSchedule[]>("/integrations/athulya/schedules", { params });
   return response.data;

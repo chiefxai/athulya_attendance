@@ -90,3 +90,25 @@ test("task retry rejects future tasks and future callbacks", async () => {
   const [notYet] = await futureCallback.inspectAttendanceTaskRetries("org-1", ["task-1"]);
   assert.equal(notYet.reason, "retry_scheduled_in_future");
 });
+
+test("an existing due not-queued task with no attempts can be retried",async()=>{
+ const [result]=await makeRepository({task:{status:"scheduled"}}).inspectAttendanceTaskRetries("org-1",["task-1"]);
+ assert.equal(result.eligible,true);assert.equal(result.nextAttemptNumber,1);
+});
+test("retry preserves stage generation and rejects an active manager call or ambiguous timeout",async()=>{
+ const task={status:"scheduled",dispatch_generation:3};
+ const [allowed]=await makeRepository({task}).inspectAttendanceTaskRetries("org-1",["task-1"]);
+ assert.equal(allowed.dispatchGeneration,3);
+ for(const status of ["ringing","timeout_unknown"]){
+   const [blocked]=await makeRepository({task,attempts:[{attempt_number:1,status,call_target_role:"care_manager"}]}).inspectAttendanceTaskRetries("org-1",["task-1"]);
+   assert.equal(blocked.eligible,false);assert.equal(blocked.reason,"retry_already_pending");
+ }
+});
+test("retry rejects removed source and unassigned stages",async()=>{
+ const repository=makeRepository({task:{status:"scheduled",assignment_metadata:{source:"athulya_schedule_sync"}}});
+ repository.athulyaSessionTimingCurrent=async()=>false;
+ const [removed]=await repository.inspectAttendanceTaskRetries("org-1",["task-1"]);
+ assert.equal(removed.reason,"source_not_retryable");
+ const [unassigned]=await makeRepository({task:{status:"not_assigned",scheduled_at:null}}).inspectAttendanceTaskRetries("org-1",["task-1"]);
+ assert.equal(unassigned.eligible,false);
+});

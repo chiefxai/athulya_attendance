@@ -6,7 +6,7 @@ import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, DialogActions, DialogContent, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
-import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
+import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, retryUnqueuedAthulyaCall, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
 import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 
@@ -93,6 +93,7 @@ type Row = {
   stage: "Check-in" | "Check-out";
   stageKey: "check_in" | "check_out";
   dutyTime: string;
+  scheduledAt: string;
   queueStatus: string;
   callTime: string;
   attemptNumber: number | null;
@@ -101,14 +102,20 @@ type Row = {
 
 function canRetryCall(row: Row) {
   const item = row.systemItem;
-  if (!item?.taskId || item.sessionStatus === "cancelled" || item.queueJobStatus || item.activeCallStatus || ["completed", "cancelled", "cancelled in Athulya", "completed in Athulya", "call skipped", "verification stopped"].includes(row.queueStatus)) return false;
-  const scheduledAt = new Date(item.scheduledAt).getTime();
-  if (!Number.isFinite(scheduledAt) || scheduledAt >= Date.now()) return false;
+  if(!["not queued","needs attention"].includes(row.queueStatus)) return false;
+  const sourceStatus=String(row.schedule.status||"").trim().toLowerCase().replace(/[\\s-]+/g,"_");
+  const caregiver=row.schedule.caregivers.find(c=>c.id===row.caregiverId);
+  if(!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(sourceStatus)
+    || !caregiver || ["completed","complete","cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())) return false;
+  const scheduledAt = Date.parse(row.scheduledAt);
+  if (!Number.isFinite(scheduledAt) || scheduledAt > Date.now()) return false;
+  if(!item?.taskId) return row.queueStatus==="not queued" && row.dutyDate===todayInIndia() && Boolean(row.schedule.id && row.caregiverId);
+  if(item.sessionStatus === "cancelled" || item.sessionStatus==="completed" || item.queueJobStatus || item.activeCallStatus) return false;
   if (item.nextCallAt && new Date(item.nextCallAt).getTime() > Date.now()) return false;
   const latest = String(item.latestAttemptStatus || "").toLowerCase().replaceAll(/[\s_-]/g, "");
   if (["scheduled", "placing", "starting", "calling", "ringing", "answered", "inprogress", "timeoutunknown"].includes(latest)) return false;
   const taskStatus = String(item.taskStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
-  if (["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in progress"].includes(taskStatus)) return false;
+  if (["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in progress", "not assigned"].includes(taskStatus)) return false;
   return true;
 }
 
@@ -126,7 +133,9 @@ export function ScheduledCallsPage() {
   const [search, setSearch] = useState("");
   const notify = useToast();
   const retryMutation = useMutation({
-    mutationFn: (taskIds: string[]) => retryAttendanceTasksNow(taskIds),
+    mutationFn: (row: Row) => row.systemItem?.taskId
+      ? retryAttendanceTasksNow([row.systemItem.taskId])
+      : retryUnqueuedAthulyaCall({scheduleId:row.schedule.id,caregiverId:row.caregiverId,stage:row.stageKey,scheduledAt:row.scheduledAt}),
     onSuccess: async (result) => {
       notify({ severity: "success", text: `${result.enqueued.length} call${result.enqueued.length === 1 ? "" : "s"} queued to start as soon as a call slot is available.` });
       await Promise.all([
@@ -170,7 +179,7 @@ export function ScheduledCallsPage() {
         : "Not scheduled";
       const attemptNumber = item?.sessionStatus === "cancelled" ? item.latestAttemptNumber : item?.activeAttemptNumber || item?.queuedAttemptNumber || item?.latestAttemptNumber || null;
       result.push({ key, schedule, caregiverId, caregiverName, stage: stageKey === "check_in" ? "Check-in" : "Check-out", stageKey,
-        dutyDate, dutyTime: timeLabel(instant.toISOString()), queueStatus: actualQueueStatus, callTime, attemptNumber, systemItem: item });
+        dutyDate, dutyTime: timeLabel(instant.toISOString()), scheduledAt:instant.toISOString(), queueStatus: actualQueueStatus, callTime, attemptNumber, systemItem: item });
     };
     for (const schedule of schedules) {
       for (const caregiver of schedule.caregivers) {
@@ -232,14 +241,17 @@ export function ScheduledCallsPage() {
   const pageRows = filtered.slice(safePage * rowsPerPage, (safePage + 1) * rowsPerPage);
   const dateText = dateLabel(selectedDate);
   const selectDate = (value: string) => { setSelectedDate(value); setPage(0); setSelectedRowKey(null); };
-  const actionMenu = (row: Row) => <DirectoryActions name={row.caregiverName + " " + row.stage} actions={[
-    { label: "View details", onClick: () => { setSelectedRowKey(row.key); setDetailsTab(0); } },
-    ...(systemCallsQuery.isSuccess && canRetryCall(row) ? [{ label: "Retry now", disabled: retryMutation.isPending, onClick: () => {
-      if (window.confirm("Retry this " + row.stage.toLowerCase() + " call for " + row.caregiverName + " now?")) {
-        retryMutation.mutate([row.systemItem!.taskId]);
-      }
-    } }] : []),
-  ]} />;
+  const retryAvailable=(row:Row)=>schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !schedulesQuery.isFetching && canRetryCall(row);
+  const requestRetry=(row:Row)=>{
+    if(retryMutation.isPending||!retryAvailable(row)) return;
+    if(window.confirm("Retry this "+row.stage.toLowerCase()+" call for "+row.caregiverName+" now?")) retryMutation.mutate(row);
+  };
+  const actionMenu = (row: Row) => <Stack direction="row" alignItems="center" spacing={0.5}>
+    {retryAvailable(row) && <Button size="small" variant="outlined" disabled={retryMutation.isPending} onClick={()=>requestRetry(row)}>Retry</Button>}
+    <DirectoryActions name={row.caregiverName + " " + row.stage} actions={[
+      { label: "View details", onClick: () => { setSelectedRowKey(row.key); setDetailsTab(0); } },
+    ]} />
+  </Stack>;
   const patientCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk || "—"}</Typography></>;
   const caregiverCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.caregiverName}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.caregiverId ? "Staff ID · " + row.caregiverId : "—"}</Typography></>;
   const dutyCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.dutyTime}</Typography><Typography variant="caption" color="text.secondary" display="block">{dutyDateLabel(row.dutyDate)}</Typography></>;
