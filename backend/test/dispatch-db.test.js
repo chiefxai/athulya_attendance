@@ -358,3 +358,29 @@ test("complete source snapshot retires absent same-day duties, preserves history
  assert.equal((await repository.listAthulyaSchedules(org,{fromDate:date,toDate:date})).length,0);
  assert.equal((await repository.listAthulyaSchedules(org,{fromDate:"2030-01-03",toDate:"2030-01-03"})).length,1);
 });
+
+test("native source cancellation invalidates both queued and capacity-parked jobs",{skip:!url},async(t)=>{
+ assert.equal(new URL(url).pathname,"/attendance_dispatch_test");
+ const pool=new Pool({connectionString:url,max:4});t.after(()=>pool.end());
+ const repository=new PostgresRepository(pool),queue=new PostgresJobQueue(pool);
+ queue.nativePublisher={flush:async()=>({})};
+ const session=await repository.createAttendanceSession({organizationId:"qa-native-source-"+randomUUID(),assignmentId:randomUUID(),callProvider:"sarvam",language:"en",employee:{name:"Synthetic",phoneNumber:"+916000000001"},patient:{name:"Synthetic"},fromNumber:"+918000000001",scheduledStartAt:new Date(Date.now()+3600000),scheduledEndAt:new Date(Date.now()+7200000)});
+ const jobs=[];
+ for(const stage of ["check_in","check_out"]){
+   const job=await queue.enqueue("place_call",{sessionId:session.id,stage,attemptNumber:1},{idempotencyKey:randomUUID(),runAt:new Date(Date.now()+3600000)});
+   const {generation}=(await pool.query("SELECT generation FROM attendance_native_task_outbox WHERE job_id=$1",[job.id])).rows[0];
+   jobs.push({id:job.id,generation});
+ }
+ await queue.transaction(client=>client.query("UPDATE attendance_jobs SET native_wait_provider='synthetic-parked' WHERE id=$1",[jobs[1].id]));
+ const previous=process.env.NATIVE_TASKS_ENABLED;
+ try{
+   process.env.NATIVE_TASKS_ENABLED="true";
+   await queue.transaction(client=>repository.stopAthulyaPendingJobs([session.id],client));
+ }finally{if(previous===undefined)delete process.env.NATIVE_TASKS_ENABLED;else process.env.NATIVE_TASKS_ENABLED=previous;}
+ for(const job of jobs){
+   assert.equal(await queue.nativeDeliveryState(job.id,job.generation),null);
+   const row=(await pool.query("SELECT status,dispatch_state,native_wait_provider FROM attendance_jobs WHERE id=$1",[job.id])).rows[0];
+   assert.deepEqual(row,{status:"done",dispatch_state:"cancelled",native_wait_provider:null});
+   assert.equal(await queue.claim("obsolete",{jobId:job.id,generation:job.generation}),null);
+ }
+});
