@@ -1,12 +1,13 @@
+import { ResizableDetailsDialog } from "./ResizableDetailsDialog";
 import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget , dashboardSectionSpacing } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
 import {useMemo,useState} from "react";
 import {useQuery} from "@tanstack/react-query";
-import {Alert,Box,Button,Dialog,DialogActions,DialogContent,DialogTitle,LinearProgress,Stack,Table,TableBody,TableCell,TableHead,TablePagination,TableRow,Typography} from "@mui/material";
+import { Alert, Box, Button, DialogActions, DialogContent, DialogTitle, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
 import {fetchPerformanceAnalytics} from "../api/client";
 import type {buildAttendanceDashboard} from "../utils/dashboardAttendance";
 import {buildPerformanceGroups,type PerformanceGroup} from "../utils/dashboardPerformance";
-import {OperationsTable,directoryProfileDialogSx,directoryProfilePaperSx} from "./OperationsUI";
+import { OperationsTable } from "./OperationsUI";
 type Model=ReturnType<typeof buildAttendanceDashboard>;
 type Duty=Model["selected"][number];
 const rate=(confirmed:number,total:number)=>total?Math.round(1000*confirmed/total)/10+"%":"—";
@@ -45,9 +46,9 @@ export function PerformanceAnalyticsDashboard({date,isToday,model,ready,onOpenDu
     <Typography variant="caption" color="text.secondary" display="block" sx={{mt:1}}>Configured language is not detected conversation language. Pending/other attempts are included in the denominator.</Typography>
    </SectionCard></DashboardWidget>}
   </DashboardWidgetGrid>
-  <Dialog open={Boolean(groupView)} onClose={()=>setGroupView(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
+  <ResizableDetailsDialog open={Boolean(groupView)} onClose={()=>setGroupView(null)}>
    <DialogTitle>{groupView==="branch"?"Branch attendance":"Care manager performance"}<Typography variant="caption" display="block">{date} · IST</Typography></DialogTitle>
    <DialogContent dividers><GroupTable groups={all.slice(safePage*limit,(safePage+1)*limit)} onOpen={openDuty}/><TablePagination component="div" count={all.length} page={safePage} onPageChange={(_,v)=>setPage(v)} rowsPerPage={limit} onRowsPerPageChange={event=>{setLimit(Number(event.target.value));setPage(0);}} rowsPerPageOptions={[10,25,50]}/></DialogContent><DialogActions><Button onClick={()=>setGroupView(null)}>Close</Button></DialogActions>
-  </Dialog>
+  </ResizableDetailsDialog>
  </Stack>;
 }

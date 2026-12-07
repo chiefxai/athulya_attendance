@@ -1,3 +1,5 @@
+import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
+import { useToast } from "../components/ToastProvider";
 import { useEffect, useState, type FormEvent } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
@@ -5,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Card, CardContent, Chip, CircularProgress, FormControl, Grid, InputLabel, MenuItem, Select, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import { AxiosError } from "axios";
 import { fetchCareManagers, provisionCareManagerAccount, resetCareManagerPassword, setCareManagerActive, type CareManager } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryActions, DirectoryPhone, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, OperationsTable, SearchFilterBar, operationsListCardSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryActions, DirectoryPhone, PageHeader, OperationsTable, SearchFilterBar, operationsListCardSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { formatAppDate, formatAppDateTime } from "../utils/dateTime";
 
 type ManagerSortKey = "name" | "phone" | "status" | "lastLogin";
@@ -59,14 +61,17 @@ export function CareManagersPage() {
   });
   useEffect(() => setPage(0), [managers.length, sortBy, search, statusFilter]);
   const pageManagers = sortedManagers.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
+  const notify = useToast();
   const toggle = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) => setCareManagerActive(id, active),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["care-managers"] }),
+    onSuccess: () => { void client.invalidateQueries({ queryKey: ["care-managers"] }); notify({ severity: "success", text: "Care Manager account updated." }); },
+    onError: error => notify({ severity: "error", text: "Could not update account: " + errorMessage(error) }),
   });
   const reset = useMutation({
     mutationFn: ({ id, password }: { id: string; password: string }) => resetCareManagerPassword(id, password),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["care-managers"] });
+      notify({ severity: "success", text: "Password reset. The Care Manager must choose a new password at their next sign-in." });
       setPasswordTarget(null);
       setNewPassword("");
       setError("");
@@ -76,6 +81,7 @@ export function CareManagersPage() {
     mutationFn: ({ id, password }: { id: string; password: string }) => provisionCareManagerAccount(id, password),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["care-managers"] });
+      notify({ severity: "success", text: "Account provided. The Care Manager can sign in with their registered phone number and must change the temporary password." });
       setAccountTarget(null);
       setAccountPassword("");
       setError("");
@@ -103,10 +109,6 @@ export function CareManagersPage() {
   return <Stack spacing={{xs:1,md:1.75}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:320}, pb:0 }}>
     <PageHeader eyebrow="ORGANIZATION / CARE MANAGERS" title="Care Managers" description="Manage care manager accounts, integration identifiers, and access status." />
     {query.isError && <Alert severity="error">Could not load Care Managers: {errorMessage(query.error)}</Alert>}
-    {toggle.isError && <Alert severity="error">Could not update account: {errorMessage(toggle.error)}</Alert>}
-    {reset.isSuccess && <Alert severity="success">Password reset. The Care Manager must choose a new password at their next sign-in.</Alert>}
-    {provision.isSuccess && <Alert severity="success">Account provided. The Care Manager can sign in with their registered phone number and must change the temporary password.</Alert>}
-    {provision.isError && <Alert severity="error">Could not provide account: {errorMessage(provision.error)}</Alert>}
     <Card sx={operationsListCardSx}>
       <CardContent sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: { xs: "visible", md: "hidden" }, p: 0 }}>
         <SearchFilterBar stickyOnMobile
@@ -149,7 +151,7 @@ export function CareManagersPage() {
       </CardContent>
     </Card>
 
-    <Dialog open={Boolean(profile)} onClose={() => setProfileId(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>
+    <ResizableDetailsDialog open={Boolean(profile)} onClose={() => setProfileId(null)}>
       {profile && <><DirectoryProfileTitle onClose={() => setProfileId(null)}>Care manager profile · {managerName(profile)}</DirectoryProfileTitle><DialogContent dividers>
         <Grid container spacing={{xs:1,sm:2}} sx={{ pt: 1 }}>
           <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Athulya ID">{profile.athulyaCareManagerId}</DirectoryMobileField></Grid>
@@ -160,7 +162,7 @@ export function CareManagersPage() {
           <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Last login">{profile.lastLogin ? formatAppDateTime(profile.lastLogin) : "Never"}</DirectoryMobileField></Grid>
         </Grid>
       </DialogContent><DialogActions><Button onClick={() => setProfileId(null)}>Close profile</Button></DialogActions></>}
-    </Dialog>
+    </ResizableDetailsDialog>
     <Dialog open={Boolean(accountTarget)} onClose={() => setAccountTarget(null)} fullWidth maxWidth="xs"><DialogTitle>Provide Care Manager account</DialogTitle><Stack component="form" onSubmit={submitAccount}><DialogContent><Stack spacing={{xs:1,sm:2}}><Typography variant="body2" color="text.secondary">Sign-in will use {accountTarget?.phone || "the registered phone number"}. The account starts inactive until you activate it. The Care Manager must change this temporary password after signing in.</Typography><TextField required type="password" label="Temporary password" helperText="At least 12 characters" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} />{error && <Alert severity="error">{error}</Alert>}</Stack></DialogContent><DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setAccountTarget(null)}>Cancel</Button><Button type="submit" variant="contained" disabled={provision.isPending}>{provision.isPending ? "Providing…" : "Provide account"}</Button></DialogActions></Stack></Dialog>
     <Dialog open={Boolean(passwordTarget)} onClose={() => setPasswordTarget(null)} fullWidth maxWidth="xs"><DialogTitle>Reset password</DialogTitle><Stack component="form" onSubmit={submitPassword}><DialogContent><Stack spacing={{xs:1,sm:2}}><Typography variant="body2" color="text.secondary">Set a new temporary password for {passwordTarget?.name}. They must change it after signing in. Their current sessions will be signed out.</Typography><TextField required type="password" label="Temporary password" helperText="At least 12 characters" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />{error && <Alert severity="error">{error}</Alert>}</Stack></DialogContent><DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setPasswordTarget(null)}>Cancel</Button><Button type="submit" variant="contained" disabled={reset.isPending}>{reset.isPending ? "Saving…" : "Reset password"}</Button></DialogActions></Stack></Dialog>
   </Stack>;

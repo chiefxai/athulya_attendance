@@ -1,11 +1,12 @@
+import { ResizableDetailsDialog } from "./ResizableDetailsDialog";
 import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget , dashboardSectionSpacing } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {Link as RouterLink} from "react-router-dom";
-import {Alert,Box,Button,Dialog,DialogActions,DialogContent,DialogTitle,LinearProgress,Stack,Table,TableBody,TableCell,TableHead,TablePagination,TableRow,Typography} from "@mui/material";
+import { Alert, Box, Button, DialogActions, DialogContent, DialogTitle, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
 import {fetchIntegrationMonitorLive,fetchIntegrationDelivery,fetchIntegrationDeliveryRecords,type IntegrationDeliveryStatus} from "../api/client";
-import {StatusChip,OperationsTable,directoryProfileDialogSx,directoryProfilePaperSx} from "./OperationsUI";
+import { StatusChip, OperationsTable } from "./OperationsUI";
 import {formatAppDateTime} from "../utils/dateTime";
 const statusRows=[{key:"synced",label:"Delivered",color:"#19866a"},{key:"pending",label:"Pending",color:"#758194"},{key:"processing",label:"Processing",color:"#356bd1"},{key:"retry_scheduled",label:"Retry scheduled",color:"#b8751a"},{key:"failed",label:"Failed",color:"#c44747"},{key:"awaiting_api_specification",label:"Awaiting API specification",color:"#758194"}] as const;
 const stamp=(value:string|null|undefined)=>value?formatAppDateTime(value,{day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true}).replace(/\b(am|pm)\b/gi,m=>m.toUpperCase()):"Not recorded";
@@ -15,7 +16,7 @@ function Line({label,value}:{label:string;value:string|number}) {
 export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:string;isToday:boolean;preferences:DashboardPreferences}) {
  const live=useQuery({queryKey:["dashboard-integration-live"],queryFn:fetchIntegrationMonitorLive,staleTime:25_000,refetchInterval:30_000});
  const needsDelivery=widgetVisible(preferences,"attendance-delivery");
- const delivery=useQuery({queryKey:["dashboard-integration-delivery",date],queryFn:()=>fetchIntegrationDelivery(date),enabled:needsDelivery,staleTime:25_000,refetchInterval:needsDelivery&&isToday?30_000:false,refetchOnWindowFocus:true});
+ const delivery=useQuery({queryKey:["dashboard-integration-delivery",date],queryFn:()=>fetchIntegrationDelivery(date),enabled:needsDelivery,staleTime:25_000,refetchInterval:needsDelivery?(isToday?30_000:60_000):false});
  const [selection,setSelection]=useState<{date:string;status:IntegrationDeliveryStatus|"all";title:string}|null>(null);
  const [history,setHistory]=useState(false);
  const [page,setPage]=useState(0),[limit,setLimit]=useState(25);
@@ -62,16 +63,16 @@ export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:
     </Stack>
    </SectionCard></DashboardWidget>}
   </DashboardWidgetGrid>
-  <Dialog open={history} onClose={()=>setHistory(false)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
+  <ResizableDetailsDialog open={history} onClose={()=>setHistory(false)}>
    <DialogTitle>Recent synchronization runs</DialogTitle><DialogContent dividers><Stack spacing={{xs:1,sm:1.5}}>{data?.syncRuns.map(run=><Box key={run.id} sx={{border:"1px solid",borderColor:"divider",borderRadius:1.5,p:1.5}}><Stack direction="row" justifyContent="space-between" spacing={1}><Typography variant="body2" fontWeight={700}>{stamp(run.startedAt)}</Typography><StatusChip status={run.status}/></Stack><Line label="Source / scope" value={(run.syncSource||"Unknown")+" / "+(run.syncScope||"Unknown")}/><Line label="Received / upserted" value={run.recordsReceived+" / "+run.recordsUpserted}/><Line label="Completed" value={stamp(run.completedAt)}/></Box>)}{!data?.syncRuns.length&&<Typography color="text.secondary">No sync runs recorded.</Typography>}</Stack></DialogContent><DialogActions><Button onClick={()=>setHistory(false)}>Close</Button><Button component={RouterLink} to="/settings/athulya">Open integration settings</Button></DialogActions>
-  </Dialog>
-  <Dialog open={Boolean(selection)} onClose={()=>setSelection(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
+  </ResizableDetailsDialog>
+  <ResizableDetailsDialog open={Boolean(selection)} onClose={()=>setSelection(null)}>
    <DialogTitle>{selection?.title}<Typography variant="caption" display="block" color="text.secondary">{selection?.date} · IST</Typography></DialogTitle>
    <DialogContent dividers sx={{display:"flex",flexDirection:"column",minHeight:0}}>
     {records.isFetching&&<LinearProgress/>}{records.isError&&<Alert severity="error">Unable to load delivery records.</Alert>}
     <OperationsTable sx={{flex:1,minHeight:0,overflow:"auto"}}><Table stickyHeader size="small" sx={{minWidth:650}}><TableHead><TableRow>{["Patient / Schedule","Stage / event time","Delivery","Attempts","HTTP / next retry"].map(label=><TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>{records.data?.items.map(row=><TableRow key={row.id}><TableCell><Typography variant="body2" fontWeight={650}>{row.patientName||"—"}</Typography><Typography variant="caption" display="block">{row.scheduleId||"—"} · {row.caregiverId||"—"}</Typography></TableCell><TableCell>{row.eventType==="check_in"?"Check-in":"Check-out"}<Typography variant="caption" display="block">{stamp(row.eventAt)}</Typography></TableCell><TableCell><StatusChip status={row.status}/></TableCell><TableCell>{row.attemptCount}</TableCell><TableCell>{row.responseCode??"—"}<Typography variant="caption" display="block">{row.nextAttemptAt?stamp(row.nextAttemptAt):"No retry recorded"}</Typography></TableCell></TableRow>)}{records.isSuccess&&!records.data.items.length&&<TableRow><TableCell colSpan={5} align="center">No matching delivery records</TableCell></TableRow>}</TableBody></Table></OperationsTable>
     <TablePagination component="div" count={records.data?.total??-1} page={page} onPageChange={(_,value)=>setPage(value)} rowsPerPage={limit} onRowsPerPageChange={event=>{setLimit(Number(event.target.value));setPage(0);}} rowsPerPageOptions={[10,25,50,100]}/>
    </DialogContent><DialogActions><Button onClick={()=>setSelection(null)}>Close</Button></DialogActions>
-  </Dialog>
+  </ResizableDetailsDialog>
  </Stack>;
 }

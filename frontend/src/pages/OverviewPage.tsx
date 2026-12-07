@@ -1,8 +1,9 @@
+import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
 import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget, dashboardKpiSx, dashboardSectionSpacing } from "../components/DashboardUI";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
-import { Alert, Box, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip, LinearProgress, Stack, TablePagination, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip, LinearProgress, Stack, TablePagination, Typography } from "@mui/material";
 import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
 import { DashboardReportDialog } from "../components/DashboardReportDialog";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
@@ -19,7 +20,7 @@ import { PerformanceAnalyticsDashboard } from "../components/PerformanceAnalytic
 import { IntegrationMonitoringDashboard } from "../components/IntegrationMonitoringDashboard";
 import { CallOperationsDashboard } from "../components/CallOperationsDashboard";
 import { AttendanceTrendChart } from "../components/BusinessCharts";
-import { HeaderDateControls, PageHeader, StatusChip, directoryProfileDialogSx, directoryProfilePaperSx } from "../components/OperationsUI";
+import { HeaderDateControls, PageHeader, StatusChip } from "../components/OperationsUI";
 import { appDateKey, formatAppDate } from "../utils/dateTime";
 import { buildAttendanceDashboard, dutyCategories, dutyLabels, shiftDashboardDate, type DutyCategory } from "../utils/dashboardAttendance";
 
@@ -57,7 +58,7 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
   const [drilldown,setDrilldown] = useState<{title:string; duties:Duty[]; stageDetails?: {scheduleId:string;caregiver:string;confirmed:boolean;stage:string}[]} | null>(null);
   const [dutyPage,setDutyPage]=useState(0);
   const [dutyLimit,setDutyLimit]=useState(25);
-  const clock = useQuery({queryKey:["server-clock"],queryFn:fetchServerClock,refetchInterval:300_000,staleTime:240_000,refetchOnWindowFocus:true});
+  const clock = useQuery({queryKey:["server-clock"],queryFn:fetchServerClock,refetchInterval:30_000});
   const now = clock.data ? serverNow(clock.data).getTime() : Date.now();
   const today = appDateKey(new Date(now));
   const start = shiftDashboardDate(dashboardDate,-6);
@@ -127,11 +128,11 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
  {isAdmin&&!preferences.order.some(id=>sectionVisible(preferences,id))&&<Alert severity="info" action={<Button color="inherit" onClick={()=>setCustomize(true)}>Customize</Button>}>All dashboard widgets are hidden.</Alert>}
  {reportOpen&&<DashboardReportDialog initialDate={dashboardDate} today={today} now={now} isAdmin={isAdmin} userId={userId} onClose={()=>setReportOpen(false)}/>}
  {isAdmin&&customize&&<DashboardCustomizeDialog value={preferences} onClose={()=>setCustomize(false)} onSave={savePreferences}/>}
-    <Dialog open={Boolean(drilldown)} onClose={()=>setDrilldown(null)} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:directoryProfilePaperSx}}>
+    <ResizableDetailsDialog open={Boolean(drilldown)} onClose={()=>setDrilldown(null)}>
       <DialogTitle>{drilldown?.title}</DialogTitle><DialogContent dividers>
         {!drilldown?.duties.length&&<Typography color="text.secondary">No matching duties.</Typography>}
         <Stack spacing={1}>{drilldown?.duties.slice(dutyPage*dutyLimit,(dutyPage+1)*dutyLimit).map(row=><Card key={row.schedule.id} variant="outlined" sx={{p:1.5,boxShadow:"none"}}><Stack direction="row" justifyContent="space-between" spacing={1}><Box><Typography variant="body2" fontWeight={700}>{row.schedule.patient.name||"—"}</Typography><Typography variant="caption" color="text.secondary">{row.schedule.athulyaScheduleId} · {row.schedule.service}</Typography></Box><StatusChip status={row.status}/></Stack><Typography variant="body2" sx={{mt:1}}>{row.schedule.caregivers.map(c=>c.name||c.id).join(", ")||"No caregiver assigned"}</Typography>{drilldown.stageDetails?.filter(item=>item.scheduleId===row.schedule.id).map((item,index)=><Typography key={index} variant="caption" display="block">{item.caregiver} · {item.stage} · {item.confirmed?"Confirmed":"Not confirmed"}</Typography>)}</Card>)}</Stack>
       </DialogContent>{drilldown&&<TablePagination component="div" count={drilldown.duties.length} page={dutyPage} onPageChange={(_,v)=>setDutyPage(v)} rowsPerPage={dutyLimit} onRowsPerPageChange={e=>{setDutyLimit(Number(e.target.value));setDutyPage(0);}} rowsPerPageOptions={[10,25,50]} sx={{flexShrink:0,overflowX:"auto"}}/>}<DialogActions><Button onClick={()=>setDrilldown(null)}>Close</Button><Button component={RouterLink} to="/attendance" onClick={()=>setDrilldown(null)}>Open attendance</Button></DialogActions>
-    </Dialog>
+    </ResizableDetailsDialog>
   </Stack>;
 }

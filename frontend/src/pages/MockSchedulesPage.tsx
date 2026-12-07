@@ -1,3 +1,4 @@
+import { useToast } from "../components/ToastProvider";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Grid, IconButton, MenuItem, Radio, RadioGroup, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, Typography } from "@mui/material";
@@ -95,8 +96,7 @@ export function MockSchedulesPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState<Partial<MockAthulyaSchedule>>(emptySchedule());
   const [caregiverTemplate, setCaregiverTemplate] = useState<CaregiverTemplate>("mock");
-  const [error, setError] = useState("");
-  const [quickScheduleCreated, setQuickScheduleCreated] = useState(false);
+  const notify = useToast();
   const [fixturePage, setFixturePage] = useState(0);
   const [fixtureRowsPerPage, setFixtureRowsPerPage] = useState(10);
   const [syncPage, setSyncPage] = useState(0);
@@ -146,8 +146,8 @@ export function MockSchedulesPage() {
         ? updateMockAthulyaSchedule(editing.schedule_id, payload)
         : createMockAthulyaSchedule(payload);
     },
-    onSuccess: async () => { setEditing(null); setDialogOpen(false); await refresh(); },
-    onError: (e: any) => setError(e?.response?.data?.message || e?.response?.data?.error || e.message || "Unable to save schedule"),
+    onSuccess: async () => { setEditing(null); setDialogOpen(false); notify({ severity: "success", text: "Mock schedule saved." }); await refresh(); },
+    onError: (e: any) => notify({ severity: "error", text: e?.response?.data?.message || e?.response?.data?.error || e.message || "Unable to save schedule" }),
   });
   const quickScheduleMutation = useMutation({
     mutationFn: async () => {
@@ -155,18 +155,18 @@ export function MockSchedulesPage() {
       const now = serverNow(clock);
       return createMockAthulyaSchedule({ ...emptySchedule(now), ...defaultScheduleTimes(now), ...caregiverTemplates.mock, schedule_status: "Scheduled" });
     },
-    onSuccess: async () => { setError(""); setQuickScheduleCreated(true); await refresh(); },
-    onError: (e: any) => setError(e?.response?.data?.message || e?.response?.data?.error || e.message || "Unable to create quick test schedule"),
+    onSuccess: async () => { notify({ severity: "success", text: "Mock Caregiver test schedule created. Check-in is set for about 1 minute from server time and check-out for about 5 minutes from server time." }); await refresh(); },
+    onError: (e: any) => notify({ severity: "error", text: e?.response?.data?.message || e?.response?.data?.error || e.message || "Unable to create quick test schedule" }),
   });
   const deleteMutation = useMutation({
     mutationFn: deleteMockAthulyaSchedule,
-    onSuccess: refresh,
-    onError: (e: any) => setError(e?.response?.data?.message || e.message || "Unable to delete schedule"),
+    onSuccess: async () => { notify({ severity: "success", text: "Mock schedule deleted." }); await refresh(); },
+    onError: (e: any) => notify({ severity: "error", text: e?.response?.data?.message || e.message || "Unable to delete schedule" }),
   });
   const syncMutation = useMutation({
     mutationFn: () => startAthulyaSync({ scheduleDate: date }),
-    onSuccess: refresh,
-    onError: (e: any) => setError(e?.response?.data?.error || e.message || "Unable to start sync"),
+    onSuccess: async () => { notify({ severity: "success", text: "Schedule import queued." }); await refresh(); },
+    onError: (e: any) => notify({ severity: "error", text: e?.response?.data?.error || e.message || "Unable to start sync" }),
   });
   const rows = schedules.data?.data || [];
   const visibleFixturePage = Math.min(fixturePage, Math.max(0, Math.ceil(rows.length / fixtureRowsPerPage) - 1));
@@ -182,8 +182,8 @@ export function MockSchedulesPage() {
     completed: rows.filter((row) => row.schedule_status.toLowerCase() === "completed").length,
   }), [rows]);
 
-  const openCreate = () => { setEditing(null); setCaregiverTemplate("mock"); setForm(emptySchedule(serverClock.data ? serverNow(serverClock.data) : new Date())); setDialogOpen(true); setError(""); };
-  const openEdit = (row: MockAthulyaSchedule) => { setEditing(row); setCaregiverTemplate("manual"); setForm({ ...row }); setDialogOpen(true); setError(""); };
+  const openCreate = () => { setEditing(null); setCaregiverTemplate("mock"); setForm(emptySchedule(serverClock.data ? serverNow(serverClock.data) : new Date())); setDialogOpen(true); };
+  const openEdit = (row: MockAthulyaSchedule) => { setEditing(row); setCaregiverTemplate("manual"); setForm({ ...row }); setDialogOpen(true); };
   const setField = (key: keyof MockAthulyaSchedule, value: string) => {
     if (key === "caregiver_ids" || key === "caregiver_names" || key === "caregiver_phones") setCaregiverTemplate("manual");
     setForm((current) => ({ ...current, [key]: value }));
@@ -205,8 +205,6 @@ export function MockSchedulesPage() {
         Mock schedules are isolated test data. New schedules default to <b>Mock Caregiver</b> and <b>Scheduled</b>. The schedule clock syncs with the server and database; the quick test uses +1 minute for check-in and +5 minutes for checkout. Use <b>Completed</b> when you want to import the schedule without placing outbound calls.
       </Alert>
       {serverClock.data && <Typography variant="caption" color="text.secondary">Server clock synced · {formatAppDateTime(serverNow(serverClock.data))} {serverClock.data.timeZone} · server/database difference {Math.round(new Date(serverClock.data.databaseTime).getTime() - new Date(serverClock.data.serverTime).getTime())} ms</Typography>}
-      {error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
-      {quickScheduleCreated && <Alert severity="success" onClose={() => setQuickScheduleCreated(false)}>Mock Caregiver test schedule created. Check-in is set for about 1 minute from server time and check-out for about 5 minutes from server time.</Alert>}
       <Grid container spacing={{xs:1,sm:2}}>
         <Grid size={{ xs: 12, sm: 4 }}><MetricCard label="Mock schedules" value={String(metrics.total)} icon={<AddRoundedIcon />} /></Grid>
         <Grid size={{ xs: 12, sm: 4 }}><MetricCard label="With caregiver" value={String(metrics.assigned)} icon={<EditRoundedIcon />} /></Grid>
@@ -218,7 +216,7 @@ export function MockSchedulesPage() {
             <Box><Typography variant="h6" fontWeight={750}>Schedule fixtures</Typography><Typography variant="body2" color="text.secondary">Create, edit or remove the records returned by the mock Athulya API.</Typography></Box>
             <Stack direction="row" spacing={1}>
               <Button variant="outlined" startIcon={<RefreshRoundedIcon />} onClick={() => void refresh()}>Refresh</Button>
-              <Button variant="outlined" color="secondary" startIcon={<BoltRoundedIcon />} disabled={quickScheduleMutation.isPending} onClick={() => { setError(""); setQuickScheduleCreated(false); quickScheduleMutation.mutate(); }}>{quickScheduleMutation.isPending ? "Scheduling…" : "Quick test schedule"}</Button>
+              <Button variant="outlined" color="secondary" startIcon={<BoltRoundedIcon />} disabled={quickScheduleMutation.isPending} onClick={() => { quickScheduleMutation.mutate(); }}>{quickScheduleMutation.isPending ? "Scheduling…" : "Quick test schedule"}</Button>
               <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={openCreate}>Add schedule</Button>
             </Stack>
           </Stack>
@@ -262,7 +260,7 @@ export function MockSchedulesPage() {
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Choose the schedule date. The worker fetches the matching mock records and upserts them into attendance.</Typography>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={{xs:1,sm:1.5}} alignItems={{ sm: "center" }}>
             <TextField label="Schedule date" type="date" size="small" value={date} onChange={(e) => setDate(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ minWidth: 190 }} />
-            <Button variant="contained" startIcon={<SyncRoundedIcon />} disabled={syncMutation.isPending || running || !date} onClick={() => { setError(""); syncMutation.mutate(); }}>
+            <Button variant="contained" startIcon={<SyncRoundedIcon />} disabled={syncMutation.isPending || running || !date} onClick={() => { syncMutation.mutate(); }}>
               {running ? "Sync in progress…" : syncMutation.isPending ? "Starting…" : "Sync this date"}
             </Button>
             {running && <Chip color="info" label="Worker processing" />}

@@ -1,9 +1,11 @@
+import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
+import { useToast } from "../components/ToastProvider";
 import { Fragment, useEffect, useState } from "react";
 import { buildAttendanceGroups, buildCaregiverRows, attendanceHighlightForRow, clearAttendanceHighlight, type AttendanceHighlight, type CaregiverAssignmentFilter } from "../utils/attendanceGroups";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip, Typography } from "@mui/material";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
 import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded";
@@ -256,7 +258,10 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
     {records.map((record) => {
       const stageStatus = record[stage];
       const recordScheduledTime = stage === "checkIn" ? record.scheduledStartAt : record.scheduledEndAt;
-      const stageScheduledTime = compact && scheduledTime ? scheduledTime : recordScheduledTime || scheduledTime;
+      const stageScheduledTime = (compact || caregivers.length===1) && scheduledTime ? scheduledTime : recordScheduledTime || scheduledTime;
+      const currentDue=scheduledInstant(scheduleDate,scheduledTime);
+      const storedDue=scheduledInstant(scheduleDate,recordScheduledTime);
+      const timingChanged=Boolean((compact || caregivers.length===1) && currentDue && storedDue && currentDue.getTime()!==storedDue.getTime());
       const recordDueAt = scheduledInstant(scheduleDate, recordScheduledTime || stageScheduledTime);
       const recordOverdue = Boolean(recordDueAt && recordDueAt.getTime() <= now);
       const attemptCount = stage === "checkIn" ? record.checkInAttemptCount : record.checkOutAttemptCount;
@@ -276,6 +281,7 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
       else if (retryScheduled && reason === "not_answered") displayStatus = "not answered";
       else if (retryScheduled) displayStatus = "retry scheduled";
       else if (stageStatus.status === "review") displayStatus = "needs review";
+      if(timingChanged) displayStatus="needs review";
       const displayTime = stageScheduledTime;
       const actualLabel = stageStatus.status === "confirmed" ? actualAttendanceLabel(recordDueAt, stageStatus.reportedAt) : null;
       const stageHint = !closed || ["unresolved","review","not_answered","missed"].includes(stageStatus.status) ? localStageHint([record], stage, scheduleDate, retryLimit) : null;
@@ -290,11 +296,12 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
             {displayTime ? scheduleClock(displayTime) : emptyLabel}
           </Typography>
           {displayDayHint && <Typography variant="caption" color="text.secondary">{displayDayHint}</Typography>}
-          {!closed && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
+          {!timingChanged && !closed && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
             ? <StatusChip compact {...attendanceStageReviewChip(stageStatus.status, reason)} onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
             : <StatusChip compact status={displayStatus} />}
         </Stack>
-        {actualLabel && <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>Actual · {actualLabel}</Typography>}
+        {timingChanged && <Typography variant="caption" color="warning.dark" sx={{fontSize:11}}>Timing changed · previous {dateTimeLabel(recordScheduledTime)}{stageStatus.status==="confirmed"?" (confirmed)":""}. Review current duty.</Typography>}
+        {actualLabel && <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>{timingChanged?"Historical actual":"Actual"} · {actualLabel}</Typography>}
         {wasNotPlaced && <Typography variant="caption" color="error.main" sx={{ fontSize: 11, lineHeight: 1.2 }}>No call attempt is recorded for this overdue stage. Check schedule dispatch and worker logs.</Typography>}
         {hint && <Typography variant="caption" color={hint.startsWith("Retry") ? "error.main" : hint.startsWith("Care manager") ? "warning.dark" : hint.includes("follow-up") ? "error.main" : "text.secondary"} sx={{ fontSize: 11, lineHeight: 1.2 }}>{hint}</Typography>}
       </Stack>;
@@ -330,11 +337,10 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const [reviewFocus, setReviewFocus] = useState<{ sessionId: string; stage: "check_in" | "check_out" } | null>(null);
   const [reviewActualTime, setReviewActualAt] = useState("");
   const [detailsTab, setDetailsTab] = useState<"overview" | "check_in" | "check_out" | "calls" | "sync">("overview");
-  const [reviewMessage, setReviewMessage] = useState<{ severity: "success" | "error"; text: string } | null>(null);
-  const [scheduleSyncNotice, setScheduleSyncNotice] = useState<{ severity: "info" | "success" | "error"; text: string } | null>(null);
+  const notify = useToast();
   const [activeScheduleSync, setActiveScheduleSync] = useState<{ runId: string; date: string } | null>(null);
   const queryClient = useQueryClient();
-  const serverClock = useQuery({ queryKey: ["server-clock"], queryFn: fetchServerClock, refetchInterval: 300_000, staleTime: 240_000, refetchOnWindowFocus: true, retry: 2 });
+  const serverClock = useQuery({ queryKey: ["server-clock"], queryFn: fetchServerClock, refetchInterval: 30_000, retry: 2 });
   useEffect(() => {
     const timer = window.setInterval(() => setClockTick((tick) => tick + 1), 15_000);
     return () => window.clearInterval(timer);
@@ -356,24 +362,20 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     },
     onSuccess: async (_result, action) => {
       setReviewFocus(null);
-      setReviewMessage({ severity: "success", text: action === "approve" ? "Attendance marked completed and queued for Athulya submission." : "Duty cancelled." });
+      notify({ severity: "success", text: action === "approve" ? "Attendance marked completed and queued for Athulya submission." : "Duty cancelled." });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["attendance"] }),
         queryClient.invalidateQueries({ queryKey: ["session-artifacts"] }),
         queryClient.invalidateQueries({ queryKey: ["athulya-attendance-submissions"] }),
       ]);
     },
-    onError: (error: any) => setReviewMessage({ severity: "error", text: error?.response?.data?.error || error.message || "Could not save the review decision." }),
+    onError: (error: any) => notify({ severity: "error", text: error?.response?.data?.error || error.message || "Could not save the review decision." }),
   });
   const isAdmin = userRole === "admin";
-  // Keep yesterday live for overnight duties and late reconciliation.
-  const liveDate = selectedDate >= shiftDate(todayInIndia(new Date(clockNow)), -1);
   const schedules = useQuery({
     queryKey: ["athulya-schedules", selectedDate],
     queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate, limit: 5000 }),
-    staleTime: 45_000,
-    refetchInterval: liveDate ? 60_000 : false,
-    refetchOnWindowFocus: true,
+    refetchInterval: 30_000,
   });
   const syncRuns = useQuery({
     queryKey: ["athulya-sync-runs"],
@@ -385,16 +387,15 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const activeScheduleSyncRun = syncRuns.data?.find((run) => run.id === activeScheduleSync?.runId);
   const scheduleSync = useMutation({
     mutationFn: () => startAthulyaSync({ scheduleDate: selectedDate }),
-    onMutate: () => setScheduleSyncNotice(null),
     onSuccess: ({ runId, scheduleDate }) => {
       setActiveScheduleSync({ runId, date: scheduleDate });
-      setScheduleSyncNotice({ severity: "info", text: "Schedule refresh started for " + scheduleDate + "." });
+      notify({ severity: "info", text: "Schedule refresh started for " + scheduleDate + "." });
     },
-    onError: (error: any) => setScheduleSyncNotice({ severity: "error", text: error?.response?.data?.error || error.message || "Could not refresh schedules." }),
+    onError: (error: any) => notify({ severity: "error", text: error?.response?.data?.error || error.message || "Could not refresh schedules." }),
   });
   useEffect(() => {
     if (!activeScheduleSync || !activeScheduleSyncRun || activeScheduleSyncRun.status === "running") return;
-    setScheduleSyncNotice(activeScheduleSyncRun.status === "succeeded"
+    notify(activeScheduleSyncRun.status === "succeeded"
       ? { severity: "success", text: "Schedule refresh completed. " + activeScheduleSyncRun.recordsUpserted + " schedules updated." }
       : { severity: "error", text: activeScheduleSyncRun.errorMessage || "Schedule refresh failed." });
     void Promise.all([
@@ -407,19 +408,15 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     queryKey: ["athulya-attendance-submissions", selectedDate],
     queryFn: () => fetchAthulyaAttendanceSubmissions({ ...serviceDateBounds(selectedDate), limit: 500 }),
     enabled: isAdmin,
-    staleTime: 25_000,
-    refetchInterval: isAdmin && liveDate ? 30_000 : false,
-    refetchOnWindowFocus: true,
+    refetchInterval: isAdmin ? 15_000 : false,
     retry: false,
   });
   const attendance = useQuery({
     queryKey: ["attendance", "schedule-status", selectedDate],
     queryFn: () => fetchDailyAttendance(selectedDate),
-    staleTime: 25_000,
-    refetchInterval: liveDate ? 30_000 : false,
-    refetchOnWindowFocus: true,
+    refetchInterval: 15_000,
   });
-  const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, retry: false, staleTime: 300_000 });
+  const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, staleTime: 60_000 });
   const scheduleAttendance = useQuery({
     queryKey: ["attendance", "schedule-detail", selectedSchedule?.id, selectedDate],
     enabled: Boolean(selectedSchedule),
@@ -431,9 +428,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         .filter((record) => ids.includes(record.assignmentId));
       return [...new Map(matchingAttendance(schedule, matches).map((record) => [record.sessionId, record])).values()];
     },
-    staleTime: 25_000,
-    refetchInterval: selectedSchedule && liveDate ? 30_000 : (false as const),
-    refetchOnWindowFocus: true,
+    refetchInterval: selectedSchedule ? 15_000 : (false as const),
   });
   const schedulesData = schedules.data || [];
   const attendanceData = attendance.data || [];
@@ -446,9 +441,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     queryFn: () => fetchSessionArtifacts(record.sessionId),
     enabled: Boolean(selectedSchedule),
     retry: false,
-    staleTime: 25_000,
-    refetchInterval: selectedSchedule && liveDate ? 30_000 : (false as const),
-    refetchOnWindowFocus: true,
+    refetchInterval: selectedSchedule ? 15_000 : (false as const),
   })) });
   const enrichedSchedules = schedulesData.map((schedule) => {
     const localTasks = matchingAttendance(schedule, attendanceData);
@@ -518,19 +511,16 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     setDetailsTab("overview");
     setReviewFocus({ sessionId, stage });
     setReviewActualAt(currentTimeInIndia());
-    setReviewMessage(null);
   };
   const openDetails = (schedule: AthulyaSchedule) => {
     setSelectedSchedule(schedule);
     setDetailsTab("overview");
     setReviewFocus(null);
-    setReviewMessage(null);
   };
   const closeDetails = () => {
     if (reviewDecision.isPending) return;
     setSelectedSchedule(null);
     setReviewFocus(null);
-    setReviewMessage(null);
   };
   const activeSortKey = sortBy.replace(/_(ascending|descending)$/, "") as ScheduleSortKey;
   const activeSortDirection = sortBy.endsWith("descending") ? "desc" : "asc";
@@ -563,7 +553,6 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       {schedules.isLoading && <LinearProgress />}
       {schedules.isError && <Alert severity="error" sx={{ m: { xs: 0.5, sm: 2 } }}>Scheduled duties could not be loaded.</Alert>}
       {attendance.isError && <Alert severity="warning" sx={{ m: { xs: 0.5, sm: 2 } }}>Attendance updates could not be loaded.</Alert>}
-      {scheduleSyncNotice && <Alert severity={scheduleSyncNotice.severity} onClose={() => setScheduleSyncNotice(null)} sx={{ mx: { xs: 0.5, sm: 2 }, mt: 0.5, mb: 0.5 }}>{scheduleSyncNotice.text}</Alert>}
       {schedulesData.length >= 5000 && <Alert severity="warning">Schedule limit reached; results and KPI totals may be incomplete.</Alert>}
       <SearchFilterBar stickyOnMobile search={search} onSearchChange={setSearch} searchLabel="Search patient, caregiver, care manager or schedule ID" resultCount={sortedSchedules.length} resultLabel="duties" showResultCount={false} filterSummary={[dutyFilterSummary, caregiverFilter === "single" ? "Single caregiver" : caregiverFilter === "multiple" ? "Multiple caregivers" : ""].filter(Boolean).join(" · ")} showDone activeFilters={Number(!!branch) + Number(!!manager) + Number(dutyFilter !== "all") + Number(stageFilter !== "all") + Number(caregiverFilter !== "all") + Number(timingFilter !== "all")} onClearFilters={clearFilters} filters={<>
           <FormControl component="fieldset">
@@ -740,7 +729,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       <TablePagination component="div" count={visibleGroups.length} page={safePage} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Patient groups per page"} sx={operationsListPaginationSx} />
     </Card>
 
-    <Dialog open={Boolean(selectedSchedule)} onClose={closeDetails} fullWidth maxWidth={false} aria-labelledby="attendance-details-title" sx={{ "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } }} PaperProps={{ sx: { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0, pt:{xs:"env(safe-area-inset-top, 0px)",md:0},pb:{xs:"env(safe-area-inset-bottom, 0px)",md:0}, display: "flex", flexDirection: "column" } }}>
+    <ResizableDetailsDialog open={Boolean(selectedSchedule)} onClose={closeDetails} aria-labelledby="attendance-details-title">
       {selectedSchedule && <>
         <DialogTitle sx={{ px: { xs: 2, sm: 3 }, pt: 2.5, pb: 1.5 }}>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={{xs:1,sm:1.5}} alignItems={{ sm: "center" }} justifyContent="space-between">
@@ -758,7 +747,6 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         <Tabs value={detailsTab} onChange={(_, value: "overview" | "check_in" | "check_out" | "calls" | "sync") => setDetailsTab(value)} variant="scrollable" scrollButtons="auto" aria-label="Attendance details sections" sx={{ px: { xs: 1, sm: 3 }, flexShrink: 0, borderTop: "1px solid", borderColor: "divider" }}><Tab value="overview" label="Overview" /><Tab value="check_in" label="Check-in" /><Tab value="check_out" label="Check-out" /><Tab value="calls" label="Call History" /><Tab value="sync" label="Athulya Sync" /></Tabs>
         <DialogContent dividers sx={{ px: { xs: 2, sm: 3 }, py: 2.5, bgcolor: "#fbfcfb", flex: 1, minHeight: 0, overflowY: "auto" }}>
           <Stack spacing={{xs:1,sm:2}}>
-            {reviewMessage && !reviewFocus && <Alert severity={reviewMessage.severity}>{reviewMessage.text}</Alert>}
             {detailsTab === "overview" && reviewFocus && scheduleSessions.filter((record) => record.sessionId === reviewFocus.sessionId).map((record) => {
               const queryIndex = scheduleSessions.findIndex((item) => item.sessionId === record.sessionId);
               const artifacts = conversationQueries[queryIndex]?.data;
@@ -778,7 +766,6 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   {summary && <Typography variant="body2"><strong>Call summary:</strong> {summary}</Typography>}
                   {transcript?.text && <Box sx={{ p: 1.25, bgcolor: "#f6f8f7", borderRadius: 1.5 }}><Typography variant="caption" fontWeight={750}>TRANSCRIPT</Typography><Typography variant="body2" sx={{ whiteSpace: "pre-wrap", mt: 0.5 }}>{transcript.text}</Typography></Box>}
                 </Stack>}
-                {reviewMessage && <Alert severity={reviewMessage.severity} sx={{ mb: 1.25 }}>{reviewMessage.text}</Alert>}
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 1.25 }}>
                   <TextField size="small" type="date" label="Attendance date" value={reviewDate?.slice(0, 10) || ""} disabled InputLabelProps={{ shrink: true }} sx={{ width: { xs: "100%", sm: 190 } }} />
                   <TextField size="small" type="time" label="Actual attendance time" value={reviewActualTime} onChange={(event) => setReviewActualAt(event.target.value)} inputProps={{ step: 60 }} InputLabelProps={{ shrink: true }} helperText="Date follows the scheduled stage (IST). Enter the confirmed time." sx={{ width: { xs: "100%", sm: 230 } }} />
@@ -865,7 +852,16 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       return <Grid key={stage} size={{ xs: 12, sm: 6 }}>
                         <Stack spacing={1} sx={{ p: 1.5, height: "100%", border: "1px solid", borderColor: "divider", borderRadius: 1.5, boxSizing: "border-box" }}>
                           <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap><Typography fontWeight={750}>{isCheckIn ? "Check-in" : "Check-out"}</Typography><StatusChip compact status={state.status === "confirmed" ? (isCheckIn ? "Checked In" : "Checked Out") : closed ? closedAttendanceStageStatus(state.status,isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount,record.stageReasons[stage]) : unreachable ? "unreachable" : state.status} /></Stack>
-                          <Detail label="Scheduled attendance" value={(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt) ? dateTimeLabel(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt) : "Time not assigned"} />
+                          <Detail label="Recorded session timing" value={(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt) ? dateTimeLabel(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt) : "Time not assigned"} />
+                          {(() => {
+                            const caregiver=selectedSchedule.caregivers.find(c=>caregiverMatchesAttendance(record,c));
+                            if(!caregiver)return null;
+                            const timing=caregiverDutyTiming(selectedSchedule,caregiver);
+                            const current=isCheckIn?timing.scheduledStartAt:timing.scheduledEndAt;
+                            const previous=isCheckIn?record.scheduledStartAt:record.scheduledEndAt;
+                            return current && previous && Date.parse(current)!==Date.parse(previous)
+                              ? <Alert severity="warning">Historical attendance only. Current source timing: {dateTimeLabel(current)}. Requires review.</Alert>:null;
+                          })()}
                           <Detail label="Actual attendance" value={state.reportedAt ? dateTimeLabel(state.reportedAt) : null} />
                           <Typography variant="caption" color="text.secondary">Call attempts: {isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount}</Typography>
                           {unreachable && <Typography variant="caption" color="error.main">Care manager retry limit reached</Typography>}
@@ -1029,7 +1025,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           </Stack>
         </DialogContent>
       </>}
-    </Dialog>
+    </ResizableDetailsDialog>
   </Stack>;
 }
 
