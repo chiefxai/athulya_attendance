@@ -6,6 +6,7 @@ const express = require("express");
 const { createWorkerRuntime } = require("./worker-runtime");
 const { processDueJobs } = require("./worker-runner");
 const { createCloudCallTaskHttpHandler } = require("../domain/attendance/cloud-call-task");
+const { createNativeTaskHttpHandler } = require("./native-task-http");
 
 async function main() {
   const runtime = createWorkerRuntime();
@@ -21,6 +22,8 @@ async function main() {
     placeCallHandler: runtime.handlers.place_call,
     enabled: process.env.CALL_TASK_EXECUTION_OWNER === "worker",
   }));
+
+  app.post("/api/call-service/internal/tasks/run-job", createNativeTaskHttpHandler({ runtime }));
 
   app.post("/api/call-service/internal/worker/tick", async (req, res) => {
     const expected = Buffer.from(String(process.env.EVENTBRIDGE_SCHEDULER_TOKEN || "").replace(/[\\r\\n]+$/, ""));
