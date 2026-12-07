@@ -1720,9 +1720,20 @@ class PostgresRepository {
                  AND src.schedule_date::text=COALESCE(s.assignment_metadata->>'athulyaScheduleDate',(COALESCE(s.scheduled_start_at,s.scheduled_end_at) AT TIME ZONE $9)::date::text)
                  AND cg.athulya_caregiver_id=s.assignment_metadata->>'athulyaCaregiverId'
                  AND src.patient_external_id=s.patient->>'id'
-                 AND cg.effective_start_at IS NOT NULL AND cg.effective_end_at IS NOT NULL
-                 AND ($7::date IS NULL OR cg.effective_end_at >= ($7::date::timestamp AT TIME ZONE $9))
-                 AND ($8::date IS NULL OR cg.effective_start_at < (($8::date + 1)::timestamp AT TIME ZONE $9))
+                 -- A visible source duty is a group, not a collection of
+                 -- independently date-filtered caregiver rows. Retain every
+                 -- assigned caregiver's history for this exact occurrence.
+                 AND ($8::date IS NULL OR src.schedule_date <= $8::date)
+                 AND ($7::date IS NULL OR
+                   CASE WHEN src.end_time LIKE '____-__-__T%'
+                     THEN (src.end_time::timestamptz AT TIME ZONE $9)::date
+                     ELSE src.schedule_date END >= $7::date
+                   OR EXISTS (
+                     SELECT 1 FROM athulya_schedule_caregivers overlapping
+                     WHERE overlapping.schedule_id=src.id
+                       AND GREATEST(overlapping.effective_start_at,overlapping.effective_end_at)
+                         >= ($7::date::timestamp AT TIME ZONE $9)
+                   ))
              )
            )
          ELSE (($7::date IS NULL AND $8::date IS NULL) OR EXISTS (

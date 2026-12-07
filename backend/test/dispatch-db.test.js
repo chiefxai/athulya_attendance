@@ -383,3 +383,52 @@ test("overlap attendance includes the original verified occurrence after its sou
  assert.equal((await repository.listAttendanceSessions(org,{dateMode:"stage",fromDate:"2030-01-04",toDate:"2030-01-04"})).length,0);
  assert.equal((await repository.listAttendanceSessions(org,{dateMode:"overlap",fromDate:"2030-01-06",toDate:"2030-01-06"})).length,0);
 });
+
+
+test("overlap attendance returns all caregivers of a visible overnight group without carrying unrelated duties", {skip:!url}, async(t)=>{
+  assert.equal(new URL(url).pathname,"/attendance_dispatch_test");
+  const pool=new Pool({connectionString:url,max:4});t.after(()=>pool.end());
+  const repository=new PostgresRepository(pool);
+  const {sourceRecords,resolveCaregiverTiming}=require("../src/infrastructure/integrations/athulya-platform");
+  const org="overnight-group-"+randomUUID(), scheduleId=randomUUID(), schedulePk=randomUUID(), date="2030-01-02";
+  const raw={schedule_id:scheduleId,schedule_pk:schedulePk,schedule_date:date,start_time:"08:00",end_time:"20:00",
+    schedule_status:"Pending",patient_id:"p1",client_name:"Synthetic patient",caregiver_schedule_count:3,
+    caregiver_schedules:[
+      {caregiver_id:"day",caregiver_schedule_id:"day1",caregiver_name:"Day caregiver",caregiver_phone:"+916000000001",status:"Pending",sc_start_time:"08:00",sc_end_time:"20:00"},
+      {caregiver_id:"night1",caregiver_schedule_id:"night1",caregiver_name:"Night caregiver 1",caregiver_phone:"+916000000002",status:"Pending",sc_start_time:"20:00",sc_end_time:"08:00"},
+      {caregiver_id:"night2",caregiver_schedule_id:"night2",caregiver_name:"Night caregiver 2",caregiver_phone:"+916000000003",status:"Pending",sc_start_time:"20:00",sc_end_time:"08:00"}
+    ]};
+  const [item]=sourceRecords([raw]);
+  await repository.upsertAthulyaSchedules(org,[item]);
+  const sessions=[];
+  for(const c of item.caregivers){
+    const timing=resolveCaregiverTiming(item,c);
+    const {session}=await repository.createAthulyaAttendanceSession({organizationId:org,scheduleId,schedulePk,caregiverId:c.id,
+      staff:{id:c.id,name:c.name,phoneNumber:c.phone},patient:{id:"p1",name:"Synthetic patient"},
+      fromNumber:"+918000000001",language:"en",scheduledStartAt:timing.scheduledStartAt,scheduledEndAt:timing.scheduledEndAt,
+      metadata:{athulyaScheduleDate:date},sourceStatus:"pending"});
+    sessions.push(session);
+    await repository.setStageStatus(session.id,"check_in","confirmed",{reportedAt:timing.scheduledStartAt});
+    if(c.id==="day") await repository.setStageStatus(session.id,"check_out","confirmed",{reportedAt:timing.scheduledEndAt});
+  }
+  // Legacy attendance rows without explicit duty date must still match the same occurrence.
+  await pool.query("UPDATE attendance_sessions SET assignment_metadata=assignment_metadata-'athulyaScheduleDate' WHERE id=$1",[sessions[0].id]);
+  const [unrelated]=sourceRecords([{...raw,schedule_id:randomUUID(),schedule_pk:randomUUID(),caregiver_schedule_count:1,caregiver_schedules:[raw.caregiver_schedules[0]]}]);
+  await repository.upsertAthulyaSchedules(org,[unrelated]);
+  const otherTiming=resolveCaregiverTiming(unrelated,unrelated.caregivers[0]);
+  const {session:other}=await repository.createAthulyaAttendanceSession({organizationId:org,scheduleId:unrelated.source.schedule_id,schedulePk:unrelated.source.schedule_pk,caregiverId:"day",
+    staff:{id:"day",name:"Day caregiver",phoneNumber:"+916000000001"},patient:{id:"p1",name:"Synthetic patient"},
+    fromNumber:"+918000000001",language:"en",scheduledStartAt:otherTiming.scheduledStartAt,scheduledEndAt:otherTiming.scheduledEndAt,
+    metadata:{athulyaScheduleDate:date},sourceStatus:"pending"});
+  const first=await repository.listAttendanceSessions(org,{dateMode:"overlap",fromDate:date,toDate:date});
+  const next=await repository.listAttendanceSessions(org,{dateMode:"overlap",fromDate:"2030-01-03",toDate:"2030-01-03"});
+  assert.ok(first.some(r=>r.sessionId===other.id));
+  assert.deepEqual(next.map(r=>r.sessionId).sort(),sessions.map(r=>r.id).sort());
+  const day=next.find(r=>r.sessionId===sessions[0].id);
+  assert.equal(day.checkIn.status,"confirmed");
+  assert.equal(day.checkOut.status,"confirmed");
+  assert.equal(day.checkIn.reportedAt,first.find(r=>r.sessionId===day.sessionId).checkIn.reportedAt);
+  const stages=await repository.listAttendanceSessions(org,{dateMode:"stage",fromDate:"2030-01-03",toDate:"2030-01-03"});
+  assert.deepEqual(stages.map(r=>r.sessionId).sort(),sessions.slice(1).map(r=>r.id).sort());
+  assert.equal((await repository.listAttendanceSessions(org,{dateMode:"overlap",fromDate:"2030-01-04",toDate:"2030-01-04"})).length,0);
+});
