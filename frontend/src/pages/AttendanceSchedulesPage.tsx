@@ -311,7 +311,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const [scheduleSyncNotice, setScheduleSyncNotice] = useState<{ severity: "info" | "success" | "error"; text: string } | null>(null);
   const [activeScheduleSync, setActiveScheduleSync] = useState<{ runId: string; date: string } | null>(null);
   const queryClient = useQueryClient();
-  const serverClock = useQuery({ queryKey: ["server-clock"], queryFn: fetchServerClock, refetchInterval: 30_000, retry: 2 });
+  const serverClock = useQuery({ queryKey: ["server-clock"], queryFn: fetchServerClock, refetchInterval: 300_000, staleTime: 240_000, refetchOnWindowFocus: true, retry: 2 });
   useEffect(() => {
     const timer = window.setInterval(() => setClockTick((tick) => tick + 1), 15_000);
     return () => window.clearInterval(timer);
@@ -343,10 +343,14 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     onError: (error: any) => setReviewMessage({ severity: "error", text: error?.response?.data?.error || error.message || "Could not save the review decision." }),
   });
   const isAdmin = userRole === "admin";
+  // Keep yesterday live for overnight duties and late reconciliation.
+  const liveDate = selectedDate >= shiftDate(todayInIndia(new Date(clockNow)), -1);
   const schedules = useQuery({
     queryKey: ["athulya-schedules", selectedDate],
     queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate, limit: 5000 }),
-    refetchInterval: 30_000,
+    staleTime: 45_000,
+    refetchInterval: liveDate ? 60_000 : false,
+    refetchOnWindowFocus: true,
   });
   const syncRuns = useQuery({
     queryKey: ["athulya-sync-runs"],
@@ -380,15 +384,19 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     queryKey: ["athulya-attendance-submissions", selectedDate],
     queryFn: () => fetchAthulyaAttendanceSubmissions({ ...serviceDateBounds(selectedDate), limit: 500 }),
     enabled: isAdmin,
-    refetchInterval: isAdmin ? 15_000 : false,
+    staleTime: 25_000,
+    refetchInterval: isAdmin && liveDate ? 30_000 : false,
+    refetchOnWindowFocus: true,
     retry: false,
   });
   const attendance = useQuery({
     queryKey: ["attendance", "schedule-status", selectedDate],
     queryFn: () => fetchDailyAttendance(selectedDate),
-    refetchInterval: 15_000,
+    staleTime: 25_000,
+    refetchInterval: liveDate ? 30_000 : false,
+    refetchOnWindowFocus: true,
   });
-  const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, staleTime: 60_000 });
+  const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, retry: false, staleTime: 300_000 });
   const scheduleAttendance = useQuery({
     queryKey: ["attendance", "schedule-detail", selectedSchedule?.id, selectedDate],
     enabled: Boolean(selectedSchedule),
@@ -400,7 +408,9 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         .filter((record) => ids.includes(record.assignmentId));
       return [...new Map(matchingAttendance(schedule, matches).map((record) => [record.sessionId, record])).values()];
     },
-    refetchInterval: selectedSchedule ? 15_000 : (false as const),
+    staleTime: 25_000,
+    refetchInterval: selectedSchedule && liveDate ? 30_000 : (false as const),
+    refetchOnWindowFocus: true,
   });
   const schedulesData = schedules.data || [];
   const attendanceData = attendance.data || [];
@@ -413,7 +423,9 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     queryFn: () => fetchSessionArtifacts(record.sessionId),
     enabled: Boolean(selectedSchedule),
     retry: false,
-    refetchInterval: selectedSchedule ? 15_000 : (false as const),
+    staleTime: 25_000,
+    refetchInterval: selectedSchedule && liveDate ? 30_000 : (false as const),
+    refetchOnWindowFocus: true,
   })) });
   const enrichedSchedules = schedulesData.map((schedule) => {
     const localTasks = matchingAttendance(schedule, attendanceData);

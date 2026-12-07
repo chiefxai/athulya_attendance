@@ -134,12 +134,16 @@ export function ScheduledCallsPage() {
   const schedulesQuery = useQuery({
     queryKey: ["admin-scheduled-calls", "athulya", selectedDate],
     queryFn: () => fetchAthulyaSchedules({ fromDate: shiftCallDate(selectedDate, -1), toDate: selectedDate, limit: 5000 }),
-    refetchInterval: 30_000,
+    staleTime: 45_000,
+    refetchInterval: selectedDate >= shiftCallDate(todayInIndia(), -1) ? 60_000 : false,
+    refetchOnWindowFocus: true,
   });
   const systemCallsQuery = useQuery({
     queryKey: ["admin-scheduled-calls", "system-queue", selectedDate],
     queryFn: () => fetchScheduledAthulyaCalls(selectedDate),
-    refetchInterval: 10_000,
+    staleTime: 8_000,
+    refetchInterval: selectedDate >= shiftCallDate(todayInIndia(), -1) ? 10_000 : false,
+    refetchOnWindowFocus: true,
   });
 
   const schedules = schedulesQuery.data || [];
@@ -210,7 +214,8 @@ export function ScheduledCallsPage() {
     queryFn: () => fetchSessionArtifacts(selectedSessionId),
     enabled: Boolean(selectedSessionId),
     retry: false,
-    refetchInterval: selectedRow ? 10_000 : false,
+    refetchInterval: selectedRow && selectedDate >= shiftCallDate(todayInIndia(), -1) ? 10_000 : false,
+    refetchOnWindowFocus: true,
   });
 
   const filtered = rows.filter(row =>

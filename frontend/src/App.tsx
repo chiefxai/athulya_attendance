@@ -45,7 +45,7 @@ function App() {
   const location = useLocation();
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<WebUser | null>(null);
-  const mockPlatform = useQuery({ queryKey: ["mock-platform-server"], queryFn: fetchMockPlatformServerSettings, enabled: user?.role === "admin", retry: false, refetchOnWindowFocus: true });
+  const mockPlatform = useQuery({ queryKey: ["mock-platform-server"], queryFn: fetchMockPlatformServerSettings, enabled: user?.role === "admin", retry: false, staleTime: 300_000, refetchOnWindowFocus: true });
   const mockSchedulesEnabled = mockPlatform.data?.enabled === true;
   const settingsSectionOpen = location.pathname.startsWith("/settings");
   const visibleNavigation = navigation.filter(item=>(!item.adminOnly||user?.role==="admin")&&(!item.mockOnly||mockSchedulesEnabled));

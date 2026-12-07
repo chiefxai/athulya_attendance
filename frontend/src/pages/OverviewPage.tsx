@@ -57,7 +57,7 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
   const [drilldown,setDrilldown] = useState<{title:string; duties:Duty[]; stageDetails?: {scheduleId:string;caregiver:string;confirmed:boolean;stage:string}[]} | null>(null);
   const [dutyPage,setDutyPage]=useState(0);
   const [dutyLimit,setDutyLimit]=useState(25);
-  const clock = useQuery({queryKey:["server-clock"],queryFn:fetchServerClock,refetchInterval:30_000});
+  const clock = useQuery({queryKey:["server-clock"],queryFn:fetchServerClock,refetchInterval:300_000,staleTime:240_000,refetchOnWindowFocus:true});
   const now = clock.data ? serverNow(clock.data).getTime() : Date.now();
   const today = appDateKey(new Date(now));
   const start = shiftDashboardDate(dashboardDate,-6);

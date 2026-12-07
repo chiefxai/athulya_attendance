@@ -43,3 +43,9 @@ Create a separate Vercel project with the QA API Gateway URL using the existing 
 ## Validation
 
 Test authenticated API requests, single-instance concurrency, scheduled jobs, idempotency, provider-capacity deferrals, webhook processing and billable instance time with synthetic data. Compare the same workload before and after the billing changes. Only after passing review should changes be promoted to Dev/Prod.
+
+## Worker call ownership and frontend polling
+
+QA always sets `CALL_TASK_EXECUTION_OWNER=worker`. Cloud Tasks delivers directly to the private QA Worker with OIDC and the shared task secret. The worker uses the existing persisted dispatch lease and global provider capacity guard. The API task route returns 503 without placing calls; frontend requests and durable job submission remain on the API. Dev and Prod retain the legacy execution owner until `call_dispatch_to_worker=true` is explicitly applied after pausing dispatch, stopping the publisher, reconciling all old API-targeted tasks and durable dispatch intents, and verifying the new worker route. Never purge tasks indiscriminately; inspect ambiguous provider attempts and preserve job IDs. The AWS bridge still wakes the worker via API Gateway; this change does not bypass it. Compare 429 counts and billable time with matched workloads; moving placement alone does not eliminate provider-capacity deferrals.
+
+Clock calibration now refreshes every five minutes, live attendance lists every 30–60 seconds, and older attendance/scheduled-call views stop periodic polling (refresh on focus). Yesterday remains live to protect overnight duties. Active manual sync and live call queue polling remain fast. Verify freshness and user actions before promotion.

@@ -8,7 +8,7 @@ const { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAt
 const { verifyChiefVoiceSignature, normalizeChiefVoiceWebhook, normalizeChiefVoiceFailureWebhook } = require("../infrastructure/integrations/chiefvoice-webhook");
 const { authenticateSarvamEvent } = require("../infrastructure/integrations/sarvam-webhook");
 const { processChiefVoiceResult, processChiefVoiceFailure } = require("../domain/attendance/chiefvoice-result");
-const { executeCloudCallTask } = require("../domain/attendance/cloud-call-task");
+const { createCloudCallTaskHttpHandler } = require("../domain/attendance/cloud-call-task");
 const { mockCloudRunRequestOptions } = require("../infrastructure/integrations/mock-cloud-run-auth");
 
 function createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler = null }) {
@@ -108,22 +108,11 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     } catch (error) { return next(error); }
   });
 
-  router.post("/internal/tasks/place-call", async (req, res) => {
-    const expected = Buffer.from(String(process.env.CALL_TASK_SHARED_SECRET || ""));
-    const supplied = Buffer.from(String(req.get("x-call-task-token") || ""));
-    if (expected.length < 32 || expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
-      return res.status(401).json({ error: "Invalid task credentials" });
-    }
-    if (typeof placeCallHandler !== "function") return res.status(503).json({ error: "Call task handler is unavailable" });
-    try {
-      const status = await executeCloudCallTask({ jobId: req.body?.jobId, queue, placeCallHandler });
-      if (status === 503) console.warn("[attendance-task] dispatch unavailable or legacy", { code: "dispatch_reconciliation_required" });
-      return res.status(status).send();
-    } catch (error) {
-      console.error("[attendance-task] dispatch processing failed", { code: "dispatch_processing_failed" });
-      return res.status(500).json({ error: "Call task processing failed" });
-    }
-  });
+  router.post("/internal/tasks/place-call", createCloudCallTaskHttpHandler({
+    queue,
+    placeCallHandler,
+    enabled: process.env.CALL_TASK_EXECUTION_OWNER !== "worker",
+  }));
 
   router.post("/sarvam/context", async (req, res) => {
     const expected = Buffer.from(String(process.env.SARVAM_CONTEXT_TOKEN || ""));

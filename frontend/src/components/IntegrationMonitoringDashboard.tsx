@@ -15,7 +15,7 @@ function Line({label,value}:{label:string;value:string|number}) {
 export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:string;isToday:boolean;preferences:DashboardPreferences}) {
  const live=useQuery({queryKey:["dashboard-integration-live"],queryFn:fetchIntegrationMonitorLive,staleTime:25_000,refetchInterval:30_000});
  const needsDelivery=widgetVisible(preferences,"attendance-delivery");
- const delivery=useQuery({queryKey:["dashboard-integration-delivery",date],queryFn:()=>fetchIntegrationDelivery(date),enabled:needsDelivery,staleTime:25_000,refetchInterval:needsDelivery?(isToday?30_000:60_000):false});
+ const delivery=useQuery({queryKey:["dashboard-integration-delivery",date],queryFn:()=>fetchIntegrationDelivery(date),enabled:needsDelivery,staleTime:25_000,refetchInterval:needsDelivery&&isToday?30_000:false,refetchOnWindowFocus:true});
  const [selection,setSelection]=useState<{date:string;status:IntegrationDeliveryStatus|"all";title:string}|null>(null);
  const [history,setHistory]=useState(false);
  const [page,setPage]=useState(0),[limit,setLimit]=useState(25);

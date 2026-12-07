@@ -110,6 +110,12 @@ variable "qa_enable_auto_sync" {
   description = "Enable the QA twice-daily sync only after configuring an isolated test Athulya integration."
 }
 
+variable "call_dispatch_to_worker" {
+  type        = bool
+  default     = false
+  description = "Move Cloud Tasks call execution to Worker. Always enabled in QA; enable in Dev/Prod only after reconciling legacy API-targeted tasks."
+}
+
 variable "environment" {
   type        = string
   description = "Isolated deployment name; use dev, qa, or prod."
@@ -324,7 +330,12 @@ locals {
     worker_backend_url  = coalesce(google_cloud_run_v2_service.worker.uri, "https://pending.invalid")
     sarvam_function_url = coalesce(try(google_cloudfunctions2_function.sarvam_webhook.service_config[0].uri, null), "https://pending.invalid")
   })
-  call_task_url = "${coalesce(google_cloud_run_v2_service.api.uri, "https://pending.invalid")}/api/call-service/internal/tasks/place-call"
+  worker_executes_calls = var.environment == "qa" || var.call_dispatch_to_worker
+  # Use the documented deterministic Cloud Run URL to avoid a reference from
+  # the worker service's own environment back to its computed service URI.
+  worker_task_origin = "https://attendance-${var.environment}-worker-${data.google_project.current.number}.${var.region}.run.app"
+  call_task_origin   = local.worker_executes_calls ? local.worker_task_origin : coalesce(google_cloud_run_v2_service.api.uri, "https://pending.invalid")
+  call_task_url      = "${local.call_task_origin}/api/call-service/internal/tasks/place-call"
 }
 
 data "google_project" "current" {
@@ -991,9 +1002,19 @@ resource "google_cloud_scheduler_job" "athulya_schedule_sync" {
   depends_on = [google_cloud_run_v2_service_iam_member.scheduler_invokes_athulya_sync]
 }
 
+# Keep the existing API grant until the legacy queue is drained. The API
+# execution flag prevents new placements there after the reviewed cutover.
 resource "google_cloud_run_v2_service_iam_member" "cloud_tasks_invokes_api" {
   name     = google_cloud_run_v2_service.api.name
   location = google_cloud_run_v2_service.api.location
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.worker.email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "cloud_tasks_invokes_worker" {
+  count    = local.worker_executes_calls ? 1 : 0
+  name     = google_cloud_run_v2_service.worker.name
+  location = google_cloud_run_v2_service.worker.location
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.worker.email}"
 }
@@ -1320,6 +1341,10 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "CALL_TASK_INVOKER_SERVICE_ACCOUNT"
         value = google_service_account.worker.email
       }
+      env {
+        name  = "CALL_TASK_EXECUTION_OWNER"
+        value = local.worker_executes_calls ? "worker" : "api"
+      }
       dynamic "env" {
         for_each = local.api_runtime_secret_env
         content {
@@ -1361,10 +1386,11 @@ resource "google_cloud_run_v2_service" "api" {
 }
 
 resource "google_cloud_run_v2_service" "worker" {
-  name     = "attendance-${var.environment}-worker"
-  location = var.region
-  project  = var.project_id
-  ingress  = "INGRESS_TRAFFIC_ALL"
+  name             = "attendance-${var.environment}-worker"
+  location         = var.region
+  project          = var.project_id
+  ingress          = "INGRESS_TRAFFIC_ALL"
+  custom_audiences = local.worker_executes_calls ? [local.worker_task_origin] : []
   template {
     timeout                          = "110s"
     max_instance_request_concurrency = var.environment == "qa" ? 4 : 1
@@ -1536,6 +1562,10 @@ resource "google_cloud_run_v2_service" "worker" {
       env {
         name  = "CALL_TASK_INVOKER_SERVICE_ACCOUNT"
         value = google_service_account.worker.email
+      }
+      env {
+        name  = "CALL_TASK_EXECUTION_OWNER"
+        value = local.worker_executes_calls ? "worker" : "api"
       }
       env {
         name  = "CALL_TASK_TARGET_URL"
