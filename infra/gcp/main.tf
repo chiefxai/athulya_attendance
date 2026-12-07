@@ -888,17 +888,22 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     min_instance_count               = 0
     max_instance_request_concurrency = 1
     ingress_settings                 = "ALLOW_ALL"
-    environment_variables = {
+    environment_variables = merge({
       NODE_ENV     = "production"
       ENVIRONMENT  = var.environment
       APP_ENV      = var.environment == "dev" ? "development" : "production"
       APP_TIMEZONE = "Asia/Kolkata"
-    }
+      }, var.environment == "dev" ? {
+      MOCK_PLATFORM_UPSTREAM_URL   = google_cloud_run_v2_service.mock_athulya[0].uri
+      MOCK_PLATFORM_CLOUD_RUN_AUTH = "true"
+    } : {})
     dynamic "secret_environment_variables" {
-      for_each = {
+      for_each = merge({
         DATABASE_URL                       = var.worker_secret_env["DATABASE_URL"]
         ATHULYA_CREDENTIALS_ENCRYPTION_KEY = var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"]
-      }
+        }, var.environment == "dev" ? {
+        ATHULYA_MOCK_API_KEY = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+      } : {})
       content {
         key        = secret_environment_variables.key
         project_id = var.project_id
@@ -919,6 +924,8 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     google_artifact_registry_repository_iam_member.function_build_image_writer,
     google_storage_bucket_object.sarvam_webhook_source,
     google_secret_manager_secret_iam_member.athulya_sync_secrets,
+    google_secret_manager_secret_iam_member.mock_platform_api_key_sync,
+    google_cloud_run_v2_service_iam_member.mock_athulya_invoker,
     google_compute_instance.postgres,
     google_cloudfunctions2_function.sarvam_webhook,
   ]
@@ -1010,6 +1017,126 @@ resource "google_cloud_run_v2_job" "migrate" {
   depends_on = [google_project_service.required, google_compute_instance.postgres]
 }
 
+
+# Dev-only standalone mock. IAM authentication is mandatory; the API key is
+# retained as application-level authentication and fixture state stays in Postgres.
+resource "google_service_account" "mock_athulya" {
+  count        = var.environment == "dev" ? 1 : 0
+  account_id   = "attendance-dev-mock-athulya"
+  display_name = "Attendance Dev mock Athulya runtime"
+}
+
+resource "google_secret_manager_secret_iam_member" "mock_athulya_database" {
+  count     = var.environment == "dev" ? 1 : 0
+  project   = var.project_id
+  secret_id = var.api_secret_env["DATABASE_URL"]
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.mock_athulya[0].email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "mock_athulya_key" {
+  count     = var.environment == "dev" ? 1 : 0
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.mock_athulya[0].email}"
+}
+
+resource "google_cloud_run_v2_service" "mock_athulya" {
+  count    = var.environment == "dev" ? 1 : 0
+  name     = "attendance-dev-mock-athulya"
+  project  = var.project_id
+  location = var.region
+  # Publicly routable HTTPS endpoint, but only explicitly authorized IAM
+  # identities can invoke it. No allUsers binding or API Gateway route.
+  ingress = "INGRESS_TRAFFIC_ALL"
+  template {
+    service_account                  = google_service_account.mock_athulya[0].email
+    max_instance_request_concurrency = 10
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 1
+    }
+    containers {
+      image   = var.api_image
+      command = ["node", "src/mock-platform/server.js"]
+      ports { container_port = 4000 }
+      env {
+        name  = "MOCK_PLATFORM_STATE_KEY"
+        value = var.default_organization_id
+      }
+      env {
+        name  = "APP_TIMEZONE"
+        value = "Asia/Kolkata"
+      }
+      env {
+        name = "DATABASE_URL"
+        value_source {
+          secret_key_ref {
+            secret  = var.api_secret_env["DATABASE_URL"]
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name = "ATHULYA_MOCK_API_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+            version = "latest"
+          }
+        }
+      }
+      resources {
+        limits   = { cpu = "1", memory = "256Mi" }
+        cpu_idle = true
+      }
+      startup_probe {
+        tcp_socket { port = 4000 }
+        period_seconds    = 5
+        timeout_seconds   = 2
+        failure_threshold = 12
+      }
+    }
+    vpc_access {
+      egress = "PRIVATE_RANGES_ONLY"
+      network_interfaces {
+        network    = google_compute_network.postgres.name
+        subnetwork = google_compute_subnetwork.postgres.name
+        tags       = ["attendance-${var.environment}-postgres-client"]
+      }
+    }
+  }
+  depends_on = [
+    google_project_service.required,
+    google_compute_instance.postgres,
+    google_secret_manager_secret_version.mock_platform_api_key,
+    google_secret_manager_secret_iam_member.mock_athulya_database,
+    google_secret_manager_secret_iam_member.mock_athulya_key,
+  ]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "mock_athulya_invoker" {
+  for_each = var.environment == "dev" ? {
+    api    = google_service_account.api.email
+    worker = google_service_account.worker.email
+    sync   = google_service_account.athulya_sync.email
+  } : {}
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.mock_athulya[0].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${each.value}"
+}
+
+resource "google_secret_manager_secret_iam_member" "mock_platform_api_key_sync" {
+  count     = var.environment == "dev" ? 1 : 0
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.athulya_sync.email}"
+}
+
 resource "google_cloud_run_v2_service" "api" {
   name     = "attendance-${var.environment}-api"
   location = var.region
@@ -1086,7 +1213,14 @@ resource "google_cloud_run_v2_service" "api" {
         for_each = var.environment == "dev" ? [1] : []
         content {
           name  = "MOCK_PLATFORM_UPSTREAM_URL"
-          value = "http://localhost:4000"
+          value = google_cloud_run_v2_service.mock_athulya[0].uri
+        }
+      }
+      dynamic "env" {
+        for_each = var.environment == "dev" ? [1] : []
+        content {
+          name  = "MOCK_PLATFORM_CLOUD_RUN_AUTH"
+          value = "true"
         }
       }
       dynamic "env" {
@@ -1181,51 +1315,9 @@ resource "google_cloud_run_v2_service" "api" {
           }
         }
       }
-      resources { limits = { cpu = "1", memory = "1Gi" } }
-    }
-    dynamic "containers" {
-      for_each = var.environment == "dev" ? [1] : []
-      content {
-        name    = "mock-athulya"
-        image   = var.api_image
-        command = ["node", "src/mock-platform/server.js"]
-        env {
-          name  = "PORT"
-          value = "4000"
-        }
-        env {
-          name = "DATABASE_URL"
-          value_source {
-            secret_key_ref {
-              secret  = local.api_runtime_secret_env["DATABASE_URL"]
-              version = "latest"
-            }
-          }
-        }
-        env {
-          name  = "MOCK_PLATFORM_STATE_KEY"
-          value = var.default_organization_id
-        }
-        env {
-          name  = "APP_TIMEZONE"
-          value = "Asia/Kolkata"
-        }
-        env {
-          name = "ATHULYA_MOCK_API_KEY"
-          value_source {
-            secret_key_ref {
-              secret  = google_secret_manager_secret.mock_platform_api_key[0].secret_id
-              version = "latest"
-            }
-          }
-        }
-        startup_probe {
-          tcp_socket { port = 4000 }
-          period_seconds    = 5
-          timeout_seconds   = 2
-          failure_threshold = 12
-        }
-        resources { limits = { cpu = "0.5", memory = "256Mi" } }
+      resources {
+        limits   = { cpu = "1", memory = "1Gi" }
+        cpu_idle = true
       }
     }
     vpc_access {
@@ -1247,6 +1339,7 @@ resource "google_cloud_run_v2_service" "api" {
     google_secret_manager_secret_version.recordings_secret_key,
     google_secret_manager_secret_iam_member.mock_platform_api_key,
     google_secret_manager_secret_version.mock_platform_api_key,
+    google_cloud_run_v2_service_iam_member.mock_athulya_invoker,
   ]
 }
 
@@ -1313,7 +1406,14 @@ resource "google_cloud_run_v2_service" "worker" {
         for_each = var.environment == "dev" ? [1] : []
         content {
           name  = "MOCK_PLATFORM_UPSTREAM_URL"
-          value = "http://localhost:4000"
+          value = google_cloud_run_v2_service.mock_athulya[0].uri
+        }
+      }
+      dynamic "env" {
+        for_each = var.environment == "dev" ? [1] : []
+        content {
+          name  = "MOCK_PLATFORM_CLOUD_RUN_AUTH"
+          value = "true"
         }
       }
       dynamic "env" {
@@ -1436,51 +1536,9 @@ resource "google_cloud_run_v2_service" "worker" {
           }
         }
       }
-      resources { limits = { cpu = "1", memory = "1Gi" } }
-    }
-    dynamic "containers" {
-      for_each = var.environment == "dev" ? [1] : []
-      content {
-        name    = "mock-athulya"
-        image   = var.api_image
-        command = ["node", "src/mock-platform/server.js"]
-        env {
-          name  = "PORT"
-          value = "4000"
-        }
-        env {
-          name = "DATABASE_URL"
-          value_source {
-            secret_key_ref {
-              secret  = local.worker_runtime_secret_env["DATABASE_URL"]
-              version = "latest"
-            }
-          }
-        }
-        env {
-          name  = "MOCK_PLATFORM_STATE_KEY"
-          value = var.default_organization_id
-        }
-        env {
-          name  = "APP_TIMEZONE"
-          value = "Asia/Kolkata"
-        }
-        env {
-          name = "ATHULYA_MOCK_API_KEY"
-          value_source {
-            secret_key_ref {
-              secret  = google_secret_manager_secret.mock_platform_api_key[0].secret_id
-              version = "latest"
-            }
-          }
-        }
-        startup_probe {
-          tcp_socket { port = 4000 }
-          period_seconds    = 5
-          timeout_seconds   = 2
-          failure_threshold = 12
-        }
-        resources { limits = { cpu = "0.5", memory = "256Mi" } }
+      resources {
+        limits   = { cpu = "1", memory = "1Gi" }
+        cpu_idle = true
       }
     }
     vpc_access {
@@ -1503,6 +1561,7 @@ resource "google_cloud_run_v2_service" "worker" {
     google_secret_manager_secret_version.recordings_secret_key,
     google_secret_manager_secret_iam_member.mock_platform_api_key,
     google_secret_manager_secret_version.mock_platform_api_key,
+    google_cloud_run_v2_service_iam_member.mock_athulya_invoker,
   ]
 }
 

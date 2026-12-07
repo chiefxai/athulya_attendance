@@ -9,6 +9,7 @@ const { verifyChiefVoiceSignature, normalizeChiefVoiceWebhook, normalizeChiefVoi
 const { authenticateSarvamEvent } = require("../infrastructure/integrations/sarvam-webhook");
 const { processChiefVoiceResult, processChiefVoiceFailure } = require("../domain/attendance/chiefvoice-result");
 const { executeCloudCallTask } = require("../domain/attendance/cloud-call-task");
+const { mockCloudRunRequestOptions } = require("../infrastructure/integrations/mock-cloud-run-auth");
 
 function createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler = null }) {
   if (!express?.Router) throw new Error("An Express-compatible module is required");
@@ -426,7 +427,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
       const options = { method: req.method, headers, signal: AbortSignal.timeout(10000) };
       if (req.method === "POST") { headers["content-type"] = "application/json"; options.body = JSON.stringify(req.body || {}); }
-      const upstream = await fetch(upstreamUrl, options);
+      const upstream = await fetch(upstreamUrl, await mockCloudRunRequestOptions(upstreamUrl, options));
       const responseText = await upstream.text();
       res.status(upstream.status).set("Content-Type", upstream.headers.get("content-type") || "application/json").set("Cache-Control", "no-store").send(responseText);
     } catch (error) { fail(res, error); }
@@ -441,12 +442,14 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       const base = String(process.env.MOCK_PLATFORM_UPSTREAM_URL || "");
       if (!key || !base) return res.status(503).json({ error: "Mock server credentials or upstream URL are not configured." });
       const suffix = scheduleId ? `/${encodeURIComponent(scheduleId)}` : "";
-      const upstream = await fetch(`${base}/mock/schedules${suffix}`, {
+      const target = `${base}/mock/schedules${suffix}`;
+      const options = await mockCloudRunRequestOptions(target, {
         method,
         headers: { "x-api-key": key, accept: "application/json", ...(method !== "GET" && method !== "DELETE" ? { "content-type": "application/json" } : {}) },
         ...(method !== "GET" && method !== "DELETE" ? { body: JSON.stringify(req.body || {}) } : {}),
         signal: AbortSignal.timeout(10000),
       });
+      const upstream = await fetch(target, options);
       const responseText = await upstream.text();
       res.status(upstream.status).set("Content-Type", upstream.headers.get("content-type") || "application/json").set("Cache-Control", "no-store").send(responseText);
     } catch (error) { fail(res, error); }

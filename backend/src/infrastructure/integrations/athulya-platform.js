@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { resilientRequest } = require("./resilient-request");
+const { mockCloudRunAudience, mockCloudRunRequestOptions } = require("./mock-cloud-run-auth");
 
 const DEFAULT_BASE_URL = "https://homecare.athulyaliving.net/api";
 
@@ -40,8 +41,9 @@ function validateBaseUrl(value) {
   const configuredMockUrl = String(process.env.ATHULYA_MOCK_API_BASE_URL || (upstreamMockBase ? `${upstreamMockBase}/api` : "")).trim();
   const matchesConfiguredMock = Boolean(configuredMockUrl)
     && parsed.toString().replace(/\/$/, "") === new URL(configuredMockUrl).toString().replace(/\/$/, "")
-    && parsed.protocol === "http:"
-    && ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname);
+    && !parsed.username && !parsed.password && !parsed.search && !parsed.hash
+    && ((parsed.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname))
+      || (parsed.origin === mockCloudRunAudience() && parsed.pathname.replace(/\/$/, "") === "/api"));
   if (!officialHost && !matchesConfiguredMock) {
     throw new Error("Athulya API Base URL must use HTTPS on an athulyaliving.net host, or exactly match ATHULYA_MOCK_API_BASE_URL for local testing");
   }
@@ -262,7 +264,8 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
-      const response = await fetchImpl(url, { headers: { "x-api-key": apiKey, Accept: "application/json" }, signal: controller.signal });
+      const options = await mockCloudRunRequestOptions(url, { headers: { "x-api-key": apiKey, Accept: "application/json" }, signal: controller.signal });
+      const response = await fetchImpl(url, options);
       const text = await response.text();
       if (!response.ok) {
         const error = new Error(`Athulya returned HTTP ${response.status}${text ? `: ${text.slice(0, 500)}` : ""}`);

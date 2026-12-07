@@ -2,6 +2,7 @@
 
 const { resolveAthulyaConnection } = require("./athulya-platform");
 const { resilientRequest } = require("./resilient-request");
+const { mockCloudRunRequestOptions } = require("./mock-cloud-run-auth");
 
 function formatTimingWithOffset(value, timeZone = process.env.APP_TIMEZONE || "Asia/Kolkata") {
   const date = value instanceof Date ? value : new Date(value);
@@ -33,12 +34,13 @@ function createAthulyaAttendanceClient({ repository, fetchImpl = globalThis.fetc
     const payload = { schedule_id: String(scheduleId), type, timing: formatTimingWithOffset(timing) };
     const timeoutMs = Math.max(1_000, Math.min(Number(process.env.ATHULYA_ATTENDANCE_TIMEOUT_MS) || 15_000, 120_000));
     return resilientRequest(`athulya:${new URL(baseUrl).host}`, async () => {
-    const response = await fetchImpl(endpoint, {
+    const options = await mockCloudRunRequestOptions(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-api-key": apiKey, ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}) },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(timeoutMs),
     });
+    const response = await fetchImpl(endpoint, options);
     const text = await response.text();
     let body = null;
     try { body = text ? JSON.parse(text) : null; }
