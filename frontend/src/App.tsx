@@ -1,3 +1,4 @@
+import { ToastProvider } from "./components/ToastProvider";
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
@@ -131,6 +132,7 @@ function App() {
         <Drawer variant="permanent" open sx={{ display: { xs: "none", md: "block" }, "& .MuiDrawer-paper": { width: drawerWidth, boxSizing: "border-box", borderRight: "1px solid #e8eeeb" } }}>{drawer}</Drawer>
       </Box>
       <Box component="main" sx={{ flex: "1 1 auto", minWidth: 0, maxWidth: { xs: "100%", md: `calc(100% - ${drawerWidth}px)` }, boxSizing: "border-box", pl: { xs: "max(4px, env(safe-area-inset-left, 0px))", sm: "max(8px, env(safe-area-inset-left, 0px))", md: 3, lg: 5 }, pr: { xs: "max(4px, env(safe-area-inset-right, 0px))", sm: "max(8px, env(safe-area-inset-right, 0px))", md: 3, lg: 5 }, pt: { xs: "calc(var(--mobile-header-height) + var(--mobile-page-top-gap))", md: "104px" }, pb: { xs: "var(--mobile-page-bottom-gap)", md: 6 } }}>
+        <ToastProvider key={user.id}>
         <PageHeaderTargetContext.Provider value={headerTarget}>
         <Routes>
           <Route path="/" element={<OperationsPage isAdmin={user.role === "admin"} userId={user.id} />} />
@@ -152,6 +154,7 @@ function App() {
           <Route path="*" element={<OverviewPage key={user.id+":"+user.role} isAdmin={user.role === "admin"} userId={user.id} />} />
         </Routes>
         </PageHeaderTargetContext.Provider>
+        </ToastProvider>
       </Box>
       <MobileNavigation items={mobileItems} userName={user.displayName||"Operations user"} userContact={user.email||user.phone} onChangePassword={()=>setChangePasswordOpen(true)} onLogout={()=>void logout()}/>
     </Box>

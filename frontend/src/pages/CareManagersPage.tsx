@@ -1,3 +1,4 @@
+import { useToast } from "../components/ToastProvider";
 import { useEffect, useState, type FormEvent } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
@@ -59,14 +60,17 @@ export function CareManagersPage() {
   });
   useEffect(() => setPage(0), [managers.length, sortBy, search, statusFilter]);
   const pageManagers = sortedManagers.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
+  const notify = useToast();
   const toggle = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) => setCareManagerActive(id, active),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ["care-managers"] }),
+    onSuccess: () => { void client.invalidateQueries({ queryKey: ["care-managers"] }); notify({ severity: "success", text: "Care Manager account updated." }); },
+    onError: error => notify({ severity: "error", text: "Could not update account: " + errorMessage(error) }),
   });
   const reset = useMutation({
     mutationFn: ({ id, password }: { id: string; password: string }) => resetCareManagerPassword(id, password),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["care-managers"] });
+      notify({ severity: "success", text: "Password reset. The Care Manager must choose a new password at their next sign-in." });
       setPasswordTarget(null);
       setNewPassword("");
       setError("");
@@ -76,6 +80,7 @@ export function CareManagersPage() {
     mutationFn: ({ id, password }: { id: string; password: string }) => provisionCareManagerAccount(id, password),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["care-managers"] });
+      notify({ severity: "success", text: "Account provided. The Care Manager can sign in with their registered phone number and must change the temporary password." });
       setAccountTarget(null);
       setAccountPassword("");
       setError("");
@@ -103,10 +108,6 @@ export function CareManagersPage() {
   return <Stack spacing={{xs:1,md:1.75}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:320}, pb:0 }}>
     <PageHeader eyebrow="ORGANIZATION / CARE MANAGERS" title="Care Managers" description="Manage care manager accounts, integration identifiers, and access status." />
     {query.isError && <Alert severity="error">Could not load Care Managers: {errorMessage(query.error)}</Alert>}
-    {toggle.isError && <Alert severity="error">Could not update account: {errorMessage(toggle.error)}</Alert>}
-    {reset.isSuccess && <Alert severity="success">Password reset. The Care Manager must choose a new password at their next sign-in.</Alert>}
-    {provision.isSuccess && <Alert severity="success">Account provided. The Care Manager can sign in with their registered phone number and must change the temporary password.</Alert>}
-    {provision.isError && <Alert severity="error">Could not provide account: {errorMessage(provision.error)}</Alert>}
     <Card sx={operationsListCardSx}>
       <CardContent sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: { xs: "visible", md: "hidden" }, p: 0 }}>
         <SearchFilterBar stickyOnMobile

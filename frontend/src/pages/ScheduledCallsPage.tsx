@@ -1,3 +1,4 @@
+import { useToast } from "../components/ToastProvider";
 import { useEffect, useMemo, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
@@ -122,18 +123,18 @@ export function ScheduledCallsPage() {
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null);
   const [detailsTab, setDetailsTab] = useState(0);
   const [search, setSearch] = useState("");
-  const [retryMessage, setRetryMessage] = useState("");
+  const notify = useToast();
   const retryMutation = useMutation({
     mutationFn: (taskIds: string[]) => retryAttendanceTasksNow(taskIds),
     onSuccess: async (result) => {
-      setRetryMessage(`${result.enqueued.length} call${result.enqueued.length === 1 ? "" : "s"} queued to start as soon as a call slot is available.`);
+      notify({ severity: "success", text: `${result.enqueued.length} call${result.enqueued.length === 1 ? "" : "s"} queued to start as soon as a call slot is available.` });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["admin-scheduled-calls", "system-queue", selectedDate] }),
         queryClient.invalidateQueries({ queryKey: ["attendance"] }),
         queryClient.invalidateQueries({ queryKey: ["session-artifacts"] }),
       ]);
     },
-    onError: (error) => setRetryMessage(error instanceof Error ? error.message : "Could not queue this call for retry."),
+    onError: (error) => notify({ severity: "error", text: error instanceof Error ? error.message : "Could not queue this call for retry." }),
   });
   const schedulesQuery = useQuery({
     queryKey: ["admin-scheduled-calls", "athulya", selectedDate],
@@ -234,7 +235,7 @@ export function ScheduledCallsPage() {
     { label: "View details", onClick: () => { setSelectedRowKey(row.key); setDetailsTab(0); } },
     ...(systemCallsQuery.isSuccess && canRetryCall(row) ? [{ label: "Retry now", disabled: retryMutation.isPending, onClick: () => {
       if (window.confirm("Retry this " + row.stage.toLowerCase() + " call for " + row.caregiverName + " now?")) {
-        setRetryMessage(""); retryMutation.mutate([row.systemItem!.taskId]);
+        retryMutation.mutate([row.systemItem!.taskId]);
       }
     } }] : []),
   ]} />;
@@ -250,7 +251,6 @@ export function ScheduledCallsPage() {
       {(schedulesQuery.isLoading || systemCallsQuery.isFetching) && <LinearProgress sx={{ flexShrink: 0 }} />}
       {schedulesQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not load Athulya schedules. Check the Athulya sync status in Settings.</Alert>}
       {systemCallsQuery.isError && <Alert severity="error" sx={{ m: 2, flexShrink: 0 }}>Could not verify the system call queue. Queue status is not available.</Alert>}
-      {retryMessage && <Alert severity={retryMutation.isError ? "error" : "success"} sx={{ m: 2, flexShrink: 0 }}>{retryMessage}</Alert>}
       <SearchFilterBar stickyOnMobile search={search} onSearchChange={value => { setSearch(value); setPage(0); }} searchLabel="Search patient, caregiver, staff or schedule ID"
         activeFilters={Number(stageFilter !== "all") + Number(statusFilter !== "all")} onClearFilters={() => { setStageFilter("all"); setStatusFilter("all"); setPage(0); }} resultCount={filtered.length} resultLabel="calls" showDone
         filters={<>

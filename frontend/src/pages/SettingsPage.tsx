@@ -1,3 +1,4 @@
+import { useToast } from "../components/ToastProvider";
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Accordion, AccordionSummary, AccordionDetails, Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControl, FormControlLabel, Grid, InputLabel, MenuItem, Select, Stack, Switch, Tab, Tabs, TextField, Typography } from "@mui/material";
@@ -52,27 +53,32 @@ export function SettingsPage({ section }: { section: "calling" | "athulya" }) {
   }, [integration.data]);
 
 
+  const notify = useToast();
   const save = useMutation({
     mutationFn: saveCallingSettings,
     onSuccess: (data) => {
+      notify({ severity: "success", text: "Calling settings saved." });
       queryClient.setQueryData(["calling-settings"], data);
       setForm((current) => ({ ...current, chiefvoiceWebhookSecret: "", clearChiefVoiceWebhookSecret: false, chiefvoiceApiKey: "", clearChiefVoiceApiKey: false, sarvamApiKey: "", clearSarvamApiKey: false }));
     },
+    onError: error => notify({ severity: "error", text: settingError(error) }),
   });
   const reset = useMutation({
     mutationFn: resetCallingSettings,
-    onSuccess: (data) => queryClient.setQueryData(["calling-settings"], data),
+    onSuccess: (data) => { queryClient.setQueryData(["calling-settings"], data); notify({ severity: "success", text: "Workspace overrides cleared; environment defaults are active." }); },
+    onError: error => notify({ severity: "error", text: settingError(error) }),
   });
-  const saveIntegration = useMutation({ mutationFn: saveAthulyaIntegration, onSuccess: (data) => { queryClient.setQueryData(["athulya-integration"], data); setIntegrationForm((current) => ({ ...current, apiKey: "" })); } });
-  const updateMockPlatform = useMutation({ mutationFn: setMockPlatformServerEnabled, onSuccess: (data) => queryClient.setQueryData(["mock-platform-server"], data) });
-  const testIntegration = useMutation({ mutationFn: testAthulyaIntegration });
+  const saveIntegration = useMutation({ mutationFn: saveAthulyaIntegration, onSuccess: (data) => { queryClient.setQueryData(["athulya-integration"], data); setIntegrationForm((current) => ({ ...current, apiKey: "" })); notify({ severity: "success", text: "Athulya settings saved." }); }, onError: error => notify({ severity: "error", text: settingError(error) }) });
+  const updateMockPlatform = useMutation({ mutationFn: setMockPlatformServerEnabled, onSuccess: (data) => { queryClient.setQueryData(["mock-platform-server"], data); notify({ severity: "success", text: "Test server settings updated." }); }, onError: error => notify({ severity: "error", text: "Could not update the test server: " + settingError(error) }) });
+  const testIntegration = useMutation({ mutationFn: testAthulyaIntegration, onSuccess: data => notify({ severity: "success", text: `Connected. Athulya returned ${data.recordsReceived} schedule record(s) for ${data.scheduleDate}.` }), onError: error => notify({ severity: "error", text: "Connection test failed: " + settingError(error) }) });
   const manualSync = useMutation({
     mutationFn: () => startAthulyaSync({
       scheduleDate: manualSyncDate,
       careManagerId: manualSyncScope === "care_manager" ? manualSyncScopeId.trim() : undefined,
       branchId: manualSyncScope === "branch" ? manualSyncScopeId.trim() : undefined,
     }),
-    onSuccess: async () => {
+    onSuccess: async data => {
+      notify({ severity: "success", text: `Schedule import queued for ${data.scheduleDate}. The schedule and sync history views will refresh.` });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["athulya-sync-runs"] }),
         queryClient.invalidateQueries({ queryKey: ["athulya-schedules"] }),
@@ -80,6 +86,7 @@ export function SettingsPage({ section }: { section: "calling" | "athulya" }) {
         queryClient.invalidateQueries({ queryKey: ["athulya-integration"] }),
       ]);
     },
+    onError: error => notify({ severity: "error", text: "Schedule import could not be started: " + settingError(error) }),
   });
   const updateRetry = (key: keyof CallingForm["retry"], value: string) => {
     const number = Number(value);
@@ -181,10 +188,10 @@ export function SettingsPage({ section }: { section: "calling" | "athulya" }) {
 </Stack></AccordionDetails></Accordion>
         </Stack>}
       </Stack>
-      {settings.data && <Stack spacing={1} sx={{ flexShrink: 0, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper", p:{xs:1,md:1.5}, borderRadius: 1.5 }}>          {save.isError && <Alert severity="error">{settingError(save.error)}</Alert>}
-          {save.isSuccess && <Alert severity="success">Calling settings saved.</Alert>}
-          {reset.isError && <Alert severity="error">{settingError(reset.error)}</Alert>}
-          {reset.isSuccess && <Alert severity="success">Workspace overrides cleared; environment defaults are active.</Alert>}
+      {settings.data && <Stack spacing={1} sx={{ flexShrink: 0, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper", p:{xs:1,md:1.5}, borderRadius: 1.5 }}>          
+          
+          
+          
 <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="flex-end">            <Button variant="outlined" startIcon={reset.isPending ? <CircularProgress size={16} /> : <RestartAltRoundedIcon />} disabled={reset.isPending || save.isPending} onClick={() => { if (window.confirm("Reset all calling overrides to environment defaults?")) reset.mutate(); }}>Reset to .env defaults</Button>
             <Button type="submit" form="calling-settings-form" variant="contained" startIcon={save.isPending ? <CircularProgress size={16} color="inherit" /> : <SaveRoundedIcon />} disabled={save.isPending || reset.isPending}>Save settings</Button>
 </Stack></Stack>}
@@ -194,7 +201,7 @@ export function SettingsPage({ section }: { section: "calling" | "athulya" }) {
         <Typography variant="h6">Connection mode</Typography>
         <Typography variant="body2" color="text.secondary">When enabled, schedule imports and attendance submissions use the mock Athulya server. When disabled, they use the live Athulya URL and credentials saved below. Mock submissions clear when the mock service restarts.</Typography>
         {mockPlatform.isError && <Alert severity="error">Could not load test server settings: {settingError(mockPlatform.error)}</Alert>}
-        {updateMockPlatform.isError && <Alert severity="error">Could not update the test server: {settingError(updateMockPlatform.error)}</Alert>}
+        
         {mockPlatform.isSuccess && !mockPlatform.data?.configured && <Alert severity="warning">The mock platform server is provisioned only in Dev. Deploy the Dev Cloud Run API with its mock sidecar before enabling this server.</Alert>}
         {mockPlatform.isSuccess && <Alert severity={mockPlatform.data?.enabled ? "warning" : "info"}>{mockPlatform.data?.enabled ? "Active route: Mock Athulya server. Schedule sync and attendance posts will not reach Athulya." : "Active route: Live Athulya API. Schedule sync and confirmed attendance posts use the saved Athulya configuration."}</Alert>}
         <FormControlLabel
@@ -236,16 +243,16 @@ export function SettingsPage({ section }: { section: "calling" | "athulya" }) {
           {manualSyncScope !== "all" && <TextField size="small" label={manualSyncScope === "branch" ? "Branch ID" : "Care Manager ID"} value={manualSyncScopeId} onChange={(event) => setManualSyncScopeId(event.target.value)} />}
           <Button variant="contained" startIcon={manualSync.isPending ? <CircularProgress size={16} color="inherit" /> : <SyncRoundedIcon />} disabled={manualSync.isPending || !manualSyncDate || (!integration.data?.enabled && !mockPlatform.data?.enabled) || (manualSyncScope !== "all" && !manualSyncScopeId.trim())} onClick={() => manualSync.mutate()}>{manualSync.isPending ? "Importing…" : "Sync schedules now"}</Button>
         </Stack>
-        {manualSync.isError && <Alert severity="error">Schedule import could not be started: {settingError(manualSync.error)}</Alert>}
-        {manualSync.isSuccess && <Alert severity="success">Schedule import queued for {manualSync.data.scheduleDate}. The schedule and sync history views will refresh.</Alert>}
+        
+        
         {!integration.data?.enabled && !mockPlatform.data?.enabled && <Typography variant="caption" color="text.secondary">Enable the live integration or test server before starting a manual import.</Typography>}
       </Stack></CardContent></Card>
 
       </Stack>
-      {integration.data && <Stack spacing={1} sx={{ flexShrink: 0, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper", p:{xs:1,md:1.5}, borderRadius: 1.5 }}>        {saveIntegration.isError && <Alert severity="error">{settingError(saveIntegration.error)}</Alert>}
-        {saveIntegration.isSuccess && <Alert severity="success">Athulya settings saved.</Alert>}
-        {testIntegration.isError && <Alert severity="error">Connection test failed: {settingError(testIntegration.error)}</Alert>}
-        {testIntegration.isSuccess && <Alert severity="success">Connected. Athulya returned {testIntegration.data.recordsReceived} schedule record(s) for {testIntegration.data.scheduleDate}.</Alert>}
+      {integration.data && <Stack spacing={1} sx={{ flexShrink: 0, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper", p:{xs:1,md:1.5}, borderRadius: 1.5 }}>        
+        
+        
+        
 <Stack direction={{ xs: "column", sm: "row" }} spacing={1} justifyContent="flex-end">          <Button type="submit" form="athulya-settings-form" variant="contained" disabled={saveIntegration.isPending}>{saveIntegration.isPending ? "Saving…" : "Save configuration"}</Button>
           <Button variant="outlined" onClick={() => testIntegration.mutate({ apiBaseUrl: integrationForm.apiBaseUrl, apiKey: integrationForm.apiKey || undefined })} disabled={testIntegration.isPending || (!mockPlatform.data?.enabled && !integration.data.keyConfigured && !integrationForm.apiKey)}>{testIntegration.isPending ? "Testing…" : "Test connection"}</Button>
 </Stack></Stack>}
