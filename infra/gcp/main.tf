@@ -31,29 +31,29 @@ provider "google-beta" {
 }
 
 resource "random_password" "mock_platform_api_key" {
-  count   = var.environment == "dev" ? 1 : 0
+  count   = contains(["dev", "qa"], var.environment) ? 1 : 0
   length  = 48
   special = false
 }
 
 resource "google_secret_manager_secret" "mock_platform_api_key" {
-  count     = var.environment == "dev" ? 1 : 0
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
   project   = var.project_id
-  secret_id = "attendance-dev-mock-platform-api-key"
+  secret_id = "attendance-${var.environment}-mock-platform-api-key"
   replication {
     auto {}
   }
-  labels = { environment = "dev", purpose = "mock-platform" }
+  labels = { environment = var.environment, purpose = "mock-platform" }
 }
 
 resource "google_secret_manager_secret_version" "mock_platform_api_key" {
-  count       = var.environment == "dev" ? 1 : 0
+  count       = contains(["dev", "qa"], var.environment) ? 1 : 0
   secret      = google_secret_manager_secret.mock_platform_api_key[0].id
   secret_data = random_password.mock_platform_api_key[0].result
 }
 
 resource "google_secret_manager_secret_iam_member" "mock_platform_api_key" {
-  count     = var.environment == "dev" ? 1 : 0
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
   project   = var.project_id
   secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
   role      = "roles/secretmanager.secretAccessor"
@@ -61,7 +61,7 @@ resource "google_secret_manager_secret_iam_member" "mock_platform_api_key" {
 }
 
 resource "google_secret_manager_secret_iam_member" "mock_platform_api_key_worker" {
-  count     = var.environment == "dev" ? 1 : 0
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
   project   = var.project_id
   secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
   role      = "roles/secretmanager.secretAccessor"
@@ -921,7 +921,7 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
       ENVIRONMENT  = var.environment
       APP_ENV      = var.environment == "dev" ? "development" : "production"
       APP_TIMEZONE = "Asia/Kolkata"
-    }, var.environment == "dev" ? {
+      }, contains(["dev", "qa"], var.environment) ? {
       MOCK_PLATFORM_UPSTREAM_URL   = google_cloud_run_v2_service.mock_athulya[0].uri
       MOCK_PLATFORM_CLOUD_RUN_AUTH = "true"
     } : {})
@@ -929,7 +929,7 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
       for_each = merge({
         DATABASE_URL                       = var.worker_secret_env["DATABASE_URL"]
         ATHULYA_CREDENTIALS_ENCRYPTION_KEY = var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"]
-      }, var.environment == "dev" ? {
+        }, contains(["dev", "qa"], var.environment) ? {
         ATHULYA_MOCK_API_KEY = google_secret_manager_secret.mock_platform_api_key[0].secret_id
       } : {})
       content {
@@ -1056,16 +1056,16 @@ resource "google_cloud_run_v2_job" "migrate" {
 }
 
 
-# Dev-only standalone mock. IAM authentication is mandatory; the API key is
+# Dev and QA standalone Athulya mock. IAM authentication is mandatory; the API key is
 # retained as application-level authentication and fixture state stays in Postgres.
 resource "google_service_account" "mock_athulya" {
-  count        = var.environment == "dev" ? 1 : 0
-  account_id   = "attendance-dev-mock-athulya"
-  display_name = "Attendance Dev mock Athulya runtime"
+  count        = contains(["dev", "qa"], var.environment) ? 1 : 0
+  account_id   = "attendance-${var.environment}-mock-athulya"
+  display_name = "Attendance ${var.environment} mock Athulya runtime"
 }
 
 resource "google_secret_manager_secret_iam_member" "mock_athulya_database" {
-  count     = var.environment == "dev" ? 1 : 0
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
   project   = var.project_id
   secret_id = var.api_secret_env["DATABASE_URL"]
   role      = "roles/secretmanager.secretAccessor"
@@ -1073,7 +1073,7 @@ resource "google_secret_manager_secret_iam_member" "mock_athulya_database" {
 }
 
 resource "google_secret_manager_secret_iam_member" "mock_athulya_key" {
-  count     = var.environment == "dev" ? 1 : 0
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
   project   = var.project_id
   secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
   role      = "roles/secretmanager.secretAccessor"
@@ -1081,8 +1081,8 @@ resource "google_secret_manager_secret_iam_member" "mock_athulya_key" {
 }
 
 resource "google_cloud_run_v2_service" "mock_athulya" {
-  count    = var.environment == "dev" ? 1 : 0
-  name     = "attendance-dev-mock-athulya"
+  count    = contains(["dev", "qa"], var.environment) ? 1 : 0
+  name     = "attendance-${var.environment}-mock-athulya"
   project  = var.project_id
   location = var.region
   # Publicly routable HTTPS endpoint, but only explicitly authorized IAM
@@ -1155,7 +1155,7 @@ resource "google_cloud_run_v2_service" "mock_athulya" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "mock_athulya_invoker" {
-  for_each = var.environment == "dev" ? {
+  for_each = contains(["dev", "qa"], var.environment) ? {
     api    = google_service_account.api.email
     worker = google_service_account.worker.email
     sync   = google_service_account.athulya_sync.email
@@ -1168,7 +1168,7 @@ resource "google_cloud_run_v2_service_iam_member" "mock_athulya_invoker" {
 }
 
 resource "google_secret_manager_secret_iam_member" "mock_platform_api_key_sync" {
-  count     = var.environment == "dev" ? 1 : 0
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
   project   = var.project_id
   secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
   role      = "roles/secretmanager.secretAccessor"
@@ -1248,21 +1248,21 @@ resource "google_cloud_run_v2_service" "api" {
         value = "sarvam"
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name  = "MOCK_PLATFORM_UPSTREAM_URL"
           value = google_cloud_run_v2_service.mock_athulya[0].uri
         }
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name  = "MOCK_PLATFORM_CLOUD_RUN_AUTH"
           value = "true"
         }
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name = "ATHULYA_MOCK_API_KEY"
           value_source {
@@ -1446,21 +1446,21 @@ resource "google_cloud_run_v2_service" "worker" {
         value = var.aws_schedule_manager_url
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name  = "MOCK_PLATFORM_UPSTREAM_URL"
           value = google_cloud_run_v2_service.mock_athulya[0].uri
         }
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name  = "MOCK_PLATFORM_CLOUD_RUN_AUTH"
           value = "true"
         }
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name = "ATHULYA_MOCK_API_KEY"
           value_source {

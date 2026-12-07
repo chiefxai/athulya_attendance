@@ -28,3 +28,7 @@ Before applying the live mode, pause the outbound queue and stop the general mai
 ### Worker-owned outbound calls
 
 QA uses the worker-owned Cloud Tasks execution path by default. For Dev/Prod, set `call_dispatch_to_worker=true` only after the controlled queue reconciliation described in [QA deployment](../environments/qa/README.md). The API continues serving frontend operations and queueing durable jobs; the worker performs outbound provider execution. Provider callbacks remain on their dedicated function.
+
+### QA and Dev Athulya connection selection
+
+The standalone mock Athulya service is provisioned in Dev and QA (separate environment-scoped secrets and IAM). In Settings > Athulya Integration, select Mock Athulya API to use it for imports and attendance submission. The mock URL is shown read-only and validated against the provisioned endpoint; live credentials are never reused for it. QA blocks live Athulya; Production has no mock service. Sarvam remains real and QA calls are blocked unless a test number is explicitly allowlisted. Drain/reconcile pending work before switching sources in Dev; source provenance isolation is not implemented by this selector.

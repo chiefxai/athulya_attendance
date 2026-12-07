@@ -45,7 +45,7 @@ function validateBaseUrl(value) {
     && ((parsed.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname))
       || (parsed.origin === mockCloudRunAudience() && parsed.pathname.replace(/\/$/, "") === "/api"));
   if (!officialHost && !matchesConfiguredMock) {
-    throw new Error("Athulya API Base URL must use HTTPS on an athulyaliving.net host, or exactly match ATHULYA_MOCK_API_BASE_URL for local testing");
+    throw new Error("Athulya API Base URL must use HTTPS on an athulyaliving.net host, or exactly match the configured mock API URL");
   }
   parsed.pathname = parsed.pathname.replace(/\/+$/, "");
   parsed.search = "";
@@ -302,6 +302,7 @@ async function resolveAthulyaConnection(repository, organizationId) {
       mode: "mock",
     };
   }
+  if (process.env.ENVIRONMENT === "qa") throw new Error("QA requires the mock Athulya connection; live Athulya is disabled");
   if (!integration.enabled) throw new Error("Enable the Athulya integration before synchronising");
   if (!integration.encryptedApiKey) throw new Error("Athulya API key is not configured");
   return {

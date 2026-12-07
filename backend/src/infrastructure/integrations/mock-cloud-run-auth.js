@@ -1,13 +1,13 @@
 "use strict";
 
-// Only the exact configured Dev mock origin may receive a Google identity
+// Only the exact configured Dev/QA mock origin may receive a Google identity
 // token. Local Compose keeps its existing API-key-only transport.
 function mockCloudRunAudience(env = process.env) {
-  if (env.ENVIRONMENT !== "dev" || env.MOCK_PLATFORM_CLOUD_RUN_AUTH !== "true") return null;
+  if (!["dev", "qa"].includes(env.ENVIRONMENT) || env.MOCK_PLATFORM_CLOUD_RUN_AUTH !== "true") return null;
   const url = new URL(env.MOCK_PLATFORM_UPSTREAM_URL || "");
   if (url.protocol !== "https:" || !url.hostname.endsWith(".run.app") ||
       url.username || url.password || url.port || url.pathname !== "/" || url.search || url.hash) {
-    throw new Error("Invalid Dev mock Cloud Run origin");
+    throw new Error("Invalid mock Cloud Run origin");
   }
   return url.origin;
 }
@@ -22,7 +22,7 @@ async function mockCloudRunRequestOptions(target, options = {}, { env = process.
     redirect: "error",
     signal: AbortSignal.timeout(5000),
   });
-  if (!response.ok) throw new Error("Could not authenticate to the Dev mock Cloud Run service");
+  if (!response.ok) throw new Error("Could not authenticate to the mock Cloud Run service");
   const token = (await response.text()).trim();
   if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) throw new Error("Invalid mock Cloud Run identity token");
   return {

@@ -192,18 +192,26 @@ export function SettingsPage({ section }: { section: "calling" | "athulya" }) {
       <Stack spacing={{xs:1,sm:1.5}} sx={{ flex:{xs:"0 0 auto",md:"1 1 0"}, minHeight: 0, minWidth: 0, overflowY:{xs:"visible",md:"auto"}, overflowX:{xs:"visible",md:"hidden"}, overscrollBehaviorY: "contain", pr: 0.5, "& > *": { flexShrink: 0 }, "& > form > *": { flexShrink: 0 }, "& .MuiInputBase-root": { fontSize: 14 } }}>
               <Card><CardContent><Stack spacing={{xs:1,sm:2}}>
         <Typography variant="h6">Connection mode</Typography>
-        <Typography variant="body2" color="text.secondary">When enabled, schedule imports and attendance submissions use the mock Athulya server. When disabled, they use the live Athulya URL and credentials saved below. Mock submissions clear when the mock service restarts.</Typography>
+        <Typography variant="body2" color="text.secondary">Select the Athulya endpoint used for both schedule imports and attendance submissions. This does not change the Sarvam calling provider.</Typography>
         {mockPlatform.isError && <Alert severity="error">Could not load test server settings: {settingError(mockPlatform.error)}</Alert>}
         {updateMockPlatform.isError && <Alert severity="error">Could not update the test server: {settingError(updateMockPlatform.error)}</Alert>}
-        {mockPlatform.isSuccess && !mockPlatform.data?.configured && <Alert severity="warning">The mock platform server is provisioned only in Dev. Deploy the Dev Cloud Run API with its mock sidecar before enabling this server.</Alert>}
-        {mockPlatform.isSuccess && <Alert severity={mockPlatform.data?.enabled ? "warning" : "info"}>{mockPlatform.data?.enabled ? "Active route: Mock Athulya server. Schedule sync and attendance posts will not reach Athulya." : "Active route: Live Athulya API. Schedule sync and confirmed attendance posts use the saved Athulya configuration."}</Alert>}
-        <FormControlLabel
-          label={mockPlatform.data?.enabled ? "Mock server enabled" : "Mock server disabled"}
-          control={<Switch checked={mockPlatform.data?.enabled ?? false} disabled={!mockPlatform.data?.configured || mockPlatform.isLoading || updateMockPlatform.isPending}
-            onChange={(_, enabled) => { if (window.confirm(enabled ? "Switch imports and attendance submissions to the mock server? Voice calls may still be real." : "Switch imports and attendance submissions to live Athulya?")) updateMockPlatform.mutate(enabled); }} inputProps={{ "aria-label": "Enable test platform server" }} />}
-        />
+        {mockPlatform.isSuccess && !mockPlatform.data?.configured && <Alert severity="warning">The independent mock Athulya endpoint is not configured in this environment. It is available in Dev and QA, not Production.</Alert>}
+        {mockPlatform.isSuccess && <Alert severity={mockPlatform.data?.enabled ? "warning" : "info"}>{mockPlatform.data?.enabled ? "Active endpoint: Mock Athulya. Sarvam still places real calls to permitted recipients." : mockPlatform.data?.liveAllowed === false ? "No active Athulya endpoint. Select Mock Athulya to begin QA testing." : "Active endpoint: Live Athulya. Imports and attendance posts use the saved live configuration."}</Alert>}
+        <FormControl fullWidth>
+          <InputLabel>Active Athulya endpoint</InputLabel>
+          <Select label="Active Athulya endpoint" value={mockPlatform.data?.enabled ? "mock" : "default"} disabled={!mockPlatform.isSuccess || updateMockPlatform.isPending}
+            onChange={(event) => {
+              const enabled = event.target.value === "mock";
+              if (enabled === mockPlatform.data?.enabled) return;
+              if (window.confirm(enabled ? "Use the mock Athulya endpoint? Sarvam calls are still real. Switch only after reconciling pending imports, calls and attendance submissions." : "Leave mock mode? Reconcile pending mock imports, calls and attendance submissions first to avoid mixing data.")) updateMockPlatform.mutate(enabled);
+            }}>
+            <MenuItem value="default">{mockPlatform.data?.liveAllowed === false ? "Disconnected (QA)" : "Live Athulya API"}</MenuItem>
+            <MenuItem value="mock" disabled={!mockPlatform.data?.configured}>Mock Athulya API</MenuItem>
+          </Select>
+        </FormControl>
+        {mockPlatform.data?.configured && <TextField label="Configured mock API base URL" value={mockPlatform.data.mockApiBaseUrl || ""} slotProps={{ input: { readOnly: true } }} helperText="Provisioned for this environment; credentials are managed securely on the server." />}
         {mockPlatform.data?.enabled && <>
-          <Typography variant="subtitle2">Test API base URL</Typography>
+          <Typography variant="subtitle2">Mock API proxy URL</Typography>
           <Typography variant="body2" sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}>{window.location.origin}/api/call-service/test-platform</Typography>
           <Typography variant="body2" sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}>GET /caremanager/clients · POST /check-in-out · GET /submissions</Typography>
           <Typography variant="caption" color="text.secondary">Send ATHULYA_MOCK_API_KEY in the x-api-key header. The app routes schedule syncs and attendance posts to the mock automatically while this switch is enabled.</Typography>
@@ -213,10 +221,10 @@ export function SettingsPage({ section }: { section: "calling" | "athulya" }) {
         {integration.isLoading && <CircularProgress size={24} />}
         {integration.isError && <Alert severity="error">Could not load Athulya settings: {settingError(integration.error)}</Alert>}
         {integration.data && <Stack component="form" id="athulya-settings-form" spacing={{xs:1,sm:1.5}} sx={{ flexShrink: 0, minWidth: 0 }} onSubmit={(event) => { event.preventDefault(); saveIntegration.mutate(integrationForm); }}>
-          <Card variant="outlined" sx={{ boxShadow: "none" }}><CardContent sx={{ p: { xs: 1, sm: 2 }, "&:last-child": { pb: { xs: 1, sm: 2 } } }}><Stack spacing={{xs:1,sm:1.75}}><Typography variant="subtitle1" fontWeight={750}>Live connection</Typography>        <TextField label="Integration name" value={integrationForm.integrationName} onChange={(event) => setIntegrationForm({ ...integrationForm, integrationName: event.target.value })} />
-        <TextField label="API Base URL" value={integrationForm.apiBaseUrl} onChange={(event) => setIntegrationForm({ ...integrationForm, apiBaseUrl: event.target.value })} helperText="Saved live URL; ignored while mock testing is enabled. The schedule endpoint is appended automatically." />
-        <TextField label="API key" type="password" value={integrationForm.apiKey} onChange={(event) => setIntegrationForm({ ...integrationForm, apiKey: event.target.value })} placeholder={integration.data.keyConfigured ? integration.data.apiKeyMasked : "Enter Athulya API key"} helperText={integration.data.keyConfigured ? "A key is saved. Leave blank to keep it, or enter a new key to rotate it." : "Not configured"} />
-        <FormControlLabel control={<Switch checked={integrationForm.enabled} onChange={(_, enabled) => setIntegrationForm({ ...integrationForm, enabled, autoSyncEnabled: enabled && integrationForm.autoSyncEnabled })} />} label="Enable schedule integration" />
+          <Card variant="outlined" sx={{ boxShadow: "none" }}><CardContent sx={{ p: { xs: 1, sm: 2 }, "&:last-child": { pb: { xs: 1, sm: 2 } } }}><Stack spacing={{xs:1,sm:1.75}}><Typography variant="subtitle1" fontWeight={750}>Live connection</Typography>{mockPlatform.data?.liveAllowed === false && <Alert severity="info">Live Athulya is disabled in QA. Use the mock endpoint above.</Alert>}        <TextField label="Integration name" value={integrationForm.integrationName} onChange={(event) => setIntegrationForm({ ...integrationForm, integrationName: event.target.value })} />
+        <TextField label="API Base URL" disabled={mockPlatform.data?.liveAllowed === false} value={integrationForm.apiBaseUrl} onChange={(event) => setIntegrationForm({ ...integrationForm, apiBaseUrl: event.target.value })} helperText="Saved live URL; ignored while mock testing is enabled. The schedule endpoint is appended automatically." />
+        <TextField label="API key" disabled={mockPlatform.data?.liveAllowed === false} type="password" value={integrationForm.apiKey} onChange={(event) => setIntegrationForm({ ...integrationForm, apiKey: event.target.value })} placeholder={integration.data.keyConfigured ? integration.data.apiKeyMasked : "Enter Athulya API key"} helperText={integration.data.keyConfigured ? "A key is saved. Leave blank to keep it, or enter a new key to rotate it." : "Not configured"} />
+        <FormControlLabel control={<Switch checked={integrationForm.enabled} disabled={mockPlatform.data?.liveAllowed === false} onChange={(_, enabled) => setIntegrationForm({ ...integrationForm, enabled, autoSyncEnabled: enabled && integrationForm.autoSyncEnabled })} />} label="Enable schedule integration" />
 </Stack></CardContent></Card>
           <Card variant="outlined" sx={{ boxShadow: "none" }}><CardContent sx={{ p: { xs: 1, sm: 2 }, "&:last-child": { pb: { xs: 1, sm: 2 } } }}><Stack spacing={{xs:1,sm:1.75}}><Typography variant="subtitle1" fontWeight={750}>Integration activity</Typography>        <Stack direction={{ xs: "column", sm: "row" }} spacing={{xs:1,sm:1.5}} alignItems={{ sm: "center" }}><Chip color={integration.data.enabled ? "success" : "default"} label={integration.data.enabled ? "Integration enabled" : "Integration disabled"} /><Typography variant="body2" color="text.secondary">Last successful schedule sync: {integration.data.lastSuccessfulScheduleSync ? formatAppDateTime(integration.data.lastSuccessfulScheduleSync) : "Never"}</Typography><Typography variant="body2" color="text.secondary">Last successful attendance submission: {integration.data.lastSuccessfulAttendanceSubmission ? formatAppDateTime(integration.data.lastSuccessfulAttendanceSubmission) : "No successful submission yet"}</Typography></Stack>
 </Stack></CardContent></Card>

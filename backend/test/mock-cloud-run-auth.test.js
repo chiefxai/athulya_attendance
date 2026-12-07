@@ -29,3 +29,8 @@ test("Reject invalid cloud origins and metadata failure", async () => {
   assert.throws(() => mockCloudRunAudience({ ...env, MOCK_PLATFORM_UPSTREAM_URL: "https://mock-example.run.app/path" }));
   await assert.rejects(mockCloudRunRequestOptions("https://mock-example.run.app/api", {}, { env, metadataFetch: async () => ({ ok: false }) }), /authenticate/);
 });
+
+test("QA mock receives the same origin-bound identity protection as Dev", async () => {
+  assert.equal(mockCloudRunAudience({ ...env, ENVIRONMENT: "qa" }), env.MOCK_PLATFORM_UPSTREAM_URL);
+  assert.equal(mockCloudRunAudience({ ...env, ENVIRONMENT: "prod" }), null);
+});

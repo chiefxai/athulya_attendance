@@ -165,7 +165,7 @@ export async function provisionCareManagerAccount(id: string, password: string) 
   return response.data;
 }
 
-export interface MockPlatformServerSettings { enabled: boolean; configured: boolean; }
+export interface MockPlatformServerSettings { enabled: boolean; configured: boolean; liveAllowed?: boolean; mockApiBaseUrl?: string | null; activeMode?: "mock" | "live" | "disabled"; }
 
 export async function fetchMockPlatformServerSettings() {
   const response = await api.get<MockPlatformServerSettings>("/settings/mock-platform-server");

@@ -369,11 +369,24 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     } catch (error) { fail(res, error); }
   });
 
+  function mockConnectionStatus(setting) {
+    const upstream = String(process.env.MOCK_PLATFORM_UPSTREAM_URL || "").replace(/\/+$/, "");
+    const configured = Boolean(process.env.ATHULYA_MOCK_API_KEY && upstream);
+    const liveAllowed = process.env.ENVIRONMENT !== "qa";
+    return {
+      enabled: setting.enabled,
+      configured,
+      liveAllowed,
+      mockApiBaseUrl: configured ? (process.env.ATHULYA_MOCK_API_BASE_URL || upstream + "/api") : null,
+      activeMode: setting.enabled ? "mock" : liveAllowed ? "live" : "disabled",
+    };
+  }
+
   router.get("/settings/mock-platform-server", async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
       const setting = await repository.getMockPlatformServerSettings(org(req));
-      res.json({ enabled: setting.enabled, configured: Boolean(process.env.ATHULYA_MOCK_API_KEY && process.env.MOCK_PLATFORM_UPSTREAM_URL), activeMode: setting.enabled ? "mock" : "live" });
+      res.json(mockConnectionStatus(setting));
     } catch (error) { fail(res, error); }
   });
 
@@ -384,7 +397,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       const configured = Boolean(process.env.ATHULYA_MOCK_API_KEY && process.env.MOCK_PLATFORM_UPSTREAM_URL);
       if (req.body.enabled && !configured) return res.status(400).json({ error: "Configure the mock platform API key and upstream URL on the server before enabling it." });
       const setting = await repository.setMockPlatformServerEnabled(org(req), req.body.enabled, req.webUser?.id || null);
-      res.json({ enabled: setting.enabled, configured, activeMode: setting.enabled ? "mock" : "live" });
+      res.json(mockConnectionStatus(setting));
     } catch (error) { fail(res, error); }
   });
 
@@ -470,6 +483,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       const integrationName = String(body.integrationName || "Athulya Platform").trim().slice(0, 100);
       const apiBaseUrl = validateBaseUrl(body.apiBaseUrl || DEFAULT_BASE_URL);
       const enabled = body.enabled === true;
+      if (enabled && process.env.ENVIRONMENT === "qa") return res.status(400).json({ error: "Live Athulya is disabled in QA. Select the mock connection instead." });
       if (body.autoSyncEnabled != null && typeof body.autoSyncEnabled !== "boolean") return res.status(400).json({ error: "autoSyncEnabled must be a boolean." });
       const autoSyncEnabled = body.autoSyncEnabled === true;
       const mockSetting = await repository.getMockPlatformServerSettings(org(req));
@@ -500,6 +514,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     try {
       const mockSetting = await repository.getMockPlatformServerSettings(org(req));
       const settings = await repository.getAthulyaIntegration(org(req));
+      if (process.env.ENVIRONMENT === "qa" && !mockSetting.enabled) return res.status(400).json({ connected: false, error: "Select Mock Athulya before testing in QA." });
       const connection = mockSetting.enabled
         ? await resolveAthulyaConnection(repository, org(req))
         : {
