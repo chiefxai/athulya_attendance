@@ -354,3 +354,32 @@ test("single-caregiver patient-inherited 24-hour duty recovers once after premat
   await repository.upsertAthulyaSchedules(org,[completed]);
   assert.equal((await repository.getAttendanceSession(session.id)).sessionStatus,"cancelled");
 });
+
+
+test("overlap attendance includes the original verified occurrence after its source end extends", {skip:!url},async(t)=>{
+ assert.equal(new URL(url).pathname,"/attendance_dispatch_test");
+ const pool=new Pool({connectionString:url,max:4});t.after(()=>pool.end());
+ const repository=new PostgresRepository(pool);
+ const {sourceRecords,resolveCaregiverTiming}=require("../src/infrastructure/integrations/athulya-platform");
+ const org="continuing-duty-"+randomUUID(),scheduleId=randomUUID(),schedulePk=randomUUID(),date="2030-01-02";
+ const raw={schedule_id:scheduleId,schedule_pk:schedulePk,schedule_date:date,start_time:"08:00",end_time:"20:00",
+  schedule_status:"Pending",patient_id:"p1",client_name:"Synthetic patient",
+  caregiver_schedules:[{caregiver_id:"c1",caregiver_name:"Synthetic",caregiver_phone:"+916000000001",status:"Pending"}]};
+ const [initial]=sourceRecords([raw]);
+ const timing=resolveCaregiverTiming(initial,initial.caregivers[0]);
+ await repository.upsertAthulyaSchedules(org,[initial]);
+ const {session}=await repository.createAthulyaAttendanceSession({organizationId:org,scheduleId,schedulePk,caregiverId:"c1",
+  staff:{id:"c1",name:"Synthetic",phoneNumber:"+916000000001"},patient:{id:"p1",name:"Synthetic patient"},
+  fromNumber:"+918000000001",language:"en",scheduledStartAt:timing.scheduledStartAt,scheduledEndAt:timing.scheduledEndAt,
+  metadata:{athulyaScheduleDate:date},sourceStatus:"pending"});
+ await repository.setStageStatus(session.id,"check_in","confirmed",{reportedAt:timing.scheduledStartAt});
+ const [extended]=sourceRecords([{...raw,check_out_date:"2030-01-05"}]);
+ await repository.upsertAthulyaSchedules(org,[extended]);
+ const rows=await repository.listAttendanceSessions(org,{dateMode:"overlap",fromDate:"2030-01-04",toDate:"2030-01-04"});
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].sessionId,session.id);
+ assert.equal(rows[0].checkIn.status,"confirmed");
+ assert.equal(rows[0].checkIn.reportedAt,timing.scheduledStartAt);
+ assert.equal((await repository.listAttendanceSessions(org,{dateMode:"stage",fromDate:"2030-01-04",toDate:"2030-01-04"})).length,0);
+ assert.equal((await repository.listAttendanceSessions(org,{dateMode:"overlap",fromDate:"2030-01-06",toDate:"2030-01-06"})).length,0);
+});
