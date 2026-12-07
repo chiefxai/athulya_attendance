@@ -90,3 +90,96 @@ test("task retry rejects future tasks and future callbacks", async () => {
   const [notYet] = await futureCallback.inspectAttendanceTaskRetries("org-1", ["task-1"]);
   assert.equal(notYet.reason, "retry_scheduled_in_future");
 });
+
+test("an existing due not-queued task with no attempts can be retried",async()=>{
+ const [result]=await makeRepository({task:{status:"scheduled"}}).inspectAttendanceTaskRetries("org-1",["task-1"]);
+ assert.equal(result.eligible,true);assert.equal(result.nextAttemptNumber,1);
+});
+test("retry preserves stage generation and rejects an active manager call or ambiguous timeout",async()=>{
+ const task={status:"scheduled",dispatch_generation:3};
+ const [allowed]=await makeRepository({task}).inspectAttendanceTaskRetries("org-1",["task-1"]);
+ assert.equal(allowed.dispatchGeneration,3);
+ for(const status of ["ringing","timeout_unknown"]){
+   const [blocked]=await makeRepository({task,attempts:[{attempt_number:1,status,call_target_role:"care_manager"}]}).inspectAttendanceTaskRetries("org-1",["task-1"]);
+   assert.equal(blocked.eligible,false);assert.equal(blocked.reason,"retry_already_pending");
+ }
+});
+test("retry rejects removed source and unassigned stages",async()=>{
+ const repository=makeRepository({task:{status:"scheduled",assignment_metadata:{source:"athulya_schedule_sync"}}});
+ repository.athulyaSessionTimingCurrent=async()=>false;
+ const [removed]=await repository.inspectAttendanceTaskRetries("org-1",["task-1"]);
+ assert.equal(removed.reason,"source_not_retryable");
+ const [unassigned]=await makeRepository({task:{status:"not_assigned",scheduled_at:null}}).inspectAttendanceTaskRetries("org-1",["task-1"]);
+ assert.equal(unassigned.eligible,false);
+});
+
+test("source-only retry uses current snapshot and rejects outdated, closed or historical assignments",async()=>{
+ const now=new Date();
+ const day=require("../src/infrastructure/integrations/athulya-platform").localDateInTimeZone(now);
+ const due=new Date(now.getTime()-1000).toISOString();
+ const end=new Date(now.getTime()+60000).toISOString();
+ const raw={schedule_id:"S",schedule_pk:"P",schedule_date:day,check_in_datetime:due,check_out_datetime:end,schedule_status:"In Progress",patient_id:"p",caregiver_schedules:[{caregiver_id:"C",caregiver_phone:"916000000001",sc_start_time:due,sc_end_time:end}]};
+ const pool={
+   query:async()=>({rows:[{raw_source_data:raw}]}),
+   async connect(){throw new Error("connect should not be called");},
+ };
+ const repo=new PostgresRepository(pool);
+ repo.getActiveStaffDirectoryRecord=async()=>({id:"C",phoneNumber:"+916000000001",language:"ta"});
+ repo.getActivePatientDirectoryRecord=async()=>({id:"p",name:"Synthetic",language:"ta"});
+ repo.getOrganizationCallSettings=async()=>({defaultFromNumber:"+918000000001"});
+ repo.createAthulyaAttendanceSession=async input=>{assert.equal(input.requireCurrentSource,true);assert.equal(input.onlyIfNoHistory,true);return {session:{checkInTask:{id:"task"}}};};
+ const request={scheduleId:"source",caregiverId:"C",stage:"check_in",scheduledAt:due};
+ // A previous-day instant is intentionally rejected around midnight.
+ if(require("../src/infrastructure/integrations/athulya-platform").localDateInTimeZone(new Date(due))===day){
+   assert.equal(await repo.prepareUnqueuedAthulyaRetry("org",request),"task");
+   repo.createAthulyaAttendanceSession=async()=>({session:null});
+   await assert.rejects(()=>repo.prepareUnqueuedAthulyaRetry("org",request),/already exists/);
+ }
+ await assert.rejects(()=>repo.prepareUnqueuedAthulyaRetry("org",{...request,scheduledAt:end}),/current-day/);
+ raw.schedule_status="Cancelled";
+ await assert.rejects(()=>repo.prepareUnqueuedAthulyaRetry("org",request),/closed/);
+});
+
+test("closed-duty verification uses the current stage timing, not the historical task",async()=>{
+  const {localDateInTimeZone}=require("../src/infrastructure/integrations/athulya-platform");
+  const now=Date.now(), due=new Date(now-60_000).toISOString(), future=new Date(now+60_000).toISOString();
+  const row={id:"closed-session",task_id:"task",stage:"check_in",task_status:"review",
+    session_status:"cancelled",call_provider:"sarvam",closure_event:"attendance.athulya_schedule_completed",
+    scheduled_at:new Date(now-12*60*60_000).toISOString(),external_assignment_id:"S",dispatch_generation:0,
+    assignment_metadata:{source:"athulya_schedule_sync",athulyaSchedulePk:"P",athulyaCaregiverId:"C"},
+    employee:{id:"C",phoneNumber:"+916000000001"},patient:{id:"p"},
+    raw_source_data:{schedule_id:"S",schedule_pk:"P",patient_id:"p",schedule_date:localDateInTimeZone(new Date(due)),
+      schedule_status:"Completed",check_in_datetime:due,check_out_datetime:future,
+      caregiver_schedules:[{caregiver_id:"C",caregiver_phone:"916000000001",status:"Completed",sc_start_time:due,sc_end_time:future}]}};
+  let attempts=[{id:"previous",stage:"check_in",call_target_role:"employee",attempt_number:1,status:"completed"}], duplicate=false, pending=false;
+  const pool={async connect(){throw new Error("unexpected connect");},async query(sql){
+    if(sql.includes("pg_advisory_xact_lock"))return {rows:[]};
+    if(sql.includes("FOR UPDATE OF s,t"))return {rows:[row]};
+    if(sql.includes("FROM attendance_sessions s WHERE s.organization_id"))return {rowCount:duplicate?1:0,rows:[]};
+    if(sql.includes("FROM attendance_call_attempts a WHERE a.session_id"))return {rows:attempts};
+    if(sql.includes("FROM attendance_jobs"))return {rowCount:pending?1:0,rows:[]};
+    throw new Error("Unexpected query: "+sql);
+  }};
+  const repo=new PostgresRepository(pool);
+  const inspect=at=>repo.inspectClosedDutyVerification("org","task",at,pool);
+  const result=await inspect(due);
+  assert.equal(result.eligible,true);
+  assert.equal(result.context.historicalTimingChanged,true);
+  assert.equal(result.context.scheduledAt,due);
+  assert.equal(result.nextAttemptNumber,2);
+  assert.equal((await inspect(row.scheduled_at)).reason,"manual_verification_timing_changed");
+  row.task_status="confirmed";
+  assert.equal((await inspect(due)).eligible,true,"historical confirmation is preserved; current timing requires review");
+  const old=row.scheduled_at;row.scheduled_at=due;
+  assert.equal((await inspect(due)).reason,"attendance_already_confirmed");
+  row.scheduled_at=old;row.task_status="review";
+  row.stage="check_out";
+  assert.equal((await inspect(future)).reason,"task_not_due");
+  row.stage="check_in";
+  pending=true;assert.equal((await inspect(due)).reason,"retry_already_pending");pending=false;
+  attempts=[{id:"previous",stage:"check_out",status:"timeout_unknown"}];
+  assert.equal((await inspect(due)).reason,"retry_already_pending");attempts=[];
+  duplicate=true;assert.equal((await inspect(due)).reason,"manual_verification_multiple_sessions");duplicate=false;
+  row.raw_source_data.schedule_status="Cancelled";
+  assert.equal((await inspect(due)).reason,"source_not_retryable");
+});
