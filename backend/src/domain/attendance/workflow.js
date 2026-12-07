@@ -80,6 +80,18 @@ function validateReportedTime(value, now = new Date()) {
   return timestamp > now.getTime() ? "future_reported_time" : null;
 }
 
+function isAllowedDevCallRecipient(phoneNumber, environment = process.env) {
+  if (String(environment.ENVIRONMENT || "").toLowerCase() !== "dev") return true;
+  // Live mode is an explicit infrastructure opt-in; retain the allowlist as
+  // the default if the deployment setting is missing or unrecognized.
+  if (environment.DEV_CALL_RECIPIENT_MODE === "live") return Boolean(normalizeIndianMobile(phoneNumber));
+  const allowlist = String(environment.DEV_CALL_ALLOWED_PHONES || "")
+    .split(",")
+    .map((value) => normalizeIndianMobile(value))
+    .filter(Boolean);
+  return allowlist.includes(phoneNumber);
+}
+
 function chiefVoiceTemplateScenario({ stage, attemptNumber = 1, consecutiveNoAnswer = 0, context = {}, technicalFailureRetry = false }) {
   if (context.call_purpose === "care_manager_escalation") return "CARE_MANAGER_ESCALATION";
   const stageKey = stage === "check_out" ? "CHECK_OUT" : "CHECK_IN";
@@ -132,34 +144,39 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
   if (missing.length) throw new Error(`Attendance workflow dependencies required: ${missing.join(", ")}`);
   const taskFor = (session, stage) => stage === "check_in" ? session?.checkInTask : session?.checkOutTask;
 
-  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false, stageGeneration }, { cloudTask = false, recoveringDispatch = false } = {}) {
+  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false, stageGeneration, manualVerificationAttemptId }, { cloudTask = false, recoveringDispatch = false } = {}) {
     if (!["check_in","check_out"].includes(stage) || !["employee","care_manager"].includes(callTargetRole)
       || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) return;
-    const session = await repository.getAttendanceSession(sessionId);
+    let session = await repository.getAttendanceSession(sessionId);
+    const manualAttempt=manualVerificationAttemptId ? await repository.getCallAttempt(manualVerificationAttemptId) : null;
+    const manual=manualAttempt?.manualVerification;
+    if(manualVerificationAttemptId && (!session || !manual || manualAttempt.sessionId!==sessionId || manualAttempt.stage!==stage
+      || manualAttempt.attemptNumber!==attemptNumber || manual.taskId!==taskId || callTargetRole!=="employee")) return;
+    if(manual) session={...session,scheduledStartAt:manual.scheduledStartAt,scheduledEndAt:manual.scheduledEndAt};
     // Check-in and check-out are independent tasks. Exhausting check-in retries
     // must not close the shared assignment; only an explicit cancellation or a
     // fully completed session can suppress the later check-out call.
-    if (!session || ["completed", "cancelled"].includes(session.sessionStatus)) return;
+    if (!session || (!manual && ["completed", "cancelled"].includes(session.sessionStatus))) return;
     const task = stage === "check_in" ? session.checkInTask : session.checkOutTask;
     if (!task || (taskId && task.id !== taskId)) return;
     if(stageGeneration!==undefined && Number(stageGeneration)!==Number(task.dispatchGeneration||0)) return;
     const stageStatus = stage === "check_in" ? session.checkInStatus : session.checkOutStatus;
-    if (["confirmed", "missed", "not_answered", "unresolved", "review", "not_assigned"].includes(stageStatus)) return;
+    if (!manual && ["confirmed", "missed", "not_answered", "unresolved", "review", "not_assigned"].includes(stageStatus)) return;
     const settings = repository.getOrganizationCallSettings ? await repository.getOrganizationCallSettings(session.organizationId) : {};
     const maxConsecutiveNoAnswer = settings.callRetry?.maxConsecutiveNoAnswer ?? retry.maxConsecutiveNoAnswer ?? 3;
     const stageContextBefore = session.activeContext?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
     // A task executed early by Cloud Tasks should retry, not be acknowledged.
-    if (cloudTask && stageContextBefore.nextCallAt && Date.parse(stageContextBefore.nextCallAt)>Date.now()) {
+    if (!manual && cloudTask && stageContextBefore.nextCallAt && Date.parse(stageContextBefore.nextCallAt)>Date.now()) {
       throw Object.assign(new Error("Call is not due yet"), { status: 429, safeToRetry: true, retryAfterMs: Date.parse(stageContextBefore.nextCallAt)-Date.now() });
     }
-    const attempt = await repository.createCallAttempt({
+    const attempt = manual ? {...manualAttempt,shouldPlace:manualAttempt.status==="scheduled"} : await repository.createCallAttempt({
       organizationId: session.organizationId, sessionId, stage, attemptNumber,
       callTargetRole, scheduledAt: new Date(), consecutiveNoAnswer, maxConsecutiveNoAnswer,
       ...(stageGeneration!==undefined?{stageGeneration}:{}), recoveringDispatch: cloudTask || recoveringDispatch, maxTechnicalAttempts: Math.max(1, Number(process.env.CHIEFVOICE_CALL_FAILURE_MAX_ATTEMPTS) || 2),
     });
     if (!attempt) return;
     if (attempt.blockedReason) {
-      await repository.setStageStatus(sessionId, stage, "review", { reason: attempt.blockedReason, ...(attempt.id ? { callAttemptId: attempt.id } : {}) });
+      if (!manual) await repository.setStageStatus(sessionId, stage, "review", { reason: attempt.blockedReason, ...(attempt.id ? { callAttemptId: attempt.id } : {}) });
       return;
     }
     consecutiveNoAnswer = attempt.consecutiveNoAnswerBefore ?? consecutiveNoAnswer;
@@ -193,18 +210,18 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       });
       if (cloudTask) throw Object.assign(new Error("Call capacity unavailable"), { status: 429, safeToRetry: true, waitForCapacity: reserved === false || reserved?.reason === "provider_capacity", retryAfterMs, maxConcurrentCalls: capacity.maxConcurrentCalls || 20 });
       const nextWait = capacityWaitCount + 1;
-      await queue.enqueue("place_call", { sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait, consecutiveNoAnswer, technicalFailureRetry }, {
+      await queue.enqueue("place_call", { sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait, consecutiveNoAnswer, technicalFailureRetry, ...(stageGeneration!==undefined?{stageGeneration}:{}), ...(manual?{manualVerificationAttemptId}:{}) }, {
         idempotencyKey: `capacity:${sessionId}:${stage}:${callTargetRole}:${attemptNumber}:${nextWait}`,
         runAt: new Date(Date.now() + retryAfterMs),
       });
       return;
     }
-    if (!await repository.markCallPlacing(attempt.id)) {
+    if (!await (manual ? repository.markClosedDutyVerificationPlacing(attempt.id) : repository.markCallPlacing(attempt.id))) {
       if (queue.nativePublisher && reserved?.newReservation) await repository.releaseUnusedNativeSlot(attempt.id);
       return;
     }
-    if (callTargetRole === "employee") await repository.setStageStatus(sessionId, stage, "calling", { currentCallAttemptId: attempt.id, attemptNumber });
-    else await repository.setStageStatus(sessionId, stage, "escalated", { currentCallAttemptId: attempt.id, careManagerAttemptNumber: attemptNumber, nextCallAt: null });
+    if (!manual && callTargetRole === "employee") await repository.setStageStatus(sessionId, stage, "calling", { currentCallAttemptId: attempt.id, attemptNumber });
+    else if (!manual) await repository.setStageStatus(sessionId, stage, "escalated", { currentCallAttemptId: attempt.id, careManagerAttemptNumber: attemptNumber, nextCallAt: null });
     const stageContextForRole = session.activeContext?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
     let person = callTargetRole === "care_manager"
       ? { name: stageContextForRole.careManagerName || session.metadata?.careManagerName || "Care Manager", phoneNumber: stageContextForRole.careManagerId ? null : session.metadata?.careManagerPhone }
@@ -231,8 +248,19 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     if (!normalizedTargetPhone) {
       await repository.markCallPlacementFailed(attempt.id, "Target phone number is unavailable or invalid");
       await repository.releaseOutboundCallSlot(attempt.id);
-      await repository.setStageStatus(sessionId, stage, callTargetRole === "care_manager" ? "unresolved" : "review", {
+      if (!manual) await repository.setStageStatus(sessionId, stage, callTargetRole === "care_manager" ? "unresolved" : "review", {
         reason: callTargetRole === "care_manager" ? "care_manager_phone_unavailable" : "caregiver_phone_unavailable",
+      });
+      return;
+    }
+    if (!isAllowedDevCallRecipient(normalizedTargetPhone)) {
+      await repository.markCallPlacementFailed(attempt.id, "Recipient is not allowlisted for Dev mock-call testing");
+      await repository.releaseOutboundCallSlot(attempt.id);
+      if (!manual) await repository.setStageStatus(sessionId, stage, callTargetRole === "care_manager" ? "unresolved" : "review", {
+        reason: "dev_recipient_not_allowlisted", callAttemptId: attempt.id,
+      });
+      console.warn("[place-call] suppressed", {
+        reason: "dev_recipient_not_allowlisted", sessionId, stage, callAttemptId: attempt.id,
       });
       return;
     }
@@ -243,19 +271,19 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         await repository.releaseOutboundCallSlot(attempt.id);
         await repository.releaseProviderDispatchLease(attempt.id);
         const runAt = new Date(Date.now() + 15_000);
-        await repository.setStageStatus(sessionId, stage, stageStatus, {
+        if (!manual) await repository.setStageStatus(sessionId, stage, stageStatus, {
           ...stageContextBefore, status: stageStatus, nextCallAt: runAt.toISOString(),
         });
         if (cloudTask) throw Object.assign(new Error("Recipient already has an active call"), { status: 429, safeToRetry: true, retryAfterMs: 15000 });
         const nextWait = capacityWaitCount + 1;
-        await queue.enqueue("place_call", { sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait, consecutiveNoAnswer, technicalFailureRetry }, {
+        await queue.enqueue("place_call", { sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait, consecutiveNoAnswer, technicalFailureRetry, ...(stageGeneration!==undefined?{stageGeneration}:{}), ...(manual?{manualVerificationAttemptId}:{}) }, {
           idempotencyKey: `capacity:${sessionId}:${stage}:${callTargetRole}:${attemptNumber}:${nextWait}`, runAt,
         });
         return;
       }
     }
     try {
-      const stageContext = session.activeContext?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
+      const stageContext = manual ? {} : session.activeContext?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
       const expectedStaffName = person.name || person.fullName || "";
       const expectedPatientName = session.patient?.name || "";
       const expectedPatientAddress = session.patient?.address || "";
@@ -384,7 +412,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         await repository.releaseOutboundCallSlot(attempt.id);
         await repository.releaseProviderDispatchLease(attempt.id);
         const retryAt = new Date(Date.now() + (error.retryAfterMs || Number(process.env.SARVAM_RATE_LIMIT_RETRY_MS) || 15_000));
-        await repository.setStageStatus(sessionId, stage, callTargetRole === "care_manager" ? "escalated" : "retry", {
+        if (!manual) await repository.setStageStatus(sessionId, stage, callTargetRole === "care_manager" ? "escalated" : "retry", {
           reason: "sarvam_rate_limited", nextCallAt: retryAt.toISOString(), currentCallAttemptId: attempt.id,
         });
         error.safeToRetry = true;
@@ -396,10 +424,10 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
           code: String(error.code || error.failureCode || error.reason || "no_answer").slice(0, 120),
         };
         await repository.markCallNoAnswer(attempt.id, failure);
-        await repository.setStageStatus(sessionId, stage, "retry", {
+        if (!manual) await repository.setStageStatus(sessionId, stage, "retry", {
           reason: "provider_no_answer", currentCallAttemptId: attempt.id,
         });
-        await queue.enqueue("process_call_result", { callAttemptId: attempt.id }, {
+        if (!manual) await queue.enqueue("process_call_result", { callAttemptId: attempt.id }, {
           idempotencyKey: `call-result:${attempt.id}`,
         });
         error.safeToRetry = true;
@@ -412,7 +440,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
         await repository.releaseOutboundCallSlot(attempt.id);
         await repository.releaseProviderDispatchLease(attempt.id);
       }
-      await repository.setStageStatus(sessionId, stage, "review", {
+      if (!manual) await repository.setStageStatus(sessionId, stage, "review", {
         reason: error.retryable === false ? "call_placement_rejected" : "call_placement_unknown",
         providerHttpStatus: Number.isInteger(error.status) ? error.status : null,
         callAttemptId: attempt.id,
@@ -666,7 +694,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
 
   async function processCallResult({ callAttemptId }) {
     const attempt = await repository.getCallAttempt(callAttemptId);
-    if (!attempt) return;
+    if (!attempt || attempt.manualVerification) return;
     const callDisposition = classifyCallStatus(attempt.status);
     if (attempt.callTargetRole === "care_manager") {
       const session = await repository.getAttendanceSession(attempt.sessionId);
@@ -898,7 +926,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
 
   async function extractIntent({ callAttemptId, transcriptPollCount = 0 }) {
     const attempt = await repository.getCallAttempt(callAttemptId);
-    if (!attempt) return;
+    if (!attempt || attempt.manualVerification) return;
     const session = await repository.getAttendanceSession(attempt.sessionId);
     if (!session || !attempt.outcome) {
       await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", { reason: "chiefvoice_post_call_result_missing", callAttemptId });
@@ -999,7 +1027,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     if (!session || session.sessionStatus === "completed") return;
     if (callAttemptId) {
       const attempt = await repository.getCallAttempt(callAttemptId);
-      if (!attempt) return;
+      if (!attempt || attempt.manualVerification) return;
       const outcome = { ...(attempt.outcome || {}) };
       if (!outcome.requestedCallbackAt && ["will_arrive_later", "still_on_duty"].includes(outcome.employeeIntent)) {
         const transcript = await repository.getTranscriptForCall(callAttemptId);
@@ -1212,4 +1240,4 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
   };
 }
 
-module.exports = { createAttendanceHandlers, classifyCallStatus, chooseAttendanceAction, normalizeCallbackTime, inferRequestedCallbackAt, chiefVoiceTemplateScenario };
+module.exports = { createAttendanceHandlers, classifyCallStatus, chooseAttendanceAction, normalizeCallbackTime, inferRequestedCallbackAt, chiefVoiceTemplateScenario, isAllowedDevCallRecipient };

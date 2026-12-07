@@ -443,13 +443,16 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
       const fromDate = filters.from_date ? String(filters.from_date) : null;
       const toDate = filters.to_date ? String(filters.to_date) : null;
       // Keep only shifts that include the requested day, even when check-in starts earlier or checkout ends later.
+      const overlaps = (start,end) => Boolean(start && end && (!fromDate || end >= fromDate) && (!toDate || start <= toDate));
       const scoped = records.filter(item => {
-        const {scheduleDate,scheduleEndDate}=item;
-        if(!scheduleDate || !scheduleEndDate || (toDate && scheduleDate>toDate)) return false;
-        if(!fromDate || scheduleEndDate>=fromDate) return true;
-        return item.caregivers.some(c=>{
-          const timing=resolveCaregiverTiming(item,c);
-          return [timing.scheduledStartAt,timing.scheduledEndAt].some(at=>at && localDateInTimeZone(new Date(at))>=fromDate);
+        if (overlaps(item.scheduleDate,item.scheduleEndDate)) return true;
+        // A caregiver's resolved duty can extend beyond the parent dates.
+        // Keep the original occurrence identity when importing a later day.
+        return item.caregivers.some(c => {
+          const t=resolveCaregiverTiming(item,c);
+          const start=t.scheduledStartAt || t.scheduledEndAt;
+          const end=t.scheduledEndAt || t.scheduledStartAt;
+          return start && end && overlaps(localDateInTimeZone(new Date(start)),localDateInTimeZone(new Date(end)));
         });
       });
       return requireCompleteSnapshot ? {records:scoped,scope} : scoped;

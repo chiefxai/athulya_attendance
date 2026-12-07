@@ -1132,6 +1132,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
           endedAt: attempt.endedAt,
           durationSeconds: attempt.durationSeconds,
           outcome: attempt.outcome,
+          ...(attempt.manualVerification?{manualVerification:{scheduledAt:attempt.manualVerification.scheduledAt,historicalScheduledAt:attempt.manualVerification.historicalScheduledAt}}:{}),
           failure: attempt.failure,
           recordingAvailable: Boolean(attempt.recordingObjectKey),
           recordingUrl: attempt.recordingObjectKey
@@ -1217,32 +1218,48 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     const taskIds = parseAttendanceRetryTaskIds(req.body);
     if (!taskIds) return res.status(400).json({ error: "Provide 1–8 unique attendance task UUIDs." });
     try {
-      const eligibility = await queue.transaction((client) => repository.inspectAttendanceTaskRetries(org(req), taskIds, client));
+      const verification=req.body?.manualVerification;
+      if(verification && (taskIds.length!==1 || verification.confirmed!==true || typeof verification.scheduledAt!=="string" || !Number.isFinite(Date.parse(verification.scheduledAt)))) return res.status(400).json({error:"Confirm one task and its current scheduled time."});
+      const eligibility = await queue.transaction(async (client) => verification
+        ? [await repository.inspectClosedDutyVerification(org(req),taskIds[0],verification.scheduledAt,client)]
+        : repository.inspectAttendanceTaskRetries(org(req), taskIds, client));
       res.set("Cache-Control", "private, no-store");
       return res.json({ tasks: eligibility, allEligible: eligibility.every((task) => task.eligible) });
     } catch (error) { return fail(res, error); }
   });
   router.post("/attendance-tasks/retry", async (req, res) => {
     if (!requireAdmin(req, res)) return;
-    const taskIds = parseAttendanceRetryTaskIds(req.body);
+    let taskIds = parseAttendanceRetryTaskIds(req.body);
     const confirmedTaskIds = parseAttendanceRetryTaskIds({ taskIds: req.body?.confirmedTaskIds });
-    if (!taskIds || !confirmedTaskIds || taskIds.join(",") !== confirmedTaskIds.join(",")) {
+    const source=req.body?.source, verification=req.body?.manualVerification;
+    if(verification && (source || taskIds?.length!==1 || verification.confirmed!==true || typeof verification.scheduledAt!=="string" || !Number.isFinite(Date.parse(verification.scheduledAt)))) return res.status(400).json({error:"Confirm one task and its current scheduled time."});
+    if(source){
+      if(req.body.confirmedSource!==true || req.body.taskIds || req.body.confirmedTaskIds
+        || !parseAttendanceRetryTaskIds({taskIds:[source.scheduleId]}) || typeof source.caregiverId!=="string" || !source.caregiverId.trim() || source.caregiverId.length>100
+        || !["check_in","check_out"].includes(source.stage) || typeof source.scheduledAt!=="string" || !Number.isFinite(Date.parse(source.scheduledAt))) return res.status(400).json({error:"Confirm a valid source duty and stage."});
+    }else if (!taskIds || !confirmedTaskIds || taskIds.join(",") !== confirmedTaskIds.join(",")) {
       return res.status(400).json({ error: "confirmedTaskIds must exactly match the unique taskIds list." });
     }
     try {
+      if(source) taskIds=[await repository.prepareUnqueuedAthulyaRetry(org(req),source)];
       const result = await queue.transaction(async (client) => {
-        const eligibility = await repository.inspectAttendanceTaskRetries(org(req), taskIds, client);
+        const eligibility = verification
+          ? [await repository.inspectClosedDutyVerification(org(req),taskIds[0],verification.scheduledAt,client)]
+          : await repository.inspectAttendanceTaskRetries(org(req), taskIds, client);
         if (eligibility.some((task) => !task.eligible)) return { eligibility, enqueued: [] };
         const enqueued = [];
         for (const task of eligibility) {
-          const retry = await repository.createAttendanceTaskRetry({
+          const retry = verification
+            ? await repository.createClosedDutyVerification({organizationId:org(req),task,actorId:req.webUser.id,client})
+            : await repository.createAttendanceTaskRetry({
             organizationId: org(req), taskId: task.taskId, sessionId: task.sessionId,
             stage: task.stage, attemptNumber: task.nextAttemptNumber, actorId: req.webUser.id, client,
           });
           const idempotencyKey = `admin-task-retry:${task.taskId}:${crypto.randomUUID()}`;
           const job = await queue.enqueue("place_call", {
             sessionId: task.sessionId, taskId: task.taskId, stage: task.stage,
-            attemptNumber: retry.attemptNumber, callTargetRole: "employee", technicalFailureRetry: true,
+            attemptNumber: retry.attemptNumber, callTargetRole: "employee", technicalFailureRetry: true, stageGeneration:task.dispatchGeneration,
+            ...(verification?{manualVerificationAttemptId:retry.attemptId}:{}),
           }, { idempotencyKey, client });
           enqueued.push({ taskId: task.taskId, stage: task.stage, attemptId: retry.attemptId, jobId: job?.id || null });
         }
