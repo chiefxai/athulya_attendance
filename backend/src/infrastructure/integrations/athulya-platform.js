@@ -210,7 +210,7 @@ function patientDutyTiming(item) {
 }
 
 function resolveNoCaregiverTiming(item) {
-  if (caregiverCount(item) !== 0 || !String(item.source?.care_manager_id || "").trim()) return null;
+  if (caregiverCount(item) !== 0 || !String(item.source?.care_manager_id || "").trim() || !String(item.source?.care_manager_phone || "").trim()) return null;
   return patientDutyTiming(item);
 }
 
@@ -505,7 +505,9 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
             const stageTask = stage === "check_in" ? result.session.checkInTask : result.session.checkOutTask;
             const resolvedAt=stage==="check_in"?scheduledStartAt:scheduledEndAt;
             const sessionAt=stage==="check_in"?result.session.scheduledStartAt:result.session.scheduledEndAt;
-            if(!resolvedAt || !sessionAt || Date.parse(resolvedAt)!==new Date(sessionAt).getTime() || !stageTask || stageTask.status!=="scheduled") continue;
+            const stageContext=result.session.activeContext?.[stage==="check_in"?"checkIn":"checkOut"]||{};
+            const managerInitial=noCaregiverAssigned && stageTask?.status==="escalated" && stageContext.reason==="no_caregiver_assigned" && !stageContext.currentCallAttemptId && !stageContext.careManagerAttemptNumber;
+            if(!resolvedAt || !sessionAt || Date.parse(resolvedAt)!==new Date(sessionAt).getTime() || !stageTask || (stageTask.status!=="scheduled" && !managerInitial)) continue;
             const runAt = new Date(sessionAt);
             const now = queue.getDatabaseTime ? await queue.getDatabaseTime() : new Date();
             const lateByMs = now.getTime() - runAt.getTime();
@@ -525,11 +527,12 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
             }
             const queueRunAt = withinLateGrace ? now : runAt;
             const callTargetRole = noCaregiverAssigned ? "care_manager" : "employee";
-            if(noCaregiverAssigned) await repository.setStageStatus(result.session.id,stage,"escalated",{reason:"no_caregiver_assigned"});
+            if(noCaregiverAssigned && !managerInitial) await repository.setStageStatus(result.session.id,stage,"escalated",{reason:"no_caregiver_assigned"});
             const job = await queue.enqueue("place_call", {
               sessionId: result.session.id, taskId: stageTask?.id, stage, attemptNumber: 1, callTargetRole,
+              ...(stageTask.dispatchGeneration ? {stageGeneration:stageTask.dispatchGeneration}:{}),
             }, {
-              idempotencyKey: `call:${result.session.id}:${stage}:${callTargetRole}:1`,
+              idempotencyKey: `call:${result.session.id}:${stage}:${callTargetRole}:1${stageTask.dispatchGeneration?`:g${stageTask.dispatchGeneration}`:''}`,
               runAt: queueRunAt,
               skipIfPast: !withinLateGrace,
             });

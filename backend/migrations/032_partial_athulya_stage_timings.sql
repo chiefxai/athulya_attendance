@@ -18,3 +18,5 @@ ALTER TABLE athulya_schedule_caregivers
  ADD COLUMN IF NOT EXISTS timing_reason TEXT,
  ADD COLUMN IF NOT EXISTS start_reason TEXT,
  ADD COLUMN IF NOT EXISTS end_reason TEXT;
+
+ALTER TABLE attendance_stage_tasks ADD COLUMN IF NOT EXISTS dispatch_generation INTEGER NOT NULL DEFAULT 0;

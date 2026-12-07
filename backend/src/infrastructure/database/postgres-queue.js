@@ -58,6 +58,7 @@ class PostgresJobQueue {
       [jobType, JSON.stringify(payload || {}), idempotencyKey, runAt, maxAttempts, skipIfPast],
     );
     const job = result.rows[0];
+    if (!job) return null;
     const shouldSchedule = job.status === "queued" && await isMoreThanOneMinuteInFuture(client, job.run_at);
     if (shouldSchedule) {
       await client.query(

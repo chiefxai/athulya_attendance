@@ -144,7 +144,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
   if (missing.length) throw new Error(`Attendance workflow dependencies required: ${missing.join(", ")}`);
   const taskFor = (session, stage) => stage === "check_in" ? session?.checkInTask : session?.checkOutTask;
 
-  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false }, { cloudTask = false, recoveringDispatch = false } = {}) {
+  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false, stageGeneration }, { cloudTask = false, recoveringDispatch = false } = {}) {
     if (!["check_in","check_out"].includes(stage) || !["employee","care_manager"].includes(callTargetRole)
       || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) return;
     const session = await repository.getAttendanceSession(sessionId);
@@ -154,6 +154,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     if (!session || ["completed", "cancelled"].includes(session.sessionStatus)) return;
     const task = stage === "check_in" ? session.checkInTask : session.checkOutTask;
     if (!task || (taskId && task.id !== taskId)) return;
+    if(stageGeneration!==undefined && Number(stageGeneration)!==Number(task.dispatchGeneration||0)) return;
     const stageStatus = stage === "check_in" ? session.checkInStatus : session.checkOutStatus;
     if (["confirmed", "missed", "not_answered", "unresolved", "review", "not_assigned"].includes(stageStatus)) return;
     const settings = repository.getOrganizationCallSettings ? await repository.getOrganizationCallSettings(session.organizationId) : {};
@@ -166,7 +167,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     const attempt = await repository.createCallAttempt({
       organizationId: session.organizationId, sessionId, stage, attemptNumber,
       callTargetRole, scheduledAt: new Date(), consecutiveNoAnswer, maxConsecutiveNoAnswer,
-      recoveringDispatch: cloudTask || recoveringDispatch, maxTechnicalAttempts: Math.max(1, Number(process.env.CHIEFVOICE_CALL_FAILURE_MAX_ATTEMPTS) || 2),
+      ...(stageGeneration!==undefined?{stageGeneration}:{}), recoveringDispatch: cloudTask || recoveringDispatch, maxTechnicalAttempts: Math.max(1, Number(process.env.CHIEFVOICE_CALL_FAILURE_MAX_ATTEMPTS) || 2),
     });
     if (!attempt) return;
     if (attempt.blockedReason) {

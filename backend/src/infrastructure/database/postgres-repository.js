@@ -493,6 +493,20 @@ class PostgresRepository {
             ) SELECT id FROM stopped`, [organizationId,scheduleId,schedulePk,item.scheduleDate,eligibleIds,process.env.APP_TIMEZONE || "Asia/Kolkata"],
           );
           if (closed.rowCount) await this.stopAthulyaPendingJobs(closed.rows.map(row=>row.id),client);
+          for(const caregiver of item.caregivers.filter(c=>eligibleIds.includes(c.id))){
+            const timing=resolveCaregiverTiming(item,caregiver);
+            if(timing.scheduledStartAt && timing.scheduledEndAt) continue;
+            const sessions=await client.query(
+              `SELECT id FROM attendance_sessions WHERE organization_id=$1 AND external_assignment_id=$2
+                AND assignment_metadata->>'source'='athulya_schedule_sync'
+                AND COALESCE(assignment_metadata->>'athulyaSchedulePk','')=$3
+                AND COALESCE(assignment_metadata->>'athulyaScheduleDate',(COALESCE(scheduled_start_at,scheduled_end_at) AT TIME ZONE $6)::date::text)=$4
+                AND assignment_metadata->>'athulyaCaregiverId'=$5 AND session_status IN ('active','exception')`,
+              [organizationId,scheduleId,schedulePk,item.scheduleDate,caregiver.id,process.env.APP_TIMEZONE||"Asia/Kolkata"]);
+            const ids=sessions.rows.map(row=>row.id);
+            if(!timing.scheduledStartAt) await this.stopAthulyaPendingJobs(ids,client,"check_in");
+            if(!timing.scheduledEndAt) await this.stopAthulyaPendingJobs(ids,client,"check_out");
+          }
         }
         upserted += 1;
       }
@@ -819,18 +833,19 @@ class PostgresRepository {
     return rows[0]?.visible === true;
   }
 
-  async stopAthulyaPendingJobs(sessionIds, client = this.pool) {
+  async stopAthulyaPendingJobs(sessionIds, client = this.pool, stage = null) {
     if (!sessionIds.length) return;
     await client.query(
       `WITH stopped_jobs AS (
         UPDATE attendance_jobs SET status='done',completed_at=COALESCE(completed_at,NOW()),
           dispatch_state='cancelled',dispatch_finished_at=NOW(),dispatch_owner=NULL,dispatch_lease_until=NULL,updated_at=NOW()
         WHERE job_type='place_call' AND payload->>'sessionId'=ANY($1::text[])
+          AND ($2::text IS NULL OR payload->>'stage'=$2)
           AND (status='queued' OR (status='done' AND dispatch_state IN ('pending','legacy_unverified')))
         RETURNING id
       ) UPDATE attendance_schedule_outbox SET action='delete',run_at=NULL,status='pending',attempts=0,
         available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW()
-        WHERE job_id IN (SELECT id FROM stopped_jobs)`,[sessionIds],
+        WHERE job_id IN (SELECT id FROM stopped_jobs)`,[sessionIds,stage],
     );
   }
 
@@ -868,6 +883,41 @@ class PostgresRepository {
     return result.rowCount;
   }
 
+  // Reconcile each untouched stage independently. Attempted or confirmed
+  // stages are historical evidence and never reset automatically.
+  async reconcileAthulyaPartialStages(row, assignment, client) {
+    for (const [stage,timeColumn,statusColumn,contextKey,newTime] of [
+      ["check_in","scheduled_start_at","check_in_status","checkIn",assignment.scheduledStartAt],
+      ["check_out","scheduled_end_at","check_out_status","checkOut",assignment.scheduledEndAt],
+    ]) {
+      if(sameTimestamp(row[timeColumn],newTime)) continue;
+      const attempts=await client.query("SELECT 1 FROM attendance_call_attempts WHERE session_id=$1 AND stage=$2 LIMIT 1",[row.id,stage]);
+      await this.stopAthulyaPendingJobs([row.id],client,stage);
+      const protectedStage=attempts.rowCount>0 || row[statusColumn]==="confirmed";
+      const event=JSON.stringify({stage,previousScheduledAt:isoOrNull(row[timeColumn]),scheduledAt:newTime,manualReviewRequired:protectedStage});
+      await client.query(
+        `INSERT INTO attendance_audit_events(organization_id,session_id,event_type,event_data)
+          SELECT $1,$2,'attendance.athulya_stage_timing_reconciled',$3::jsonb
+          WHERE NOT EXISTS(SELECT 1 FROM attendance_audit_events WHERE session_id=$2 AND event_type='attendance.athulya_stage_timing_reconciled' AND event_data=$3::jsonb)`,
+        [row.organization_id,row.id,event]);
+      if(protectedStage) continue;
+      const status=newTime?"scheduled":"not_assigned";
+      await client.query(
+        `UPDATE attendance_sessions SET ${timeColumn}=$2,${statusColumn}=$3,
+          active_context=COALESCE(active_context,'{}'::jsonb)-$4::text,updated_at=NOW() WHERE id=$1`,
+        [row.id,newTime,status,contextKey]);
+      await client.query(
+        `UPDATE attendance_stage_tasks SET scheduled_at=$3,status=$4,active_context='{}'::jsonb,
+          dispatch_generation=dispatch_generation+1,updated_at=NOW() WHERE assignment_session_id=$1 AND stage=$2`,
+        [row.id,stage,newTime,status]);
+    }
+    const sourceDate=assignment.metadata.athulyaScheduleDate;
+    if(sourceDate) await client.query(
+      "UPDATE attendance_sessions SET assignment_metadata=jsonb_set(assignment_metadata,'{athulyaScheduleDate}',to_jsonb($2::text)),updated_at=NOW() WHERE id=$1",
+      [row.id,sourceDate]);
+    return this.getAttendanceSession(row.id,client);
+  }
+
   async createAthulyaAttendanceSession({ organizationId, scheduleId, schedulePk = "", caregiverId, staff, patient,
     fromNumber, scheduledStartAt, scheduledEndAt, language, sourceStatus = "", metadata = {} }) {
     if (!scheduledStartAt && !scheduledEndAt) throw new Error("Athulya attendance requires at least one configured stage");
@@ -898,7 +948,7 @@ class PostgresRepository {
       await client.query("BEGIN");
       const active = await client.query(
         `SELECT * FROM attendance_sessions
-         WHERE organization_id=$1 AND external_assignment_id=$2 AND session_status='active'
+         WHERE organization_id=$1 AND external_assignment_id=$2 AND session_status IN ('active','exception')
            AND assignment_metadata->>'source'='athulya_schedule_sync'
            AND COALESCE(assignment_metadata->>'athulyaSchedulePk','')=$3
            AND COALESCE(assignment_metadata->>'athulyaCaregiverId','')=$4
@@ -909,13 +959,24 @@ class PostgresRepository {
       );
       // Source status transitions alone (e.g. Scheduled -> In Progress) must
       // not replace a duty or discard previously confirmed attendance.
-      const sameIdentity = row =>
+      const metadataWithoutSourceDate = value => {
+        const copy={...(json(value)||{})}; delete copy.athulyaScheduleDate; return copy;
+      };
+      const sameDetails = row =>
         row.call_provider === assignment.callProvider && row.language === assignment.language
         && row.from_number === assignment.fromNumber
-        && sameTimestamp(row.scheduled_start_at,assignment.scheduledStartAt)
         && stableJson(json(row.employee)) === stableJson(assignment.employee)
         && stableJson(json(row.patient)) === stableJson(assignment.patient)
-        && stableJson(json(row.assignment_metadata)) === stableJson(assignment.metadata);
+        && stableJson(metadataWithoutSourceDate(row.assignment_metadata)) === stableJson(metadataWithoutSourceDate(assignment.metadata));
+      const sameIdentity = row => sameDetails(row) && sameTimestamp(row.scheduled_start_at,assignment.scheduledStartAt);
+      if(active.rows.length===1 && sameDetails(active.rows[0])){
+        const row=active.rows[0];
+        if(!row.scheduled_start_at || !row.scheduled_end_at || !assignment.scheduledStartAt || !assignment.scheduledEndAt){
+          const session=await this.reconcileAthulyaPartialStages(row,assignment,client);
+          await client.query("COMMIT");
+          return {session,skippedReason:null};
+        }
+      }
       if (active.rows.length === 1 && sameIdentity(active.rows[0])) {
         const row = active.rows[0];
         if (sameTimestamp(row.scheduled_end_at,assignment.scheduledEndAt)) {
@@ -969,7 +1030,7 @@ class PostgresRepository {
       }
       for (const row of stale) {
         await client.query(
-          "UPDATE attendance_sessions SET session_status='cancelled',updated_at=NOW() WHERE id=$1 AND session_status='active'",
+          "UPDATE attendance_sessions SET session_status='cancelled',updated_at=NOW() WHERE id=$1 AND session_status IN ('active','exception')",
           [row.id],
         );
         await client.query(
@@ -1045,7 +1106,7 @@ class PostgresRepository {
     }
     await this.ensureAttendanceStageTasks(row, client);
     const tasks = await client.query(
-      `SELECT id,stage,status,scheduled_at AS "scheduledAt",delivery_status AS "deliveryStatus"
+      `SELECT id,stage,status,scheduled_at AS "scheduledAt",delivery_status AS "deliveryStatus",dispatch_generation AS "dispatchGeneration"
        FROM attendance_stage_tasks WHERE assignment_session_id=$1`, [row.id],
     );
     return this.attachStageTasks(this.mapSession(row), tasks.rows);
@@ -1072,7 +1133,7 @@ class PostgresRepository {
     const mapTask = (stage) => {
       const task = byStage.get(stage);
       return task ? { id: task.id, stage: task.stage, status: task.status,
-        scheduledAt: task.scheduledAt, deliveryStatus: task.deliveryStatus || "pending" } : null;
+        scheduledAt: task.scheduledAt, deliveryStatus: task.deliveryStatus || "pending", ...(Number(task.dispatchGeneration)>0?{dispatchGeneration:Number(task.dispatchGeneration)}:{}) } : null;
     };
     return { ...session, checkInTask: mapTask("check_in"), checkOutTask: mapTask("check_out") };
   }
@@ -1092,7 +1153,7 @@ class PostgresRepository {
     const r = await client.query("SELECT * FROM attendance_sessions WHERE id=$1", [id]);
     if (!r.rows[0]) return null;
     const tasks = await client.query(
-      `SELECT id,stage,status,scheduled_at AS "scheduledAt",delivery_status AS "deliveryStatus"
+      `SELECT id,stage,status,scheduled_at AS "scheduledAt",delivery_status AS "deliveryStatus",dispatch_generation AS "dispatchGeneration"
        FROM attendance_stage_tasks WHERE assignment_session_id=$1`, [id],
     );
     return this.attachStageTasks(this.mapSession(r.rows[0]), tasks.rows);
@@ -1836,7 +1897,7 @@ class PostgresRepository {
     if (!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(status)) return false;
     let timing;
     if(metadata.noCaregiverAssigned===true){
-      if(String(raw.care_manager_id||"").trim()!==String(metadata.careManagerId||"").trim()) return false;
+      if(String(raw.care_manager_id||"").trim()!==String(metadata.careManagerId||"").trim() || String(raw.care_manager_phone||"").trim()!==String(metadata.careManagerPhone||"").trim()) return false;
       timing=resolveNoCaregiverTiming(item);
     }else{
       const caregiver=item.caregivers.find(c=>c.id===metadata.athulyaCaregiverId);
@@ -1849,7 +1910,7 @@ class PostgresRepository {
     return Boolean((timing.scheduledStartAt||timing.scheduledEndAt) && sameTimestamp(timing.scheduledStartAt,session.scheduled_start_at) && sameTimestamp(timing.scheduledEndAt,session.scheduled_end_at));
   }
 
-  async createCallAttempt({ organizationId, sessionId, stage, attemptNumber, callTargetRole = "employee", scheduledAt, consecutiveNoAnswer = 0, maxConsecutiveNoAnswer = 3, maxTechnicalAttempts = 2, recoveringDispatch = false }) {
+  async createCallAttempt({ organizationId, sessionId, stage, attemptNumber, callTargetRole = "employee", scheduledAt, consecutiveNoAnswer = 0, maxConsecutiveNoAnswer = 3, maxTechnicalAttempts = 2, recoveringDispatch = false, stageGeneration }) {
     if (!["check_in","check_out"].includes(stage) || !["employee","care_manager"].includes(callTargetRole)
       || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) return null;
     const client = await this.pool.connect();
@@ -1869,8 +1930,15 @@ class PostgresRepository {
       if (!session || ["completed","cancelled"].includes(session.session_status)) {
         await client.query("COMMIT"); return null;
       }
-      if (stageStatus==='not_assigned' || (stage==='check_in'?session.scheduled_start_at:session.scheduled_end_at)==null) {
+      if (stageStatus==='not_assigned' || (json(session.assignment_metadata)?.source==='athulya_schedule_sync' && (stage==='check_in'?session.scheduled_start_at:session.scheduled_end_at)==null)) {
         await client.query("COMMIT"); return null;
+      }
+      const metadata=json(session.assignment_metadata)||{};
+      if(metadata.source==="athulya_schedule_sync" && (stageGeneration!==undefined || (attemptNumber===1 && (callTargetRole==="employee" || metadata.noCaregiverAssigned===true)))){
+        const task=await client.query("SELECT dispatch_generation FROM attendance_stage_tasks WHERE assignment_session_id=$1 AND stage=$2",[sessionId,stage]);
+        if(!task.rowCount || Number(task.rows[0].dispatch_generation)!==Number(stageGeneration||0)){
+          await client.query("COMMIT"); return null;
+        }
       }
       if (!await this.athulyaSessionTimingCurrent(session,client,stage)) {
         await client.query("COMMIT"); return {blockedReason:"athulya_timing_requires_review"};
