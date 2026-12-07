@@ -61,9 +61,9 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   const pageRows = sortedRecords.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
   const upcomingForPatient = (upcomingTasks.data || [])
     .filter((task: AttendanceRecord) => task.patient.id === viewPatient?.id
-      && new Date(task.scheduledEndAt || "").getTime() >= Date.now()
+      && new Date(task.scheduledEndAt || task.scheduledStartAt || "").getTime() >= Date.now()
       && !["completed", "cancelled"].includes(task.sessionStatus.toLowerCase()))
-    .sort((a, b) => new Date(a.scheduledStartAt || "").getTime() - new Date(b.scheduledStartAt || "").getTime());
+    .sort((a, b) => new Date(a.scheduledStartAt || a.scheduledEndAt || "").getTime() - new Date(b.scheduledStartAt || b.scheduledEndAt || "").getTime());
   const savePatient = () => {
     if (!canEdit) return;
     const payload = { ...newPatient, id: newPatient.id.trim(), name: newPatient.name.trim(), phoneNumber: newPatient.phoneNumber || undefined, address: newPatient.address.trim(), careCategory: newPatient.careCategory?.trim(), hub: newPatient.hub?.trim() };
@@ -174,8 +174,9 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   </Stack>;
 }
 
-function formatTaskInterval(start: string, end: string) {
-  const format = (value: string) => {
+function formatTaskInterval(start: string | null, end: string | null) {
+  const format = (value: string | null) => {
+    if (!value) return "Time not assigned";
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? value : formatAppDateTime(date, {
       weekday: "short", year: "numeric", month: "short", day: "2-digit",
