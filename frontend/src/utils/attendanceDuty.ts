@@ -68,6 +68,12 @@ export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRec
   const eligibleCaregivers = schedule.caregivers.filter(c => c.timing?.source !== "unassigned");
   const partiallyAssigned=eligibleCaregivers.some(c=>{const t=caregiverDutyTiming(schedule,c);return Boolean(t.scheduledStartAt)!==Boolean(t.scheduledEndAt);});
   if (records.some(record=>attendanceClosureLabel(record,schedule.status)==="attention_required")) return "attention_required";
+  if (records.some(record=>schedule.caregivers.some(c=>{
+    if(!caregiverMatchesAttendance(record,c))return false;
+    const timing=caregiverDutyTiming(schedule,c);
+    return [[record.scheduledStartAt,timing.scheduledStartAt],[record.scheduledEndAt,timing.scheduledEndAt]].some(([oldAt,newAt])=>
+      Boolean(oldAt && newAt && Date.parse(oldAt)!==Date.parse(newAt)));
+  }))) return "attention_required";
   if (schedule.caregivers.length && !eligibleCaregivers.length && !["cancelled","canceled"].includes(externalStatus)) return "time not assigned";
   if (eligibleCaregivers.length && eligibleCaregivers.length !== schedule.caregivers.length) {
     records = records.filter(record => eligibleCaregivers.some(c => caregiverMatchesAttendance(record,c)));
@@ -132,29 +138,64 @@ export function caregiverDutyTiming(schedule: AthulyaSchedule, caregiver: Athuly
   return {rawStartTime:null,rawEndTime:null,source:eligible ? "patient_schedule" as const : "unassigned" as const,reason:eligible?null:"time_not_assigned",
     scheduledStartAt:eligible?bounds.start!.toISOString():null,scheduledEndAt:eligible?bounds.end!.toISOString():null};
 }
+// A continuing duty can only reuse a previous day's attendance if the
+// exact caregiver, patient, schedule and stage instants identify that duty.
+// Never carry a confirmed check-in into another recurring daily shift.
+function exactCaregiverDuty(schedule: AthulyaSchedule, record: AttendanceRecord) {
+  return schedule.caregivers.some(c => {
+    if (!c.id || !record.employee.id || !caregiverMatchesAttendance(record,c)) return false;
+    const t=caregiverDutyTiming(schedule,c);
+    return Boolean(t.scheduledStartAt && t.scheduledEndAt && record.scheduledStartAt && record.scheduledEndAt
+      && Date.parse(t.scheduledStartAt)===Date.parse(record.scheduledStartAt)
+      && Date.parse(t.scheduledEndAt)===Date.parse(record.scheduledEndAt));
+  });
+}
+
 export function matchingAttendance(schedule: AthulyaSchedule, records: AttendanceRecord[]) {
   const ids = new Set([schedule.athulyaScheduleId, schedule.athulyaSchedulePk].filter(Boolean));
   const scheduledStart = scheduledInstant(schedule.date, schedule.startTime)?.getTime();
   return records.filter(record => {
     if (!ids.has(record.assignmentId)) return false;
-    if (record.athulyaScheduleDate) return record.athulyaScheduleDate === String(schedule.date || "").slice(0,10)
-      && (!record.athulyaSchedulePk || record.athulyaSchedulePk === schedule.athulyaSchedulePk);
+    if (record.patient?.id && schedule.patient.id && record.patient.id !== schedule.patient.id) return false;
+    if (record.athulyaSchedulePk && record.athulyaSchedulePk !== schedule.athulyaSchedulePk) return false;
+    if (record.athulyaScheduleDate) {
+      if (record.athulyaScheduleDate === String(schedule.date || "").slice(0,10)) return true;
+      return Boolean(record.athulyaSchedulePk && schedule.athulyaSchedulePk
+        && schedule.patient.id && record.patient?.id === schedule.patient.id
+        && exactCaregiverDuty(schedule,record));
+    }
     return scheduledStart == null || new Date(record.scheduledStartAt || "").getTime() === scheduledStart
       || schedule.caregivers.some(c => caregiverMatchesAttendance(record,c) && Date.parse(c.timing?.scheduledStartAt || "") === Date.parse(record.scheduledStartAt || ""));
   });
 }
 
+// Prefer evidence from the exact same occurrence over a later duplicate
+// with no verified attendance. A changed timing remains a review case.
+export function preferredAttendanceRecord(schedule: AthulyaSchedule, current: AttendanceRecord | null, candidate: AttendanceRecord) {
+  if (!current) return candidate;
+  const exactCurrent=exactCaregiverDuty(schedule,current), exactCandidate=exactCaregiverDuty(schedule,candidate);
+  if (exactCurrent && exactCandidate) {
+    // An explicit cancellation must not be hidden by an earlier verified row.
+    const explicitlyCancelled = (r: AttendanceRecord) => r.sessionStatus==="cancelled" &&
+      ["manually cancelled","cancelled in Athulya"].includes(attendanceClosureLabel(r,schedule.status)||"");
+    if (explicitlyCancelled(current) || explicitlyCancelled(candidate)) {
+      return new Date(candidate.updatedAt).getTime() >= new Date(current.updatedAt).getTime()?candidate:current;
+    }
+    const confirmed = (r: AttendanceRecord) => Number(r.checkIn?.status==="confirmed")+Number(r.checkOut?.status==="confirmed");
+    const diff=confirmed(candidate)-confirmed(current);
+    if (diff) return diff>0?candidate:current;
+  }
+  return new Date(candidate.updatedAt).getTime() >= new Date(current.updatedAt).getTime()?candidate:current;
+}
 
 export function unifiedAttendanceStatus(schedule: AthulyaSchedule, records: AttendanceRecord[], now: number) {
   const currentTasks = new Map<string, AttendanceRecord>();
   for (const record of currentAssignmentAttendance(schedule,records)) {
     const key = record.employee.id || record.sessionId;
-    const current = currentTasks.get(key);
-    if (!current || new Date(record.updatedAt).getTime() >= new Date(current.updatedAt).getTime()) currentTasks.set(key, record);
+    currentTasks.set(key,preferredAttendanceRecord(schedule,currentTasks.get(key)||null,record));
   }
   return scheduleStatus(schedule, [...currentTasks.values()], now);
 }
-
 
 export function caregiverMatchesAttendance(record: AttendanceRecord, caregiver: AthulyaSchedule["caregivers"][number]) {
   const caregiverId = String(caregiver.id || "").trim().toLowerCase();

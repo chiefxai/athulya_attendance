@@ -192,3 +192,16 @@ test("individual caregiver overnight duty overlaps next day even if parent duty 
  assert.equal(result.records.length,1);
  assert.equal(resolveCaregiverTiming(result.records[0],result.records[0].caregivers[1]).scheduledEndAt,"2026-12-07T02:30:00.000Z");
 });
+
+test("caregiver-specific overnight duty remains in next-day ingestion even if parent duty ended yesterday",async()=>{
+ const rows=await fetchAthulyaSchedules({
+  apiBaseUrl:"https://homecare.athulyaliving.net/api",apiKey:"x",filters:{from_date:"2026-12-08",to_date:"2026-12-08"},
+  fetchImpl:async()=>({ok:true,text:async()=>JSON.stringify([{
+    schedule_id:"night",schedule_date:"2026-12-07",start_time:"08:00",end_time:"20:00",
+    caregiver_schedules:[{caregiver_id:"c1",sc_start_time:"20:00",sc_end_time:"08:00"}]
+  }])})
+ });
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].scheduleDate,"2026-12-07");
+ assert.equal(resolveCaregiverTiming(rows[0],rows[0].caregivers[0]).scheduledEndAt,"2026-12-08T02:30:00.000Z");
+});

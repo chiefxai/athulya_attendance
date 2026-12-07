@@ -1,8 +1,9 @@
+import { ResizableDetailsDialog } from "./ResizableDetailsDialog";
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
-import {Alert,Box,Button,Card,Checkbox,Dialog,DialogActions,DialogContent,FormControlLabel,LinearProgress,MenuItem,Stack,Table,TableBody,TableCell,TableHead,TablePagination,TableRow,TextField,ToggleButton,ToggleButtonGroup,Typography} from "@mui/material";
+import { Alert, Box, Button, Card, Checkbox, DialogActions, DialogContent, FormControlLabel, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
-import {directoryProfileDialogSx,directoryProfilePaperSx,DirectoryProfileTitle,OperationsTable} from "./OperationsUI";
+import { DirectoryProfileTitle, OperationsTable } from "./OperationsUI";
 import {reportPreset,reportRangeError,type ReportPeriod,type ReportRange} from "../utils/reportRange";
 import {loadDashboardReport,loadReportSource} from "../utils/dashboardReport";
 import {defaultReportOptions,reportTypes,stageStatuses,reportFilterOptions,includesAttendance,orgWide,type DashboardReport,type ReportOptions,type ReportType,type ReportStage,type ReportTable} from "../utils/reportModel";
@@ -57,7 +58,7 @@ export function DashboardReportDialog({initialDate,today,now,isAdmin,userId,onCl
  const statusSelect=(label:string,value:string,onChange:(value:string)=>void)=><TextField select fullWidth size="small" label={label} value={value} disabled={busy} onChange={e=>onChange(e.target.value)}><MenuItem value="">All statuses</MenuItem>{stageStatuses.map(s=><MenuItem key={s} value={s}>{s}</MenuItem>)}</TextField>;
  const check=(key:"summary"|"details"|"charts"|"variance"|"attempts"|"integration"|"ids",label:string)=><FormControlLabel control={<Checkbox checked={options[key]} disabled={busy} onChange={e=>update({[key]:e.target.checked})}/>} label={label}/>;
  const reset=()=>{setOptions({...defaultReportOptions});setPeriod("daily");setAnchor(initialDate||today);setRange(reportPreset("daily",initialDate||today,today));setFormat("xlsx");invalidate();};
- return <Dialog open onClose={()=>{if(!busy)onClose();}} maxWidth={false} sx={directoryProfileDialogSx} PaperProps={{sx:{...directoryProfilePaperSx,width:{xs:"100%",md:960},maxWidth:"100%"}}}>
+ return <ResizableDetailsDialog open onClose={()=>{if(!busy)onClose();}}>
   <DirectoryProfileTitle onClose={()=>{if(!busy)onClose();}}>Report Center<Typography variant="body2" color="text.secondary">Configure, preview and export operational reports · IST</Typography></DirectoryProfileTitle>
   <DialogContent dividers sx={{minHeight:0,px:{xs:1.5,md:3}}}>
    <Stack spacing={2}>
@@ -104,5 +105,5 @@ export function DashboardReportDialog({initialDate,today,now,isAdmin,userId,onCl
    </Stack>
   </DialogContent>
   <DialogActions sx={{flexWrap:"wrap",px:{xs:1.5,md:3}}}><Button disabled={busy} onClick={onClose}>Close</Button>{preview?<><Button onClick={()=>setPreview(false)}>Edit configuration</Button><Button variant="contained" startIcon={<DownloadRoundedIcon/>} onClick={exportFile}>{format==="pdf"?"Print / Save PDF":"Download "+format.toUpperCase()}</Button></>:<Button variant="contained" disabled={busy||Boolean(validation)||!content||(attendance&&source.isFetching)} onClick={()=>void generate()}>{busy?"Generating…":"Generate report preview"}</Button>}</DialogActions>
- </Dialog>;
+ </ResizableDetailsDialog>;
 }

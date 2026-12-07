@@ -1,9 +1,12 @@
+import { ToastProvider } from "./components/ToastProvider";
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AppBar, Avatar, Box, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Stack, Toolbar, Typography } from "@mui/material";
+import { AppBar, Avatar, Box, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Stack, Toolbar, Tooltip, Typography } from "@mui/material";
 import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
+import KeyboardDoubleArrowLeftRoundedIcon from "@mui/icons-material/KeyboardDoubleArrowLeftRounded";
+import KeyboardDoubleArrowRightRoundedIcon from "@mui/icons-material/KeyboardDoubleArrowRightRounded";
 import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
 import PersonSearchRoundedIcon from "@mui/icons-material/PersonSearchRounded";
 import ElderlyRoundedIcon from "@mui/icons-material/ElderlyRounded";
@@ -29,7 +32,9 @@ import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import MockSchedulesPage from "./pages/MockSchedulesPage";
 import { fetchCurrentUser, fetchMockPlatformServerSettings, signOut, type WebUser } from "./api/client";
 
-const drawerWidth = 252;
+const EXPANDED_DRAWER_WIDTH = 252;
+const COLLAPSED_DRAWER_WIDTH = 72;
+const SIDEBAR_STORAGE_KEY = "athulya.sidebar-collapsed";
 const navigation: Array<{ label: string; path: string; icon: ReactNode; adminOnly?: boolean; mockOnly?: boolean }> = [
   { label: "Overview", path: "/", icon: <GridViewRoundedIcon /> },
   { label: "Care Managers", path: "/care-managers", icon: <SupervisorAccountRoundedIcon />, adminOnly: true },
@@ -45,7 +50,7 @@ function App() {
   const location = useLocation();
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<WebUser | null>(null);
-  const mockPlatform = useQuery({ queryKey: ["mock-platform-server"], queryFn: fetchMockPlatformServerSettings, enabled: user?.role === "admin", retry: false, staleTime: 300_000, refetchOnWindowFocus: true });
+  const mockPlatform = useQuery({ queryKey: ["mock-platform-server"], queryFn: fetchMockPlatformServerSettings, enabled: user?.role === "admin", retry: false, refetchOnWindowFocus: true });
   const mockSchedulesEnabled = mockPlatform.data?.enabled === true;
   const settingsSectionOpen = location.pathname.startsWith("/settings");
   const visibleNavigation = navigation.filter(item=>(!item.adminOnly||user?.role==="admin")&&(!item.mockOnly||mockSchedulesEnabled));
@@ -84,32 +89,55 @@ function App() {
     return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
   }, [headerElement, headerTarget, location.pathname]);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "true"; }
+    catch { return false; }
+  });
+  const drawerWidth = sidebarCollapsed ? COLLAPSED_DRAWER_WIDTH : EXPANDED_DRAWER_WIDTH;
+  const toggleSidebar = () => {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    try { window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next)); } catch { /* Optional preference. */ }
+  };
   const drawer = (
-    <Box sx={{ display: "flex", flexDirection: "column", height: "100%", px: { xs: 1, sm: 2 }, py: { xs: 1, sm: 2.5 }, overflowY: "auto" }}>
-      <Stack direction="row" spacing={{xs:1,sm:1.25}} alignItems="center" sx={{ px: 1, mb: { xs: 1, sm: 4 } }}>
-        <Box sx={{ width: 38, height: 38, borderRadius: 2.5, display: "grid", placeItems: "center", bgcolor: "primary.main", color: "white", fontWeight: 800, fontSize: 18 }}>A</Box>
-        <Box><Typography fontWeight={750} lineHeight={1.15}>ATHULYA AI <Typography component="span" variant="caption" color="text.secondary">v2.4</Typography></Typography><Typography variant="caption" color="text.secondary">Workforce intelligence</Typography></Box>
+    <Box sx={{ display: "flex", flexDirection: "column", height: "100%", px: sidebarCollapsed ? 1 : { xs: 1, sm: 2 }, py: { xs: 1, sm: 2.5 }, overflowY: "auto", overflowX: "hidden" }}>
+      <Stack direction="row" spacing={{xs:1,sm:1.25}} alignItems="center" justifyContent={sidebarCollapsed ? "center" : "flex-start"} sx={{ px: sidebarCollapsed ? 0 : 1, mb: { xs: 1, sm: 4 } }}>
+        <Tooltip title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} placement="right">
+          <IconButton aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed} onClick={toggleSidebar}
+            sx={{ width: 38, height: 38, flexShrink: 0, p: 0, borderRadius: 2.5, display: "grid", placeItems: "center", bgcolor: "primary.main", color: "white", fontWeight: 800, fontSize: 18,
+              "&:hover, &.Mui-focusVisible": { bgcolor: "primary.main" },
+              "& .sidebar-logo-toggle": { display: "none" },
+              "&:hover .sidebar-logo-letter, &.Mui-focusVisible .sidebar-logo-letter": { display: "none" },
+              "&:hover .sidebar-logo-toggle, &.Mui-focusVisible .sidebar-logo-toggle": { display: "block" },
+              "&:focus-visible": { outline: "2px solid", outlineColor: "primary.dark", outlineOffset: 2 } }}>
+            <Box component="span" className="sidebar-logo-letter" aria-hidden="true">A</Box>
+            {sidebarCollapsed ? <KeyboardDoubleArrowRightRoundedIcon className="sidebar-logo-toggle" aria-hidden="true" /> : <KeyboardDoubleArrowLeftRoundedIcon className="sidebar-logo-toggle" aria-hidden="true" />}
+          </IconButton>
+        </Tooltip>
+        {!sidebarCollapsed && <Box><Typography fontWeight={750} lineHeight={1.15}>ATHULYA AI <Typography component="span" variant="caption" color="text.secondary">v2.4</Typography></Typography><Typography variant="caption" color="text.secondary">Workforce intelligence</Typography></Box>}
       </Stack>
-      <Typography variant="overline" color="text.secondary" sx={{ px: 1.5, letterSpacing: ".12em", fontWeight: 700 }}>WORKSPACE</Typography>
+      {!sidebarCollapsed && <Typography variant="overline" color="text.secondary" sx={{ px: 1.5, letterSpacing: ".12em", fontWeight: 700 }}>WORKSPACE</Typography>}
       <List sx={{ mt: 1, p: 0 }}>
         {visibleNavigation.map((item) => (
-          <ListItemButton key={item.path} component={NavLink} to={item.path}
-            sx={{ borderRadius: 2.5, mb: 0.5, py: 1.15, color: "text.secondary", "&.active": { color: "primary.dark", bgcolor: "#eaf3ef", "& .MuiListItemIcon-root": { color: "primary.main" } } }}>
-            <ListItemIcon sx={{ minWidth: 38, color: "inherit" }}>{item.icon}</ListItemIcon>
-            <ListItemText primary={item.label} primaryTypographyProps={{ fontSize: 14, fontWeight: 650 }} />
+          <Tooltip key={item.path} title={sidebarCollapsed ? item.label : ""} placement="right">
+          <ListItemButton component={NavLink} to={item.path} aria-label={item.label}
+            sx={{ borderRadius: 2.5, mb: 0.5, py: 1.15, px: sidebarCollapsed ? 0 : 2, justifyContent: sidebarCollapsed ? "center" : "flex-start", color: "text.secondary", "&.active": { color: "primary.dark", bgcolor: "#eaf3ef", "& .MuiListItemIcon-root": { color: "primary.main" } } }}>
+            <ListItemIcon sx={{ minWidth: sidebarCollapsed ? 0 : 38, color: "inherit" }}>{item.icon}</ListItemIcon>
+            {!sidebarCollapsed && <ListItemText primary={item.label} primaryTypographyProps={{ fontSize: 14, fontWeight: 650 }} />}
           </ListItemButton>
+          </Tooltip>
         ))}
-        {user?.role === "admin" && <ListItemButton component={NavLink} to="/settings/calling" selected={settingsSectionOpen}
-          sx={{ borderRadius: 2.5, mb: 0.5, py: 1.15, color: settingsSectionOpen ? "primary.dark" : "text.secondary", "&.Mui-selected": { bgcolor: "#eaf3ef", "&:hover": { bgcolor: "#eaf3ef" } } }}>
-          <ListItemIcon sx={{ minWidth: 38, color: settingsSectionOpen ? "primary.main" : "inherit" }}><SettingsRoundedIcon /></ListItemIcon>
-          <ListItemText primary="Settings" primaryTypographyProps={{ fontSize: 14, fontWeight: 650 }} />
-        </ListItemButton>}
+        {user?.role === "admin" && <Tooltip title={sidebarCollapsed ? "Settings" : ""} placement="right"><ListItemButton component={NavLink} to="/settings/calling" selected={settingsSectionOpen} aria-label="Settings"
+          sx={{ borderRadius: 2.5, mb: 0.5, py: 1.15, px: sidebarCollapsed ? 0 : 2, justifyContent: sidebarCollapsed ? "center" : "flex-start", color: settingsSectionOpen ? "primary.dark" : "text.secondary", "&.Mui-selected": { bgcolor: "#eaf3ef", "&:hover": { bgcolor: "#eaf3ef" } } }}>
+          <ListItemIcon sx={{ minWidth: sidebarCollapsed ? 0 : 38, color: settingsSectionOpen ? "primary.main" : "inherit" }}><SettingsRoundedIcon /></ListItemIcon>
+          {!sidebarCollapsed && <ListItemText primary="Settings" primaryTypographyProps={{ fontSize: 14, fontWeight: 650 }} />}
+        </ListItemButton></Tooltip>}
       </List>
       <Box sx={{ flexGrow: 1 }} />
       <Divider sx={{ my: { xs: 1, sm: 2 } }} />
-      <Stack direction="row" spacing={{xs:1,sm:1.25}} alignItems="center" sx={{ px: 1 }}>
-        <Avatar sx={{ width: 34, height: 34, bgcolor: "#dcebe5", color: "primary.dark", fontSize: 13, fontWeight: 700 }}>{(user?.displayName || user?.email || user?.phone || "U").slice(0, 2).toUpperCase()}</Avatar>
-        <Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="body2" fontWeight={650} noWrap>{user?.displayName || "Operations user"}</Typography><Typography variant="caption" color="text.secondary" noWrap>{user?.email || user?.phone}</Typography></Box>
+      <Stack direction={sidebarCollapsed ? "column" : "row"} spacing={{xs:1,sm:1.25}} alignItems="center" sx={{ px: sidebarCollapsed ? 0 : 1 }}>
+        <Tooltip title={sidebarCollapsed ? (user?.displayName || user?.email || user?.phone || "Operations user") : ""} placement="right"><Avatar sx={{ width: 34, height: 34, bgcolor: "#dcebe5", color: "primary.dark", fontSize: 13, fontWeight: 700 }}>{(user?.displayName || user?.email || user?.phone || "U").slice(0, 2).toUpperCase()}</Avatar></Tooltip>
+        {!sidebarCollapsed && <Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="body2" fontWeight={650} noWrap>{user?.displayName || "Operations user"}</Typography><Typography variant="caption" color="text.secondary" noWrap>{user?.email || user?.phone}</Typography></Box>}
         <IconButton aria-label="Change password" title="Change password" onClick={() => setChangePasswordOpen(true)} size="small"><LockResetRoundedIcon fontSize="small" /></IconButton>
         <IconButton aria-label="Sign out" title="Sign out" onClick={() => void logout()} size="small"><LogoutRoundedIcon fontSize="small" /></IconButton>
       </Stack>
@@ -131,6 +159,7 @@ function App() {
         <Drawer variant="permanent" open sx={{ display: { xs: "none", md: "block" }, "& .MuiDrawer-paper": { width: drawerWidth, boxSizing: "border-box", borderRight: "1px solid #e8eeeb" } }}>{drawer}</Drawer>
       </Box>
       <Box component="main" sx={{ flex: "1 1 auto", minWidth: 0, maxWidth: { xs: "100%", md: `calc(100% - ${drawerWidth}px)` }, boxSizing: "border-box", pl: { xs: "max(4px, env(safe-area-inset-left, 0px))", sm: "max(8px, env(safe-area-inset-left, 0px))", md: 3, lg: 5 }, pr: { xs: "max(4px, env(safe-area-inset-right, 0px))", sm: "max(8px, env(safe-area-inset-right, 0px))", md: 3, lg: 5 }, pt: { xs: "calc(var(--mobile-header-height) + var(--mobile-page-top-gap))", md: "104px" }, pb: { xs: "var(--mobile-page-bottom-gap)", md: 6 } }}>
+        <ToastProvider key={user.id}>
         <PageHeaderTargetContext.Provider value={headerTarget}>
         <Routes>
           <Route path="/" element={<OperationsPage isAdmin={user.role === "admin"} userId={user.id} />} />
@@ -152,6 +181,7 @@ function App() {
           <Route path="*" element={<OverviewPage key={user.id+":"+user.role} isAdmin={user.role === "admin"} userId={user.id} />} />
         </Routes>
         </PageHeaderTargetContext.Provider>
+        </ToastProvider>
       </Box>
       <MobileNavigation items={mobileItems} userName={user.displayName||"Operations user"} userContact={user.email||user.phone} onChangePassword={()=>setChangePasswordOpen(true)} onLogout={()=>void logout()}/>
     </Box>

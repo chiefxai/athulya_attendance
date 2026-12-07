@@ -1,5 +1,5 @@
 import type { AttendanceRecord, AthulyaSchedule } from "../api/client";
-import { caregiverMatchesAttendance } from "./attendanceDuty";
+import { caregiverMatchesAttendance, preferredAttendanceRecord } from "./attendanceDuty";
 
 export type CaregiverAssignmentFilter = "all" | "single" | "multiple";
 export type CaregiverRow = { key: string; caregiver: AthulyaSchedule["caregivers"][number] | null; employee: AttendanceRecord["employee"] | null; records: AttendanceRecord[] };
@@ -11,7 +11,7 @@ export function buildCaregiverRows(schedule: AthulyaSchedule, localTasks: Attend
     const matched = localTasks.filter(record => !claimed.has(record.sessionId) && caregiverMatchesAttendance(record, caregiver));
     matched.forEach(record => claimed.add(record.sessionId));
     const latest = matched.reduce<AttendanceRecord | null>((current, candidate) =>
-      !current || new Date(candidate.updatedAt).getTime() > new Date(current.updatedAt).getTime() ? candidate : current, null);
+      preferredAttendanceRecord(schedule,current,candidate), null);
     return { key: "caregiver:" + caregiver.id + ":" + index, caregiver, employee: null, records: latest ? [latest] : [] };
   });
   // Unmatched sessions are history, not a current caregiver assignment.

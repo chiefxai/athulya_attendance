@@ -102,3 +102,26 @@ test("user-labeled iPhone voicemail with invalid extraction follows the no-answe
   assert.equal(result.reviewRequired, undefined);
   assert.deepEqual(calls, ["clear", "sync_sarvam_artifacts", "transcript", "outcome", "processing", "extract_intent"]);
 });
+
+test("manual verification preserves stage mismatch evidence without changing attendance or scheduling retries",async()=>{
+  const writes=[], tx={};
+  const attempt={id:"manual",organizationId:"org",sessionId:"closed",stage:"check_in",callTargetRole:"employee",
+    manualVerification:{scheduledAt:"2026-12-07T14:30:00Z"}};
+  const repository={
+    claimChiefVoiceWebhookEvent:async()=>true,
+    updateCallByProviderId:async()=>attempt,
+    clearSarvamAgentContext:async()=>{},
+    saveTranscript:async()=>writes.push("transcript"),
+    saveCallOutcome:async(id,outcome)=>{assert.equal(id,attempt.id);writes.push(outcome);},
+    setStageStatus:async()=>{throw new Error("manual verification must not mutate attendance");},
+  };
+  const queue={transaction:fn=>fn(tx),enqueue:async(type)=>{assert.equal(type,"sync_sarvam_artifacts");writes.push(type);}};
+  const event={provider:"sarvam",eventId:"event",providerCallId:"provider",eventType:"call.analysis.completed",status:"completed",
+    interactionId:"interaction",transcript:"user: I am at work",postCallResult:{stage:"check_out",outcome:"checked_out"}};
+  const result=await processChiefVoiceResult({event,repository,queue});
+  assert.equal(result.reviewReason,"sarvam_result_stage_mismatch");
+  assert.deepEqual(writes.slice(0,2),["sync_sarvam_artifacts","transcript"]);
+  assert.equal(writes[2].reviewRequired,true);
+  assert.equal(writes[2].expectedStage,"check_in");
+  assert.equal(writes[2].returnedStage,"check_out");
+});
