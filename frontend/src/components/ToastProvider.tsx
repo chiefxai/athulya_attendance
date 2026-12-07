@@ -27,11 +27,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     {children}
     <Portal>
       {current && <Snackbar key={current.id} open
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        anchorOrigin={{ vertical: "top", horizontal: "right" }}
         autoHideDuration={current.severity === "error" ? 8000 : 5000}
         onClose={(_, reason) => { if (reason !== "clickaway") dismiss(current.id); }}
         sx={{ position: "fixed", zIndex: theme => theme.zIndex.snackbar,
-          bottom: { xs: "calc(73px + env(safe-area-inset-bottom, 0px))", md: 24 },
+          top: { xs: "calc(12px + env(safe-area-inset-top, 0px))", md: 24 },
+          bottom: "auto",
           left: { xs: "max(12px, env(safe-area-inset-left, 0px))", md: "auto" },
           right: { xs: "max(12px, env(safe-area-inset-right, 0px))", md: 24 },
           maxWidth: { md: 440 } }}>
