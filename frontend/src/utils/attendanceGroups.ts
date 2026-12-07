@@ -14,8 +14,8 @@ export function buildCaregiverRows(schedule: AthulyaSchedule, localTasks: Attend
       !current || new Date(candidate.updatedAt).getTime() > new Date(current.updatedAt).getTime() ? candidate : current, null);
     return { key: "caregiver:" + caregiver.id + ":" + index, caregiver, employee: null, records: latest ? [latest] : [] };
   });
-  localTasks.filter(record => !claimed.has(record.sessionId)).forEach(record => rows.push({ key: "attendance:" + record.sessionId, caregiver: null, employee: record.employee, records: [record] }));
-  if (!rows.length) rows.push({ key: "none", caregiver: null, employee: null, records: [] });
+  // Unmatched sessions are history, not a current caregiver assignment.
+  if (!rows.length) rows.push({ key: "none", caregiver: null, employee: null, records: localTasks.filter(record=>record.employee.id==="__no_caregiver_assigned__").slice(0,1) });
   return rows;
 }
 

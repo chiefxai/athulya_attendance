@@ -87,3 +87,14 @@ test("merged patient cell uses patient-group hover and focus handlers",()=>{
  const source=readFileSync(new URL("../src/pages/AttendanceSchedulesPage.tsx",import.meta.url),"utf8");
  assert.match(source,/rowSpan=\{groupRowCount\}\s+tabIndex=\{0\}\s+onMouseEnter=\{enterPatientGroup\}\s+onMouseLeave=\{leavePatientGroup\}\s+onFocus=\{enterPatientGroup\}\s+onBlur=\{leavePatientGroup\}/);
 });
+
+test("removed caregiver history cannot create a current row or increase caregiver counts",()=>{
+ const item=duty("s1","p1","m1",["current"]);
+ const old={sessionId:"old",employee:{id:"removed",name:"Removed"},updatedAt:"2026-12-06T12:00:00Z"};
+ const current={sessionId:"new",employee:{id:"current",name:"Current"},updatedAt:"2026-12-06T12:00:00Z"};
+ const rows=buildCaregiverRows(item.schedule,[old,current]);
+ assert.equal(rows.length,1);assert.equal(rows[0].caregiver.id,"current");assert.deepEqual(rows[0].records,[current]);
+ assert.equal(buildAttendanceGroups([{...item,caregiverRows:rows}])[0].caregiverCount,1);
+ const empty=buildCaregiverRows({...item.schedule,caregivers:[]},[old]);
+ assert.equal(empty.length,1);assert.equal(empty[0].caregiver,null);assert.deepEqual(empty[0].records,[]);
+});

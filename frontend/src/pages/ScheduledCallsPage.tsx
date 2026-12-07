@@ -137,7 +137,7 @@ export function ScheduledCallsPage() {
   });
   const schedulesQuery = useQuery({
     queryKey: ["admin-scheduled-calls", "athulya", selectedDate],
-    queryFn: () => fetchAthulyaSchedules({ fromDate: shiftCallDate(selectedDate, -1), toDate: selectedDate, limit: 5000 }),
+    queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate, limit: 5000 }),
     refetchInterval: 30_000,
   });
   const systemCallsQuery = useQuery({
@@ -181,6 +181,7 @@ export function ScheduledCallsPage() {
           const dutyDate = appDateKey(instant);
           const item = systemCalls.find(call => call.assignmentId === schedule.athulyaScheduleId
             && (!schedule.athulyaSchedulePk || call.schedulePk === schedule.athulyaSchedulePk)
+            && (!call.scheduleDate || call.scheduleDate===String(schedule.date).slice(0,10))
             && call.caregiverId === caregiver.id && call.stage === stageKey
             && Date.parse(call.scheduledAt) === instant.getTime());
           if (!stageFallsOnDate(instant, selectedDate) && !item) continue;
@@ -197,18 +198,16 @@ export function ScheduledCallsPage() {
       const key = identity(item.assignmentId, item.schedulePk, item.caregiverId, item.stage, appDateKey(instant));
       if (represented.has(key)) continue;
       const source = schedules.find(s => s.athulyaScheduleId === item.assignmentId && s.athulyaSchedulePk === item.schedulePk
+        && (!item.scheduleDate || item.scheduleDate===String(s.date).slice(0,10))
         && s.caregivers.some(c => c.id===item.caregiverId && Date.parse((item.stage==="check_in"?caregiverDutyTiming(s,c).scheduledStartAt:caregiverDutyTiming(s,c).scheduledEndAt) || "") === instant.getTime()));
-      // Preserve attempted history, but do not invent a queue row for an
-      // obsolete or unassigned caregiver schedule.
-      if (!source && item.attemptCount===0 && item.sessionStatus==="cancelled") continue;
-      const knownSchedules = schedules.filter(s=>s.athulyaScheduleId===item.assignmentId && s.athulyaSchedulePk===item.schedulePk);
-      if (!source && knownSchedules.length && !item.attemptCount && !item.activeCallStatus) continue;
-      const schedule: AthulyaSchedule = source || {
-        id: item.sessionId, athulyaScheduleId: item.assignmentId, athulyaSchedulePk: item.schedulePk,
-        patient: { id: "", uhid: "", name: item.patientName }, careManager: { id: "", name: "", phone: "" },
-        date: appDateKey(instant), startTime: null, endTime: null, status: "", service: "", carePlan: "", branch: "", vendorCompany: "",
-        caregivers: [], lastSyncedAt: "",
-      };
+      // Never recreate a current duty from historical calls. Preserve the
+      // no-caregiver escalation only for a currently returned empty roster.
+      const managerEscalation = item.caregiverId==="__no_caregiver_assigned__"
+        ? schedules.find(s=>s.athulyaScheduleId===item.assignmentId && s.athulyaSchedulePk===item.schedulePk
+          && String(s.date).slice(0,10)===item.scheduleDate && s.caregivers.length===0)
+        : undefined;
+      const schedule = source || managerEscalation;
+      if(!schedule) continue;
       addRow(schedule, item.caregiverId, item.caregiverName, item.stage, instant, item);
     }
     return result;

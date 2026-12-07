@@ -147,7 +147,7 @@ export function matchingAttendance(schedule: AthulyaSchedule, records: Attendanc
 
 export function unifiedAttendanceStatus(schedule: AthulyaSchedule, records: AttendanceRecord[], now: number) {
   const currentTasks = new Map<string, AttendanceRecord>();
-  for (const record of records) {
+  for (const record of currentAssignmentAttendance(schedule,records)) {
     const key = record.employee.id || record.sessionId;
     const current = currentTasks.get(key);
     if (!current || new Date(record.updatedAt).getTime() >= new Date(current.updatedAt).getTime()) currentTasks.set(key, record);
@@ -171,4 +171,12 @@ export function caregiverStageSourceLabel(timing: ReturnType<typeof caregiverDut
   if (!(start?timing.scheduledStartAt:timing.scheduledEndAt)) return "None";
   const source=(start?timing.startSource:timing.endSource) || (timing.source==="mixed"?(start?timing.rawStartTime:timing.rawEndTime)?"caregiver_schedule":"patient_schedule":timing.source);
   return source==="patient_schedule"?"Patient schedule (single caregiver fallback)":"Caregiver schedule";
+}
+
+// The source roster is authoritative; historic or replaced employees cannot
+// affect the current duty's status or counts.
+export function currentAssignmentAttendance(schedule: AthulyaSchedule, records: AttendanceRecord[]) {
+  return records.filter(record=>schedule.caregivers.length
+    ? schedule.caregivers.some(c=>caregiverMatchesAttendance(record,c))
+    : record.employee.id==="__no_caregiver_assigned__");
 }

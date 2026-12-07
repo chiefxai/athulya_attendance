@@ -1861,6 +1861,7 @@ class PostgresRepository {
     const { rows } = await this.pool.query(
       `SELECT s.id AS session_id,t.id AS task_id,s.external_assignment_id AS assignment_id,
         s.assignment_metadata->>'athulyaSchedulePk' AS schedule_pk,
+        COALESCE(s.assignment_metadata->>'athulyaScheduleDate',(COALESCE(s.scheduled_start_at,s.scheduled_end_at) AT TIME ZONE $3)::date::text) AS schedule_date,
         s.assignment_metadata->>'athulyaCaregiverId' AS caregiver_id,
         s.employee->>'name' AS caregiver_name,s.patient->>'name' AS patient_name,
         t.stage,t.status AS task_status,t.scheduled_at,t.delivery_status,s.session_status,
@@ -1920,7 +1921,7 @@ class PostgresRepository {
       [organizationId,date,timeZone],
     );
     return rows.map((row) => ({
-      sessionId: row.session_id, taskId: row.task_id, assignmentId: row.assignment_id, schedulePk: row.schedule_pk || "",
+      sessionId: row.session_id, taskId: row.task_id, assignmentId: row.assignment_id, schedulePk: row.schedule_pk || "", scheduleDate: row.schedule_date,
       caregiverId: row.caregiver_id || "", caregiverName: row.caregiver_name || "Caregiver",
       patientName: row.patient_name || "", stage: row.stage, taskStatus: row.task_status,
       sessionStatus: row.session_status, closure: json(row.session_closure) || null,

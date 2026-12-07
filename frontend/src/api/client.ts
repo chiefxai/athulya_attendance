@@ -261,6 +261,7 @@ export interface ScheduledAthulyaCallItem {
   taskId: string;
   assignmentId: string;
   schedulePk: string;
+  scheduleDate?: string;
   caregiverId: string;
   caregiverName: string;
   patientName: string;

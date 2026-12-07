@@ -171,3 +171,17 @@ test("clock-only multi-day individual timing is not guessed, explicit timestamps
   assert.equal(overnight.scheduledEndAt,"2026-12-08T02:30:00.000Z");
   assert.notEqual(resolve({...base,end_time:"08:00:00",check_out_date:"2026-12-12"},"09:00:00",null).source,"mixed");
 });
+
+test("authoritative snapshot validates coverage and excludes future duties",async()=>{
+ const filters={from_date:"2026-12-07",to_date:"2026-12-07"};
+ const data=[{schedule_id:"s",schedule_date:"2026-12-06",start_time:"20:00",end_time:"08:00"},{schedule_id:"s",schedule_date:"2026-12-07",start_time:"08:00",end_time:"20:00"},{schedule_id:"s",schedule_date:"2026-12-08",start_time:"08:00",end_time:"20:00"}];
+ const payload={status:"success",date_from:"2026-12-06",date_to:"2026-12-08",total:3,data};
+ const request=(body,scope=filters)=>fetchAthulyaSchedules({apiBaseUrl:"https://homecare.athulyaliving.net/api",apiKey:"x",filters:scope,requireCompleteSnapshot:true,fetchImpl:async()=>({ok:true,text:async()=>JSON.stringify(body)})});
+ const result=await request(payload);
+ assert.equal(result.scope.reconcileMissing,true);
+ assert.deepEqual(result.records.map(r=>r.scheduleDate),["2026-12-06","2026-12-07"]);
+ for(const broken of [{...payload,total:4},{...payload,next_cursor:"more"},{...payload,date_to:"2026-12-06"},{...payload,status:"error"},{...payload,data:[data[0],data[0],data[2]]}]) await assert.rejects(()=>request(broken));
+ const empty={...payload,total:0,data:[]};
+ assert.equal((await request(empty)).scope.reconcileMissing,true);
+ assert.equal((await request(empty,{...filters,care_manager_id:"m1"})).scope.reconcileMissing,false);
+});
