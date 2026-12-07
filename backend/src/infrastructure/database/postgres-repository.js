@@ -1869,7 +1869,8 @@ class PostgresRepository {
       // A provider-scoped transaction lock serializes capacity checks across
       // replicas without coupling separate provider accounts to one quota.
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [providerKey]);
-      await client.query("DELETE FROM outbound_call_slots WHERE expires_at <= NOW()");
+      // In native mode an expired TTL is not proof the provider call ended.
+      if (process.env.NATIVE_TASKS_ENABLED !== "true") await client.query("DELETE FROM outbound_call_slots WHERE expires_at <= NOW()");
       await client.query("DELETE FROM provider_dispatch_leases WHERE expires_at <= NOW()");
       const existing = await client.query("SELECT 1 FROM outbound_call_slots WHERE call_attempt_id=$1 AND provider_key=$2", [callAttemptId, providerKey]);
       if (existing.rowCount) {

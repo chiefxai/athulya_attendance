@@ -2,6 +2,7 @@
 
 const os = require("node:os");
 const crypto = require("node:crypto");
+const {runNativeCall} = require("./native-call-execution");
 
 function startWorkers({ queue, handlers, dispatchCall = null, concurrency = 4, pollMs = 500, workerPrefix = os.hostname() } = {}) {
   if (!queue || !handlers) throw new Error("queue and handlers are required");
@@ -72,7 +73,10 @@ async function processDueJobs({ queue, handlers, dispatchCall = null, maxJobs = 
     }, Math.max(1000, Math.floor((queue.leaseMs || 60_000) / 3)));
     heartbeat.unref?.();
     try {
-      if (job.job_type === "place_call" && dispatchCall) {
+      if (jobId && queue.nativePublisher && job.job_type === "place_call") {
+        const result = await runNativeCall({queue,job,workerId,placeCallHandler:handlers.place_call});
+        if (result === "deferred") continue;
+      } else if (job.job_type === "place_call" && dispatchCall) {
         const action = await queue.beginCallDispatch(job.id, workerId);
         if (action === "deferred") continue;
         if (action === "dispatch") await dispatchCall(job);

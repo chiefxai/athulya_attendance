@@ -167,6 +167,7 @@ class PostgresJobQueue {
            SELECT id FROM attendance_jobs
            WHERE ((status = 'queued' AND run_at <= NOW())
               OR (status = 'running' AND lease_until < NOW()))
+             AND native_wait_provider IS NULL
              AND ($3::text[] IS NULL OR job_type = ANY($3::text[]))
              AND ($4::uuid IS NULL OR id=$4)
              AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM attendance_native_task_outbox o WHERE o.job_id=attendance_jobs.id AND o.generation=$5))
@@ -314,6 +315,40 @@ class PostgresJobQueue {
              available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW() WHERE job_id=$1`, [job.id],
         );
       }
+    });
+  }
+
+  async deferNativeCall(job, workerId, owner, { waitForCapacity, maxConcurrentCalls, providerKey="sarvam", retryAfterMs=1000 }) {
+    return this.transaction(async client => {
+      let park = false;
+      if (waitForCapacity) {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["attendance-native-capacity:"+providerKey]);
+        const count = await client.query("SELECT COUNT(*)::int AS active FROM outbound_call_slots WHERE provider_key=$1", [providerKey]);
+        park = count.rows[0].active >= maxConcurrentCalls;
+      }
+      // Keep the same job and dispatch identity. The next generation will
+      // run only after a capacity wakeup or a provider rate-delay expires.
+      const result = await client.query(
+        `UPDATE attendance_jobs SET status='queued',native_wait_provider=$4,
+          run_at=NOW()+($5*INTERVAL '1 millisecond'),attempts=GREATEST(attempts-1,0),
+          lease_owner=NULL,lease_until=NULL,dispatch_owner=NULL,dispatch_lease_until=NULL,updated_at=NOW()
+          WHERE id=$1 AND status='running' AND lease_owner=$2 AND dispatch_owner=$3 AND dispatch_state='pending' RETURNING id`,
+        [job.id,workerId,owner,park ? providerKey : null,park || waitForCapacity ? 0 : Math.max(250,retryAfterMs)]);
+      if (!result.rowCount) throw new Error("Native call dispatch lease lost during deferral");
+      return park;
+    });
+  }
+
+  async reconcileNativeCapacity(maxConcurrentCalls, providerKey="sarvam") {
+    return this.transaction(async client => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["attendance-native-capacity:"+providerKey]);
+      const result = await client.query(
+        `UPDATE attendance_jobs SET native_wait_provider=NULL,run_at=NOW(),updated_at=NOW()
+          WHERE id IN (SELECT id FROM attendance_jobs WHERE status='queued' AND native_wait_provider=$1
+            ORDER BY run_at,created_at FOR UPDATE SKIP LOCKED
+            LIMIT GREATEST(0,$2-(SELECT COUNT(*)::int FROM outbound_call_slots WHERE provider_key=$1)))`,
+        [providerKey,maxConcurrentCalls]);
+      return result.rowCount;
     });
   }
 
