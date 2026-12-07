@@ -103,7 +103,7 @@ type Row = {
 function canRetryCall(row: Row) {
   const item = row.systemItem;
   if(!["not queued","needs attention"].includes(row.queueStatus)) return false;
-  const sourceStatus=String(row.schedule.status||"").trim().toLowerCase().replace(/[\\s-]+/g,"_");
+  const sourceStatus=String(row.schedule.status||"").trim().toLowerCase().replace(/[\s-]+/g,"_");
   const caregiver=row.schedule.caregivers.find(c=>c.id===row.caregiverId);
   if(!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(sourceStatus)
     || !caregiver || ["completed","complete","cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())) return false;

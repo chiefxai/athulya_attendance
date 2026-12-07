@@ -112,3 +112,27 @@ test("retry rejects removed source and unassigned stages",async()=>{
  const [unassigned]=await makeRepository({task:{status:"not_assigned",scheduled_at:null}}).inspectAttendanceTaskRetries("org-1",["task-1"]);
  assert.equal(unassigned.eligible,false);
 });
+
+test("source-only retry uses current snapshot and rejects outdated, closed or historical assignments",async()=>{
+ const now=new Date();
+ const day=require("../src/infrastructure/integrations/athulya-platform").localDateInTimeZone(now);
+ const due=new Date(now.getTime()-1000).toISOString();
+ const end=new Date(now.getTime()+60000).toISOString();
+ const raw={schedule_id:"S",schedule_pk:"P",schedule_date:day,check_in_datetime:due,check_out_datetime:end,schedule_status:"In Progress",patient_id:"p",caregiver_schedules:[{caregiver_id:"C",caregiver_phone:"916000000001",sc_start_time:due,sc_end_time:end}]};
+ const pool={query:async()=>({rows:[{raw_source_data:raw}]})};
+ const repo=new PostgresRepository(pool);
+ repo.getActiveStaffDirectoryRecord=async()=>({id:"C",phoneNumber:"+916000000001",language:"ta"});
+ repo.getActivePatientDirectoryRecord=async()=>({id:"p",name:"Synthetic",language:"ta"});
+ repo.getOrganizationCallSettings=async()=>({defaultFromNumber:"+918000000001"});
+ repo.createAthulyaAttendanceSession=async input=>{assert.equal(input.requireCurrentSource,true);assert.equal(input.onlyIfNoHistory,true);return {session:{checkInTask:{id:"task"}}};};
+ const request={scheduleId:"source",caregiverId:"C",stage:"check_in",scheduledAt:due};
+ // A previous-day instant is intentionally rejected around midnight.
+ if(require("../src/infrastructure/integrations/athulya-platform").localDateInTimeZone(new Date(due))===day){
+   assert.equal(await repo.prepareUnqueuedAthulyaRetry("org",request),"task");
+   repo.createAthulyaAttendanceSession=async()=>({session:null});
+   await assert.rejects(()=>repo.prepareUnqueuedAthulyaRetry("org",request),/already exists/);
+ }
+ await assert.rejects(()=>repo.prepareUnqueuedAthulyaRetry("org",{...request,scheduledAt:end}),/current-day/);
+ raw.schedule_status="Cancelled";
+ await assert.rejects(()=>repo.prepareUnqueuedAthulyaRetry("org",request),/closed/);
+});

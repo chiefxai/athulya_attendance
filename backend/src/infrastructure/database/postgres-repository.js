@@ -1264,7 +1264,7 @@ class PostgresRepository {
     const {rows}=await this.pool.query("SELECT raw_source_data FROM athulya_schedules WHERE id=$1 AND organization_id=$2 AND source_present",[scheduleId,organizationId]);
     if(!rows[0]) throw conflict("Schedule is no longer present in Athulya. Refresh the list.");
     const raw=json(rows[0].raw_source_data),[item]=sourceRecords([raw]);
-    const status=String(raw.schedule_status||"").trim().toLowerCase().replace(/[\\s-]+/g,"_");
+    const status=String(raw.schedule_status||"").trim().toLowerCase().replace(/[\s-]+/g,"_");
     if(!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(status)) throw conflict("The source schedule is closed or not eligible.");
     const caregiver=item.caregivers.find(c=>c.id===caregiverId);
     if(!caregiver || ["completed","complete","cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())) throw conflict("Caregiver assignment is no longer eligible.");
