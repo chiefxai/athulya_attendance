@@ -79,3 +79,20 @@ test("attendance sync uses the configured Sarvam agent number when no default ca
     else process.env.CHIEFVOICE_CALLER_ID = previousChiefVoice;
   }
 });
+
+test("multi-day duties use explicit checkout date, not the service period", () => {
+  const [row] = sourceRecords([{schedule_id:"multi", schedule_date:"2026-12-07", check_in_time:"08:00:00", check_out_time:"08:00:00", check_out_date:"2026-12-12", service_to_date:"2027-01-31"}]);
+  assert.equal(row.scheduleEndDate,"2026-12-12");
+  assert.equal(row.scheduleEndTime,"2026-12-12T02:30:00.000Z");
+  assert.equal(row.serviceToDate,"2027-01-31");
+});
+test("offset timestamps use IST day and retain a long checkout instant", () => {
+  const [row]=sourceRecords([{schedule_id:"long",check_in_datetime:"2026-12-06T20:00:00Z",check_out_datetime:"2027-01-06T20:00:00Z"}]);
+  assert.equal(row.scheduleDate,"2026-12-07");
+  assert.equal(row.scheduleEndDate,"2027-01-07");
+  assert.equal(row.scheduleEndTime,"2027-01-06T20:00:00.000Z");
+});
+test("a duty spanning the requested day remains eligible for synchronization",async()=>{
+ const rows=await fetchAthulyaSchedules({apiBaseUrl:"https://homecare.athulyaliving.net/api",apiKey:"x",filters:{from_date:"2026-12-09",to_date:"2026-12-09"},fetchImpl:async()=>({ok:true,text:async()=>JSON.stringify([{schedule_id:"long",schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"08:00:00",check_out_date:"2026-12-12"}])})});
+ assert.equal(rows.length,1);
+});

@@ -64,7 +64,10 @@ function dutyDateLabel(value: string) {
 function queueStatus(item: ScheduledAthulyaCallItem | undefined, schedule: AthulyaSchedule) {
   const task = String(item?.taskStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
   if (["confirmed", "completed"].includes(task)) return "completed";
-  if (item?.sessionStatus === "cancelled") return item.attemptCount > 0 ? "verification stopped" : "call skipped";
+  if (item?.sessionStatus === "cancelled") {
+    if (["review","failed","placement failed","not answered","no answer","missed","unresolved"].includes(task)) return "needs attention";
+    return item.attemptCount > 0 ? "verification stopped" : "call skipped";
+  }
   const external = String(schedule.status || "").trim().toLowerCase();
   if (["cancelled", "canceled"].includes(external)) return "cancelled in Athulya";
   if (!item && ["completed", "complete"].includes(external)) return "completed in Athulya";

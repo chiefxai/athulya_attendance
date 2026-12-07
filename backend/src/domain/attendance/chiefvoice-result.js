@@ -61,6 +61,13 @@ async function processChiefVoiceResult({ event, repository, queue }) {
         ? "sarvam_result_stage_mismatch"
         : (event.resultInvalid || (provider === "sarvam" && !event.postCallResult)) && !noHumanSpeech
           ? "sarvam_post_call_result_invalid" : null;
+      const stageMismatchDetails = reviewReason === "sarvam_result_stage_mismatch" ? {
+        expectedStage: attempt.stage,
+        returnedStage: ["check_in","check_out"].includes(event.postCallResult?.stage) ? event.postCallResult.stage : "invalid",
+      } : {};
+      if (reviewReason === "sarvam_result_stage_mismatch") {
+        console.warn("[sarvam-webhook] attendance result stage mismatch", {callAttemptId:attempt.id,providerCallId:event.providerCallId,...stageMismatchDetails});
+      }
       if (attempt.callTargetRole === "care_manager") {
         const session = await repository.getAttendanceSession(attempt.sessionId, client);
         if (event.transcript) {
@@ -74,7 +81,7 @@ async function processChiefVoiceResult({ event, repository, queue }) {
         }
         if (reviewReason) {
           await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
-            reason: reviewReason, callAttemptId: attempt.id,
+            reason: reviewReason, callAttemptId: attempt.id, ...stageMismatchDetails,
           }, client);
           return { duplicate: false, reviewRequired: true, reviewReason };
         }
@@ -112,7 +119,7 @@ async function processChiefVoiceResult({ event, repository, queue }) {
       }
       if (reviewReason) {
         await repository.setStageStatus(attempt.sessionId, attempt.stage, "review", {
-          reason: reviewReason, callAttemptId: attempt.id,
+          reason: reviewReason, callAttemptId: attempt.id, ...stageMismatchDetails,
         }, client);
         return { duplicate: false, reviewRequired: true, reviewReason };
       }

@@ -118,3 +118,40 @@ test("import-only worker claims only due sync jobs, not calls or maintenance", {
   assert.equal((await pool.query("SELECT lease_owner FROM attendance_jobs WHERE id=$1",[call.id])).rows[0].lease_owner,"expired");
   await assert.rejects(queue.claim("invalid",{jobTypes:[]}));
 });
+
+test("Athulya completion before checkout is audited and cannot initiate a call", {skip: !url}, async(t)=>{
+  assert.equal(new URL(url).pathname,"/attendance_dispatch_test");
+  const pool=new Pool({connectionString:url,max:4});t.after(()=>pool.end());
+  const repository=new PostgresRepository(pool);
+  const org="athulya-lifecycle",scheduleId=randomUUID(),schedulePk=randomUUID();
+  const assignment={organizationId:org,scheduleId,schedulePk,caregiverId:"test",staff:{id:"test",name:"Synthetic",phoneNumber:"+916000000001"},patient:{id:"p",name:"Synthetic"},fromNumber:"+918000000001",language:"en",scheduledStartAt:new Date(Date.now()-3600000),scheduledEndAt:new Date(Date.now()+5*86400000),sourceStatus:"scheduled"};
+  const {session}=await repository.createAthulyaAttendanceSession(assignment);
+  await repository.setStageStatus(session.id,"check_in","confirmed",{reportedAt:assignment.scheduledStartAt.toISOString()});
+  assert.equal(await repository.cancelActiveAthulyaAttendanceSessions({organizationId:org,scheduleId,schedulePk,sourceStatus:"completed"}),1);
+  const current=await repository.getAttendanceSession(session.id);
+  assert.equal(current.checkInStatus,"confirmed");assert.equal(current.checkOutStatus,"scheduled");assert.equal(current.sessionStatus,"cancelled");
+  const audit=(await pool.query("SELECT event_data FROM attendance_audit_events WHERE session_id=$1 AND event_type='attendance.athulya_schedule_completed'",[session.id])).rows[0];
+  assert.equal(audit.event_data.completionBeforeScheduledEnd,true);
+  assert.equal(await repository.createCallAttempt({organizationId:org,sessionId:session.id,stage:"check_out",attemptNumber:1,scheduledAt:new Date()}),null);
+});
+test("confirmed check-in survives source status changes and an untouched five-day checkout extension",{skip:!url},async(t)=>{
+ assert.equal(new URL(url).pathname,"/attendance_dispatch_test");
+ const pool=new Pool({connectionString:url,max:4});t.after(()=>pool.end());
+ const repository=new PostgresRepository(pool),queue=new PostgresJobQueue(pool);
+ const org="athulya-multiday",scheduleId=randomUUID(),schedulePk=randomUUID();
+ const assignment={organizationId:org,scheduleId,schedulePk,caregiverId:"test",staff:{id:"test",name:"Synthetic",phoneNumber:"+916000000001"},patient:{id:"p",name:"Synthetic"},fromNumber:"+918000000001",language:"en",scheduledStartAt:new Date(Date.now()-3600000),scheduledEndAt:new Date(Date.now()+86400000),sourceStatus:"scheduled"};
+ const {session}=await repository.createAthulyaAttendanceSession(assignment);
+ await repository.setStageStatus(session.id,"check_in","confirmed",{reportedAt:assignment.scheduledStartAt.toISOString()});
+ const job=await queue.enqueue("place_call",{sessionId:session.id,taskId:session.checkOutTask.id,stage:"check_out",attemptNumber:1,callTargetRole:"employee"},{idempotencyKey:"call:"+session.id+":check_out:employee:1",runAt:assignment.scheduledEndAt});
+ const same=await repository.createAthulyaAttendanceSession({...assignment,sourceStatus:"in_progress"});
+ assert.equal(same.session.id,session.id);
+ const later=new Date(Date.now()+5*86400000);
+ const changed=await repository.createAthulyaAttendanceSession({...assignment,sourceStatus:"in_progress",scheduledEndAt:later});
+ assert.equal(changed.session.id,session.id);assert.equal(changed.session.checkInStatus,"confirmed");
+ assert.equal(new Date(changed.session.scheduledEndAt).getTime(),later.getTime());
+ assert.equal(changed.session.checkOutTask.id,session.checkOutTask.id);
+ const updated=(await pool.query("SELECT run_at,status FROM attendance_jobs WHERE id=$1",[job.id])).rows[0];
+ assert.equal(updated.status,"queued");assert.equal(new Date(updated.run_at).getTime(),later.getTime());
+ const outbox=(await pool.query("SELECT run_at,status FROM attendance_schedule_outbox WHERE job_id=$1",[job.id])).rows[0];
+ assert.equal(outbox.status,"pending");assert.equal(new Date(outbox.run_at).getTime(),later.getTime());
+});

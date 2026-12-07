@@ -793,14 +793,22 @@ class PostgresRepository {
         WHERE organization_id=$1 AND external_assignment_id=$2 AND session_status='active'
           AND assignment_metadata->>'source'='athulya_schedule_sync'
           AND COALESCE(assignment_metadata->>'athulyaSchedulePk','')=$3
-        RETURNING id,organization_id
+        RETURNING id,organization_id,scheduled_end_at
       ), audit AS (
         INSERT INTO attendance_audit_events (organization_id,session_id,event_type,event_data)
-        SELECT organization_id,id,$4,$5::jsonb FROM closed
+        SELECT organization_id,id,$4,$5::jsonb || jsonb_build_object(
+          'scheduledEndAt',scheduled_end_at,
+          'completionBeforeScheduledEnd',$4='attendance.athulya_schedule_completed' AND scheduled_end_at>NOW()
+        ) FROM closed
       )
-      SELECT id FROM closed`,
+      SELECT id,scheduled_end_at,$4='attendance.athulya_schedule_completed' AND scheduled_end_at>NOW() AS early_completion FROM closed`,
       [organizationId, scheduleId, schedulePk, eventType, JSON.stringify({ scheduleId, schedulePk, sourceStatus: normalizedStatus })],
     );
+    for (const row of result.rows || []) {
+      if (row.early_completion) console.warn("[athulya-sync] external completion before scheduled checkout; verification held for reconciliation", {
+        scheduleId, sessionId: row.id, scheduledEndAt: row.scheduled_end_at,
+      });
+    }
     return result.rowCount;
   }
 
@@ -832,7 +840,7 @@ class PostgresRepository {
     try {
       await client.query("BEGIN");
       const active = await client.query(
-        `SELECT id,schedule_version FROM attendance_sessions
+        `SELECT * FROM attendance_sessions
          WHERE organization_id=$1 AND external_assignment_id=$2 AND session_status='active'
            AND assignment_metadata->>'source'='athulya_schedule_sync'
            AND COALESCE(assignment_metadata->>'athulyaSchedulePk','')=$3
@@ -840,6 +848,58 @@ class PostgresRepository {
          FOR UPDATE`,
         [organizationId, scheduleId, schedulePk, caregiverId],
       );
+      // Source status transitions alone (e.g. Scheduled -> In Progress) must
+      // not replace a duty or discard previously confirmed attendance.
+      const sameIdentity = row =>
+        row.call_provider === assignment.callProvider && row.language === assignment.language
+        && row.from_number === assignment.fromNumber
+        && new Date(row.scheduled_start_at).getTime() === Date.parse(assignment.scheduledStartAt)
+        && stableJson(json(row.employee)) === stableJson(assignment.employee)
+        && stableJson(json(row.patient)) === stableJson(assignment.patient)
+        && stableJson(json(row.assignment_metadata)) === stableJson(assignment.metadata);
+      if (active.rows.length === 1 && sameIdentity(active.rows[0])) {
+        const row = active.rows[0];
+        if (new Date(row.scheduled_end_at).getTime() === Date.parse(assignment.scheduledEndAt)) {
+          const session = await this.getAttendanceSession(row.id, client);
+          await client.query("COMMIT");
+          return { session, skippedReason: null };
+        }
+        // Only move an untouched future checkout after a confirmed check-in.
+        // Lock the queue job before changing the timestamp; an already claimed
+        // or dispatched call must remain a manual review case.
+        const eligible = row.check_in_status === "confirmed" && row.check_out_status === "scheduled";
+        if (eligible) {
+          const future = await client.query("SELECT $1::timestamptz>NOW()+INTERVAL '60 seconds' AND $2::timestamptz>NOW()+INTERVAL '60 seconds' AS safe", [row.scheduled_end_at, assignment.scheduledEndAt]);
+          const attempts = await client.query("SELECT 1 FROM attendance_call_attempts WHERE session_id=$1 AND stage='check_out' LIMIT 1", [row.id]);
+          const jobs = await client.query(
+            `SELECT id,status,attempts,dispatch_state,run_at FROM attendance_jobs
+             WHERE job_type='place_call' AND payload->>'sessionId'=$1 AND payload->>'stage'='check_out'
+             FOR UPDATE`, [row.id],
+          );
+          const job = jobs.rows[0];
+          if (future.rows[0]?.safe && !attempts.rowCount && jobs.rowCount === 1 && job.status === "queued"
+              && Number(job.attempts) === 0 && job.dispatch_state == null
+              && new Date(job.run_at).getTime() === new Date(row.scheduled_end_at).getTime()) {
+            await client.query("UPDATE attendance_sessions SET scheduled_end_at=$2,schedule_version=$3,updated_at=NOW() WHERE id=$1", [row.id,assignment.scheduledEndAt,scheduleVersion]);
+            await client.query("UPDATE attendance_stage_tasks SET scheduled_at=$2,updated_at=NOW() WHERE assignment_session_id=$1 AND stage='check_out'", [row.id,assignment.scheduledEndAt]);
+            await client.query("UPDATE attendance_jobs SET run_at=$2,updated_at=NOW() WHERE id=$1", [job.id,assignment.scheduledEndAt]);
+            await client.query(
+              `INSERT INTO attendance_schedule_outbox(job_id,action,run_at,status,available_at)
+               VALUES($1,'upsert',$2,'pending',NOW())
+               ON CONFLICT(job_id) DO UPDATE SET action='upsert',run_at=EXCLUDED.run_at,status='pending',attempts=0,
+                 available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW()`, [job.id,assignment.scheduledEndAt],
+            );
+            await client.query(
+              `INSERT INTO attendance_audit_events (organization_id,session_id,event_type,event_data)
+               VALUES($1,$2,'attendance.athulya_checkout_rescheduled',$3::jsonb)`,
+              [organizationId,row.id,JSON.stringify({scheduleId,schedulePk,previousEndAt:row.scheduled_end_at,scheduledEndAt:assignment.scheduledEndAt})],
+            );
+            const session = await this.getAttendanceSession(row.id, client);
+            await client.query("COMMIT");
+            return {session,skippedReason:null};
+          }
+        }
+      }
       const stale = active.rows.filter((row) => row.schedule_version !== scheduleVersion);
       for (const row of stale) {
         const attempts = await client.query("SELECT COUNT(*)::int AS count FROM attendance_call_attempts WHERE session_id=$1", [row.id]);
@@ -1156,7 +1216,7 @@ class PostgresRepository {
     const safeOffset = Math.max(Number(offset) || 0, 0);
     const timezone = process.env.APP_TIMEZONE || "Asia/Kolkata";
     const r = await this.pool.query(
-      `SELECT s.*, CASE WHEN s.session_status='cancelled' THEN (SELECT jsonb_build_object('eventType', e.event_type, 'sourceStatus', e.event_data->>'sourceStatus', 'closedAt', e.created_at)
+      `SELECT s.*, CASE WHEN s.session_status='cancelled' THEN (SELECT jsonb_build_object('eventType', e.event_type, 'sourceStatus', e.event_data->>'sourceStatus', 'closedAt', e.created_at, 'completionBeforeScheduledEnd', COALESCE((e.event_data->>'completionBeforeScheduledEnd')::boolean, e.event_type='attendance.athulya_schedule_completed' AND e.created_at<s.scheduled_end_at))
           FROM attendance_audit_events e
           WHERE e.session_id=s.id AND e.organization_id=s.organization_id
             AND e.event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled','attendance.care_manager_cancelled','attendance.athulya_schedule_replaced')
@@ -1614,7 +1674,7 @@ class PostgresRepository {
         s.assignment_metadata->>'athulyaCaregiverId' AS caregiver_id,
         s.employee->>'name' AS caregiver_name,s.patient->>'name' AS patient_name,
         t.stage,t.status AS task_status,t.scheduled_at,t.delivery_status,s.session_status,
-        CASE WHEN s.session_status='cancelled' THEN (SELECT jsonb_build_object('eventType', e.event_type, 'sourceStatus', e.event_data->>'sourceStatus', 'closedAt', e.created_at)
+        CASE WHEN s.session_status='cancelled' THEN (SELECT jsonb_build_object('eventType', e.event_type, 'sourceStatus', e.event_data->>'sourceStatus', 'closedAt', e.created_at, 'completionBeforeScheduledEnd', COALESCE((e.event_data->>'completionBeforeScheduledEnd')::boolean, e.event_type='attendance.athulya_schedule_completed' AND e.created_at<s.scheduled_end_at))
           FROM attendance_audit_events e
           WHERE e.session_id=s.id AND e.organization_id=s.organization_id
             AND e.event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled','attendance.care_manager_cancelled','attendance.athulya_schedule_replaced')

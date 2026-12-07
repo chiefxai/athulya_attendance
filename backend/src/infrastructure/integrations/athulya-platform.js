@@ -140,25 +140,39 @@ function sourceRecords(payload) {
     const startValue = source.check_in_time ?? source.checkin_time ?? source.check_in_datetime ?? source.checkInDateTime ?? source.scheduled_start_at ?? source.start_datetime ?? source.startDateTime ?? source.start_time;
     const endValue = source.check_out_time ?? source.checkout_time ?? source.check_out_datetime ?? source.checkOutDateTime ?? source.scheduled_end_at ?? source.end_datetime ?? source.endDateTime ?? source.end_time;
     const times = normalizeMatchingScheduleTimes(startValue, endValue);
+    // A timestamp with an offset must be interpreted in the duty timezone,
+    // not by slicing its UTC date. Explicit duty dates are authoritative;
+    // service_from_date/service_to_date describe the package, not the shift.
+    const timestampDate = value => {
+      const raw = String(value || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}[T ]/.test(raw)) return dateOnly(raw);
+      if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
+        const instant = new Date(raw);
+        if (Number.isFinite(instant.getTime())) return localDateInTimeZone(instant);
+      }
+      return dateOnly(raw);
+    };
     const scheduleDate = dateOnly(
       source.check_in_date ?? source.checkin_date ?? source.check_in_schedule_date
         ?? source.start_date ?? source.schedule_start_date ?? source.scheduleStartDate,
-    ) || dateOnly(startValue) || dateOnly(source.schedule_date ?? source.current_date);
+    ) || timestampDate(startValue) || dateOnly(source.schedule_date ?? source.current_date);
     const explicitEndDate = dateOnly(
       source.check_out_date ?? source.checkout_date ?? source.check_out_schedule_date
         ?? source.end_date ?? source.schedule_end_date ?? source.scheduleEndDate,
-    ) || dateOnly(endValue);
+    ) || timestampDate(endValue);
     const scheduleEndDate = explicitEndDate || shiftScheduleDate(scheduleDate, times.endDayOffset || 0);
     const endDateDiffers = Boolean(scheduleDate && scheduleEndDate && scheduleDate !== scheduleEndDate);
+    const startValueHasDate = /^\d{4}-\d{2}-\d{2}[T ]/.test(String(startValue || "").trim());
     const endValueHasDate = /^\d{4}-\d{2}-\d{2}[T ]/.test(String(endValue || "").trim());
-    const datedEndTime = endDateDiffers && !endValueHasDate
+    const datedStartTime = startValueHasDate ? localScheduleDateTimeToUtc(scheduleDate,times.startTime) : null;
+    const datedEndTime = endDateDiffers || endValueHasDate
       ? localScheduleDateTimeToUtc(scheduleEndDate, times.endTime)
       : null;
     return {
       source,
       scheduleDate,
       scheduleEndDate,
-      scheduleStartTime: times.startTime,
+      scheduleStartTime: datedStartTime || times.startTime,
       scheduleEndTime: datedEndTime || times.endTime,
       scheduleTimesNormalized: times.normalized,
       serviceFromDate: dateOnly(source.service_from_date),

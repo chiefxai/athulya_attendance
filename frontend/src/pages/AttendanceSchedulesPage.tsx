@@ -17,8 +17,8 @@ import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchAthulyaSyncRuns, fetchCallingSettings, fetchServerClock, fetchSessionArtifacts, serverNow, startAthulyaSync, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
 import { HeaderDateControls, PageHeader, StatusChip, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileHeader, attendanceClosureLabel, attendanceClosureReason, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
-import { attendanceStageReviewChip, isAttendanceUnreachable, actualAttendanceLabel } from "../utils/attendanceStagePresentation";
-import { dutyBounds, scheduledInstant, matchingAttendance, unifiedAttendanceStatus, caregiverMatchesAttendance, type AttendanceStatus } from "../utils/attendanceDuty";
+import { attendanceStageReviewChip, isAttendanceUnreachable, actualAttendanceLabel, chiefVoiceDisplayText, closedAttendanceStageStatus } from "../utils/attendanceStagePresentation";
+import { dutyBounds, dutySpanLabel, scheduledInstant, matchingAttendance, unifiedAttendanceStatus, caregiverMatchesAttendance, type AttendanceStatus } from "../utils/attendanceDuty";
 
 type ScheduleSortKey = "check_in" | "check_out" | "status" | "patient" | "caregivers" | "service";
 type ScheduleSort = `${ScheduleSortKey}_${"ascending" | "descending"}`;
@@ -148,6 +148,7 @@ function localStageHint(records: AttendanceRecord[], stage: "checkIn" | "checkOu
   if (!current) return null;
   if (current.value.status === "calling") return "Calling now";
   if (current.value.status === "processing") return "Processing call";
+  if (current.value.status === "review" && current.reason) return chiefVoiceDisplayText(current.reason);
   if (["review", "not_answered", "missed"].includes(current.value.status)) return "Needs review";
   if (current.value.status === "retry" || (current.value.status === "follow_up" && current.reason !== "employee_requested_callback")) {
     const attempt = current.record[stage === "checkIn" ? "checkInAttemptCount" : "checkOutAttemptCount"] + 1;
@@ -247,7 +248,7 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
       const wasNotPlaced = !closed && recordOverdue && attemptCount === 0 && stageStatus.status === "scheduled";
       let displayStatus = stageStatus.status;
       if (stageStatus.status === "confirmed") displayStatus = stageName;
-      else if (closed) displayStatus = attemptCount === 0 ? "call skipped" : "verification stopped";
+      else if (closed) displayStatus = closedAttendanceStageStatus(stageStatus.status,attemptCount,reason);
       else if (stageStatus.status === "scheduled") displayStatus = wasNotPlaced ? "not attempted" : attemptCount > 0 ? "call scheduled" : "upcoming";
       else if (employeeRequestedDelay) displayStatus = "delayed";
       else if (stageStatus.status === "retry") displayStatus = "retry";
@@ -258,7 +259,9 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
       else if (stageStatus.status === "review") displayStatus = "needs review";
       const displayTime = stageScheduledTime;
       const actualLabel = stageStatus.status === "confirmed" ? actualAttendanceLabel(recordDueAt, stageStatus.reportedAt) : null;
-      const hint = closed ? attendanceClosureReason(record, externalStatus) : localStageHint([record], stage, scheduleDate, retryLimit);
+      const stageHint = localStageHint([record], stage, scheduleDate, retryLimit);
+      const closureHint = closed ? attendanceClosureReason(record, externalStatus) : "";
+      const hint = [stageHint,closureHint].filter(Boolean).join(" · ");
       const displayDayHint = scheduleDayHint(displayTime, referenceDate, true, todayInIndia(new Date(now)));
       return <Stack key={record.sessionId} spacing={0.45} sx={compact ? { minWidth: 0 } : { p: 0.75, border: "1px solid #dce5ef", borderLeft: "3px solid #91a9cf", borderRadius: 1.25, bgcolor: "#fff" }}>
         {!compact && <Typography variant="caption" color="primary.dark" fontWeight={750}>Caregiver · {record.employee.name || record.employee.id || "Unknown"}</Typography>}
@@ -527,7 +530,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
               <FormControlLabel value="all" control={<Radio size="small" />} label="All duties" />
               <FormControlLabel value="check_in" control={<Radio size="small" />} label={dateChoice === "today" ? "Check-ins today" : "Check-ins on selected date"} />
               <FormControlLabel value="check_out" control={<Radio size="small" />} label={dateChoice === "today" ? "Check-outs today" : "Check-outs on selected date"} />
-              <FormControlLabel value="overnight" control={<Radio size="small" />} label="Overnight duties" />
+              <FormControlLabel value="overnight" control={<Radio size="small" />} label="Overnight / multi-day duties" />
             </RadioGroup>
           </FormControl>
           <Divider />
@@ -551,7 +554,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 <Typography variant="caption" color="text.secondary" display="block">Patient ID · {first.patient.uhid || first.patient.id || "—"}</Typography>
                 <Typography variant="caption" color="text.secondary" display="block">Duty date · {scheduleDateLabel(first.date, selectedDate)}</Typography>
               </Box> : <DirectoryMobileHeader name={first.patient.name || "Patient"}
-                subtitle={<>Schedule {first.athulyaScheduleId || first.athulyaSchedulePk || "—"} · {scheduleDateLabel(first.date, selectedDate)}{matchesStageFilter(first, "overnight", selectedDate) ? " · Overnight" : ""}</>}
+                subtitle={<>Schedule {first.athulyaScheduleId || first.athulyaSchedulePk || "—"} · {scheduleDateLabel(first.date, selectedDate)}{dutySpanLabel(first) ? " · " + dutySpanLabel(first) : ""}</>}
                 status={<StatusChip compact status={group.duties[0].status} />} onOpen={() => openDetails(first)} />}
               <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>Care Manager · {first.careManager.name || first.careManager.id || "Unassigned"}</Typography>
               {multiple && <Button fullWidth aria-expanded={expanded} onClick={() => setCollapsedGroups(previous => {
@@ -562,7 +565,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 {count} Caregivers{group.caregiverCount !== count ? " · " + group.caregiverCount + " shown" : ""}
               </Button>}
               {expanded && group.duties.map(({schedule, caregiverRows: rows, status}) => <Stack key={schedule.id} spacing={0.75} sx={multiple ? { borderLeft: "3px solid", borderColor: "primary.main", pl: 1 } : {}}>
-                {multiDuty && <DirectoryMobileHeader name={"Schedule " + (schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—")} subtitle={<>{scheduleDateLabel(schedule.date, selectedDate)}{matchesStageFilter(schedule, "overnight", selectedDate) ? " · Overnight" : ""}</>} status={<StatusChip compact status={status}/>} onOpen={() => openDetails(schedule)} />}
+                {multiDuty && <DirectoryMobileHeader name={"Schedule " + (schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "—")} subtitle={<>{scheduleDateLabel(schedule.date, selectedDate)}{dutySpanLabel(schedule) ? " · " + dutySpanLabel(schedule) : ""}</>} status={<StatusChip compact status={status}/>} onOpen={() => openDetails(schedule)} />}
                 <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.3, overflowWrap: "anywhere" }}>{schedule.service || "Service not specified"}</Typography>
               <Stack spacing={0.75} divider={<Divider flexItem />}>
                 {rows.map((row) => <Box key={row.key} sx={{ minWidth: 0 }}>
@@ -676,7 +679,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   <TableCell tabIndex={0} onMouseEnter={enterCaregiverRow} onMouseLeave={leaveCaregiverRow} onFocus={enterCaregiverRow} onBlur={leaveCaregiverRow} sx={{ minWidth: 165, ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}>
                     <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact externalStatus={schedule.status} stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={dutyBounds(schedule).end?.toISOString() || schedule.endTime} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                   </TableCell>
-                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><Stack spacing={0.5} alignItems="flex-start"><StatusChip compact status={status} />{matchesStageFilter(schedule, "overnight", selectedDate) && <Typography variant="caption" color="text.secondary">Overnight</Typography>}</Stack></TableCell>}
+                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><Stack spacing={0.5} alignItems="flex-start"><StatusChip compact status={status} />{dutySpanLabel(schedule) && <Typography variant="caption" color="text.secondary">{dutySpanLabel(schedule)}</Typography>}</Stack></TableCell>}
                   {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><DirectoryActions name={schedule.patient.name || "Duty"} actions={[{label:"View details",onClick:()=>openDetails(schedule)}]} /></TableCell>}
                 </TableRow>;})}
               </Fragment>;
@@ -795,14 +798,15 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       const stageKey = isCheckIn ? "check_in" : "check_out";
                       const closed = record.sessionStatus === "cancelled" && state.status !== "confirmed";
                       const eligible = !["completed", "cancelled"].includes(record.sessionStatus) && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(state.status);
-                      const unreachable = !closed && isAttendanceUnreachable(state.status, record.stageReasons[stage]);
+                      const unreachable = isAttendanceUnreachable(state.status, record.stageReasons[stage]);
                       return <Grid key={stage} size={{ xs: 12, sm: 6 }}>
                         <Stack spacing={1} sx={{ p: 1.5, height: "100%", border: "1px solid", borderColor: "divider", borderRadius: 1.5, boxSizing: "border-box" }}>
-                          <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap><Typography fontWeight={750}>{isCheckIn ? "Check-in" : "Check-out"}</Typography><StatusChip compact status={state.status === "confirmed" ? (isCheckIn ? "Checked In" : "Checked Out") : closed ? ((isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount) === 0 ? "call skipped" : "verification stopped") : unreachable ? "unreachable" : state.status} /></Stack>
+                          <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap><Typography fontWeight={750}>{isCheckIn ? "Check-in" : "Check-out"}</Typography><StatusChip compact status={state.status === "confirmed" ? (isCheckIn ? "Checked In" : "Checked Out") : closed ? closedAttendanceStageStatus(state.status,isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount,record.stageReasons[stage]) : unreachable ? "unreachable" : state.status} /></Stack>
                           <Detail label="Scheduled attendance" value={dateTimeLabel(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt)} />
                           <Detail label="Actual attendance" value={state.reportedAt ? dateTimeLabel(state.reportedAt) : null} />
                           <Typography variant="caption" color="text.secondary">Call attempts: {isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount}</Typography>
                           {unreachable && <Typography variant="caption" color="error.main">Care manager retry limit reached</Typography>}
+                          {state.status === "review" && record.stageReasons[stage] && <Typography variant="caption" color="error.main">{chiefVoiceDisplayText(record.stageReasons[stage] || "")}</Typography>}
                           {!closed && state.nextCallAt && <Detail label="Next call" value={dateTimeLabel(state.nextCallAt)} />}
                           <Button size="small" variant="outlined" onClick={() => setDetailsTab("calls")}>View calls</Button>
                           {eligible && <Button size="small" variant="contained" color="success" onClick={() => openReview(selectedSchedule, record.sessionId, stageKey)}>{state.status === "escalated" ? "Review escalation" : "Mark as Completed"}</Button>}
@@ -848,7 +852,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                               <Typography variant="caption" color="text.secondary">{attempts.length} {attempts.length === 1 ? "attempt" : "attempts"}{latestAttempt?.scheduledAt ? ` · Latest ${dateTimeLabel(latestAttempt.scheduledAt)}` : ""}</Typography>
                             </Box>
                             <Stack direction="row" spacing={0.75} alignItems="center" flexShrink={0}>
-                              <StatusChip compact status={closed ? (attempts.length ? "verification stopped" : "call skipped") : latestAttempt?.status || stageAttendance.status} />
+                              <StatusChip compact status={closed ? closedAttendanceStageStatus(stageAttendance.status,attempts.length,stage === "check_in" ? record.stageReasons.checkIn : record.stageReasons.checkOut) : latestAttempt?.status || stageAttendance.status} />
                               {!closed && stageAttendance.nextCallAt && <Chip size="small" variant="outlined" color="warning" label={`${stageAttendance.status === "escalated" ? "Care manager" : "Next retry"} · ${compactScheduleTime(stageAttendance.nextCallAt, selectedSchedule.date)}`} />}
                             </Stack>
                           </Stack>
@@ -879,7 +883,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                                       {attempt.answeredAt ? `Answered ${dateTimeLabel(attempt.answeredAt)}` : "Not answered"}{attempt.endedAt ? ` · ended ${dateTimeLabel(attempt.endedAt)}` : ""}
                                     </Typography>
                                     {attempt.failure && <Alert severity={attempt.failure.retryable ? "warning" : "error"} variant="outlined">
-                                      Call provider {attempt.failure.stage === "post_call" ? "post-call processing" : "call"} failed: {attempt.failure.code.replace(/[_.-]+/g, " ")}. {attempt.failure.retryable ? "A retry is allowed." : "This failure is not retryable."}
+                                      Call provider {attempt.failure.stage === "post_call" ? "post-call processing" : "call"} failed: {chiefVoiceDisplayText(attempt.failure.code)}. {attempt.failure.retryable ? "A retry is allowed." : "This failure is not retryable."}
                                     </Alert>}
                                     {transcriptSummary && <Box sx={{ p: 1.25, borderRadius: 1.5, bgcolor: "#f6f8f7" }}>
                                       <Typography variant="overline" color="text.secondary" sx={{ fontSize: 10, lineHeight: 1.4, fontWeight: 750 }}>CALL SUMMARY</Typography>

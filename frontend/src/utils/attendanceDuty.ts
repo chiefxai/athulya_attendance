@@ -15,6 +15,14 @@ export function attendanceClosureLabel(record: { sessionStatus?: string; closure
   return "cancelled";
 }
 
+export function dutySpanLabel(schedule: AthulyaSchedule): string | null {
+  const {start,end}=dutyBounds(schedule);
+  if (!start || !end) return null;
+  const formatter=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"});
+  if (formatter.format(start)===formatter.format(end)) return null;
+  return end.getTime()-start.getTime()>86_400_000 ? "Multi-day duty" : "Overnight";
+}
+
 export function dutyBounds(schedule: AthulyaSchedule) {
   const start = scheduledInstant(schedule.date, schedule.startTime);
   let end = scheduledInstant(schedule.date, schedule.endTime);
