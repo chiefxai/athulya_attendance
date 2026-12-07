@@ -1,10 +1,11 @@
+import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
 import { useToast } from "../components/ToastProvider";
 import { Fragment, useEffect, useState } from "react";
 import { buildAttendanceGroups, buildCaregiverRows, attendanceHighlightForRow, clearAttendanceHighlight, type AttendanceHighlight, type CaregiverAssignmentFilter } from "../utils/attendanceGroups";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, Dialog, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, Divider, AccordionSummary, Alert, Box, Button, Card, Chip, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip, Typography } from "@mui/material";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
 import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded";
@@ -723,7 +724,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       <TablePagination component="div" count={visibleGroups.length} page={safePage} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Patient groups per page"} sx={operationsListPaginationSx} />
     </Card>
 
-    <Dialog open={Boolean(selectedSchedule)} onClose={closeDetails} fullWidth maxWidth={false} aria-labelledby="attendance-details-title" sx={{ "& .MuiDialog-container": { justifyContent: "flex-end", alignItems: "stretch" } }} PaperProps={{ sx: { m: 0, width: { xs: "100%", md: "76vw" }, maxWidth: 1200, height: "100dvh", maxHeight: "100dvh", borderRadius: 0, pt:{xs:"env(safe-area-inset-top, 0px)",md:0},pb:{xs:"env(safe-area-inset-bottom, 0px)",md:0}, display: "flex", flexDirection: "column" } }}>
+    <ResizableDetailsDialog open={Boolean(selectedSchedule)} onClose={closeDetails} aria-labelledby="attendance-details-title">
       {selectedSchedule && <>
         <DialogTitle sx={{ px: { xs: 2, sm: 3 }, pt: 2.5, pb: 1.5 }}>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={{xs:1,sm:1.5}} alignItems={{ sm: "center" }} justifyContent="space-between">
@@ -1010,7 +1011,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           </Stack>
         </DialogContent>
       </>}
-    </Dialog>
+    </ResizableDetailsDialog>
   </Stack>;
 }
 

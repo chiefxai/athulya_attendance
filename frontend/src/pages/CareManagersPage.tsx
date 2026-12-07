@@ -1,3 +1,4 @@
+import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
 import { useToast } from "../components/ToastProvider";
 import { useEffect, useState, type FormEvent } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
@@ -6,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Card, CardContent, Chip, CircularProgress, FormControl, Grid, InputLabel, MenuItem, Select, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import { AxiosError } from "axios";
 import { fetchCareManagers, provisionCareManagerAccount, resetCareManagerPassword, setCareManagerActive, type CareManager } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryActions, DirectoryPhone, directoryProfileDialogSx, directoryProfilePaperSx, PageHeader, OperationsTable, SearchFilterBar, operationsListCardSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryActions, DirectoryPhone, PageHeader, OperationsTable, SearchFilterBar, operationsListCardSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { formatAppDate, formatAppDateTime } from "../utils/dateTime";
 
 type ManagerSortKey = "name" | "phone" | "status" | "lastLogin";
@@ -150,7 +151,7 @@ export function CareManagersPage() {
       </CardContent>
     </Card>
 
-    <Dialog open={Boolean(profile)} onClose={() => setProfileId(null)} fullWidth maxWidth={false} scroll="paper" sx={directoryProfileDialogSx} PaperProps={{ sx: directoryProfilePaperSx }}>
+    <ResizableDetailsDialog open={Boolean(profile)} onClose={() => setProfileId(null)}>
       {profile && <><DirectoryProfileTitle onClose={() => setProfileId(null)}>Care manager profile · {managerName(profile)}</DirectoryProfileTitle><DialogContent dividers>
         <Grid container spacing={{xs:1,sm:2}} sx={{ pt: 1 }}>
           <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Athulya ID">{profile.athulyaCareManagerId}</DirectoryMobileField></Grid>
@@ -161,7 +162,7 @@ export function CareManagersPage() {
           <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Last login">{profile.lastLogin ? formatAppDateTime(profile.lastLogin) : "Never"}</DirectoryMobileField></Grid>
         </Grid>
       </DialogContent><DialogActions><Button onClick={() => setProfileId(null)}>Close profile</Button></DialogActions></>}
-    </Dialog>
+    </ResizableDetailsDialog>
     <Dialog open={Boolean(accountTarget)} onClose={() => setAccountTarget(null)} fullWidth maxWidth="xs"><DialogTitle>Provide Care Manager account</DialogTitle><Stack component="form" onSubmit={submitAccount}><DialogContent><Stack spacing={{xs:1,sm:2}}><Typography variant="body2" color="text.secondary">Sign-in will use {accountTarget?.phone || "the registered phone number"}. The account starts inactive until you activate it. The Care Manager must change this temporary password after signing in.</Typography><TextField required type="password" label="Temporary password" helperText="At least 12 characters" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} />{error && <Alert severity="error">{error}</Alert>}</Stack></DialogContent><DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setAccountTarget(null)}>Cancel</Button><Button type="submit" variant="contained" disabled={provision.isPending}>{provision.isPending ? "Providing…" : "Provide account"}</Button></DialogActions></Stack></Dialog>
     <Dialog open={Boolean(passwordTarget)} onClose={() => setPasswordTarget(null)} fullWidth maxWidth="xs"><DialogTitle>Reset password</DialogTitle><Stack component="form" onSubmit={submitPassword}><DialogContent><Stack spacing={{xs:1,sm:2}}><Typography variant="body2" color="text.secondary">Set a new temporary password for {passwordTarget?.name}. They must change it after signing in. Their current sessions will be signed out.</Typography><TextField required type="password" label="Temporary password" helperText="At least 12 characters" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} />{error && <Alert severity="error">{error}</Alert>}</Stack></DialogContent><DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setPasswordTarget(null)}>Cancel</Button><Button type="submit" variant="contained" disabled={reset.isPending}>{reset.isPending ? "Saving…" : "Reset password"}</Button></DialogActions></Stack></Dialog>
   </Stack>;
