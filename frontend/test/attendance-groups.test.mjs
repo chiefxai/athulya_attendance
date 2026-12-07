@@ -98,3 +98,26 @@ test("removed caregiver history cannot create a current row or increase caregive
  const empty=buildCaregiverRows({...item.schedule,caregivers:[]},[old]);
  assert.equal(empty.length,1);assert.equal(empty[0].caregiver,null);assert.deepEqual(empty[0].records,[]);
 });
+
+
+test("continuation date retains verified attendance only for the exact duty",async()=>{
+ const {matchingAttendance,unifiedAttendanceStatus}=await import(compile("../src/utils/attendanceDuty.ts"));
+ const start="2026-12-07T02:30:00.000Z",end="2026-12-10T02:30:00.000Z";
+ const schedule={id:"source",athulyaScheduleId:"SCH1",athulyaSchedulePk:"PK1",date:"2026-12-08",
+   patient:{id:"p1"},status:"Completed",startTime:start,endTime:end,
+   caregivers:[{id:"c1",timing:{source:"patient_schedule",scheduledStartAt:start,scheduledEndAt:end}}]};
+ const verified={sessionId:"verified",assignmentId:"SCH1",athulyaSchedulePk:"PK1",athulyaScheduleDate:"2026-12-07",
+   employee:{id:"c1"},patient:{id:"p1"},scheduledStartAt:start,scheduledEndAt:end,
+   checkIn:{status:"confirmed",reportedAt:start},checkOut:{status:"scheduled"},sessionStatus:"active",
+   stageReasons:{},checkInAttemptCount:1,checkOutAttemptCount:0,updatedAt:"2026-12-07T03:00:00Z"};
+ const duplicate={...verified,sessionId:"duplicate",athulyaScheduleDate:"2026-12-08",checkIn:{status:"scheduled"},updatedAt:"2026-12-08T03:00:00Z"};
+ const other={...verified,sessionId:"other",scheduledStartAt:"2026-12-06T02:30:00.000Z"};
+ const wrongPatient={...verified,sessionId:"wrong",patient:{id:"p2"}};
+ const wrongPk={...verified,sessionId:"wrong-pk",athulyaSchedulePk:"PK2"};
+ const matched=matchingAttendance(schedule,[verified,duplicate,other,wrongPatient,wrongPk]);
+ assert.deepEqual(matched.map(r=>r.sessionId),["verified","duplicate"]);
+ assert.equal(buildCaregiverRows(schedule,matched)[0].records[0].sessionId,"verified");
+ assert.equal(unifiedAttendanceStatus(schedule,matched,Date.parse("2026-12-08T05:00:00Z")),"in_progress");
+ const recurring={...schedule,caregivers:[{id:"c1",timing:{source:"patient_schedule",scheduledStartAt:"2026-12-08T02:30:00.000Z",scheduledEndAt:"2026-12-09T02:30:00.000Z"}}]};
+ assert.deepEqual(matchingAttendance(recurring,[verified]),[]);
+});
