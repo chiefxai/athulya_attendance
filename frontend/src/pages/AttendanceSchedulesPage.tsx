@@ -808,6 +808,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   <Box sx={{ mt: 1.25 }}><CaregiverContact phone={caregiver.phone} /></Box>
                    <Divider sx={{my:1}} />
                    <Stack spacing={0.65}>
+                     {caregiver.caregiverScheduleId && <Detail label="Caregiver schedule ID" value={caregiver.caregiverScheduleId} />}
                      <Detail label="Assigned caregiver start" value={caregiver.timing?.rawStartTime ? scheduleClock(caregiver.timing.rawStartTime) : "Not assigned"} />
                      <Detail label="Assigned caregiver end" value={caregiver.timing?.rawEndTime ? scheduleClock(caregiver.timing.rawEndTime) : "Not assigned"} />
                      <Detail label="Effective check-in" value={caregiverDutyTiming(selectedSchedule,caregiver).scheduledStartAt ? dateTimeLabel(caregiverDutyTiming(selectedSchedule,caregiver).scheduledStartAt!) : "Not assigned"} />

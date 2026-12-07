@@ -113,7 +113,7 @@ export interface AthulyaSchedule {
   carePlan: string;
   branch: string;
   vendorCompany: string;
-  caregivers: Array<{ id: string; name: string; phone: string; status: string; timing?: { rawStartTime: string | null; rawEndTime: string | null; source: "caregiver_schedule" | "patient_schedule" | "unassigned"; reason: string | null; scheduledStartAt: string | null; scheduledEndAt: string | null } }>;
+  caregivers: Array<{ id: string; caregiverScheduleId?: string | null; name: string; phone: string; status: string; timing?: { rawStartTime: string | null; rawEndTime: string | null; source: "caregiver_schedule" | "patient_schedule" | "unassigned"; reason: string | null; scheduledStartAt: string | null; scheduledEndAt: string | null } }>;
   lastSyncedAt: string;
 }
 

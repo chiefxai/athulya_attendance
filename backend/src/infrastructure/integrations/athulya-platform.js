@@ -69,7 +69,7 @@ function caregiverRows(record) {
     const nested = record.caregiver_schedules.filter(row => row && typeof row === "object").map(row => {
       const id = clean(row.caregiver_id);
       const fallback = flattened.find(c => id && c.id === id);
-      return {id, name:clean(row.caregiver_name) || fallback?.name || null,
+      return {id, ...(clean(row.caregiver_schedule_id) ? {caregiverScheduleId:clean(row.caregiver_schedule_id)} : {}), name:clean(row.caregiver_name) || fallback?.name || null,
         phone:clean(row.caregiver_phone) || fallback?.phone || null, status:clean(row.status) || fallback?.status || null,
         rawStartTime:clean(row.sc_start_time),rawEndTime:clean(row.sc_end_time)};
     }).filter(row => row.id || row.name || row.phone);

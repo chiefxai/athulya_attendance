@@ -127,7 +127,12 @@ test("Athulya completion before checkout is audited and cannot initiate a call",
   const assignment={organizationId:org,scheduleId,schedulePk,caregiverId:"test",staff:{id:"test",name:"Synthetic",phoneNumber:"+916000000001"},patient:{id:"p",name:"Synthetic"},fromNumber:"+918000000001",language:"en",scheduledStartAt:new Date(Date.now()-3600000),scheduledEndAt:new Date(Date.now()+5*86400000),sourceStatus:"scheduled"};
   const {session}=await repository.createAthulyaAttendanceSession(assignment);
   await repository.setStageStatus(session.id,"check_in","confirmed",{reportedAt:assignment.scheduledStartAt.toISOString()});
+  const queue=new PostgresJobQueue(pool);
+  const job=await queue.enqueue("place_call",{sessionId:session.id,taskId:session.checkOutTask.id,stage:"check_out",attemptNumber:1},{idempotencyKey:randomUUID(),runAt:assignment.scheduledEndAt});
   assert.equal(await repository.cancelActiveAthulyaAttendanceSessions({organizationId:org,scheduleId,schedulePk,sourceStatus:"completed"}),1);
+  const stopped=(await pool.query("SELECT status,dispatch_state FROM attendance_jobs WHERE id=$1",[job.id])).rows[0];
+  assert.equal(stopped.status,"done");
+  assert.equal(stopped.dispatch_state,"cancelled");
   const current=await repository.getAttendanceSession(session.id);
   assert.equal(current.checkInStatus,"confirmed");assert.equal(current.checkOutStatus,"scheduled");assert.equal(current.sessionStatus,"cancelled");
   const audit=(await pool.query("SELECT event_data FROM attendance_audit_events WHERE session_id=$1 AND event_type='attendance.athulya_schedule_completed'",[session.id])).rows[0];

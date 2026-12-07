@@ -121,3 +121,11 @@ test("after-midnight caregiver clock aligns to the overnight patient duty",()=>{
   assert.equal(timing.scheduledStartAt,"2026-12-07T20:30:00.000Z");
   assert.equal(timing.scheduledEndAt,"2026-12-08T02:30:00.000Z");
 });
+
+
+test("nested caregiver assignment identity is preserved independently of staff identity", () => {
+  const [item] = sourceRecords([{schedule_id:"SCH-test",schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"20:00:00",caregiver_schedules:[{caregiver_schedule_id:123,caregiver_id:"E-test",sc_start_time:null,sc_end_time:null}]}]);
+  assert.equal(item.caregivers[0].caregiverScheduleId,"123");
+  assert.equal(item.caregivers[0].id,"E-test");
+  assert.equal(resolveCaregiverTiming(item,item.caregivers[0]).source,"patient_schedule");
+});

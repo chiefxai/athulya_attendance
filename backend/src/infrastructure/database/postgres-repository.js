@@ -519,7 +519,7 @@ class PostgresRepository {
          const raw = json(row.raw_source_data);
          if (!raw) return json(row.caregivers) || [];
          const [item] = sourceRecords([raw]);
-         return item.caregivers.map(c => ({id:c.id,name:c.name,phone:c.phone,status:c.status,timing:resolveCaregiverTiming(item,c)}));
+         return item.caregivers.map(c => ({id:c.id,caregiverScheduleId:c.caregiverScheduleId || null,name:c.name,phone:c.phone,status:c.status,timing:resolveCaregiverTiming(item,c)}));
        })(), lastSyncedAt: row.last_synced_at }));
   }
   async listAthulyaSyncRuns(organizationId, limit = 100, careManagerExternalId = null) {
@@ -849,6 +849,7 @@ class PostgresRepository {
       SELECT id,scheduled_end_at,$4='attendance.athulya_schedule_completed' AND scheduled_end_at>NOW() AS early_completion FROM closed`,
       [organizationId, scheduleId, schedulePk, eventType, JSON.stringify({ scheduleId, schedulePk, sourceStatus: normalizedStatus }),scheduleDate,process.env.APP_TIMEZONE || 'Asia/Kolkata'],
     );
+    await this.stopAthulyaPendingJobs((result.rows || []).map(row=>row.id));
     for (const row of result.rows || []) {
       if (row.early_completion) console.warn("[athulya-sync] external completion before scheduled checkout; verification held for reconciliation", {
         scheduleId, sessionId: row.id, scheduledEndAt: row.scheduled_end_at,
