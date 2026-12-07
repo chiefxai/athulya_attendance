@@ -173,10 +173,11 @@ export function ScheduledCallsPage() {
     for (const schedule of schedules) {
       for (const caregiver of schedule.caregivers) {
         const timing = caregiverDutyTiming(schedule,caregiver);
-        if (!timing.scheduledStartAt || !timing.scheduledEndAt) continue;
         for (const stageKey of ["check_in", "check_out"] as const) {
-          const instant = new Date(stageKey==="check_in"?timing.scheduledStartAt:timing.scheduledEndAt);
-          if (!instant) continue;
+          const value=stageKey==="check_in"?timing.scheduledStartAt:timing.scheduledEndAt;
+          if(!value) continue;
+          const instant=new Date(value);
+          if(!Number.isFinite(instant.getTime())) continue;
           const dutyDate = appDateKey(instant);
           const item = systemCalls.find(call => call.assignmentId === schedule.athulyaScheduleId
             && (!schedule.athulyaSchedulePk || call.schedulePk === schedule.athulyaSchedulePk)

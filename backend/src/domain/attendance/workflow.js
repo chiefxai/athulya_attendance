@@ -155,7 +155,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
     const task = stage === "check_in" ? session.checkInTask : session.checkOutTask;
     if (!task || (taskId && task.id !== taskId)) return;
     const stageStatus = stage === "check_in" ? session.checkInStatus : session.checkOutStatus;
-    if (["confirmed", "missed", "not_answered", "unresolved", "review"].includes(stageStatus)) return;
+    if (["confirmed", "missed", "not_answered", "unresolved", "review", "not_assigned"].includes(stageStatus)) return;
     const settings = repository.getOrganizationCallSettings ? await repository.getOrganizationCallSettings(session.organizationId) : {};
     const maxConsecutiveNoAnswer = settings.callRetry?.maxConsecutiveNoAnswer ?? retry.maxConsecutiveNoAnswer ?? 3;
     const stageContextBefore = session.activeContext?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};

@@ -61,9 +61,9 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   const pageRows = sortedRecords.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
   const upcomingForPatient = (upcomingTasks.data || [])
     .filter((task: AttendanceRecord) => task.patient.id === viewPatient?.id
-      && new Date(task.scheduledEndAt).getTime() >= Date.now()
+      && new Date(task.scheduledEndAt || "").getTime() >= Date.now()
       && !["completed", "cancelled"].includes(task.sessionStatus.toLowerCase()))
-    .sort((a, b) => new Date(a.scheduledStartAt).getTime() - new Date(b.scheduledStartAt).getTime());
+    .sort((a, b) => new Date(a.scheduledStartAt || "").getTime() - new Date(b.scheduledStartAt || "").getTime());
   const savePatient = () => {
     if (!canEdit) return;
     const payload = { ...newPatient, id: newPatient.id.trim(), name: newPatient.name.trim(), phoneNumber: newPatient.phoneNumber || undefined, address: newPatient.address.trim(), careCategory: newPatient.careCategory?.trim(), hub: newPatient.hub?.trim() };

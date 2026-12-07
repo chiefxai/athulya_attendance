@@ -93,11 +93,12 @@ function scheduleSubmissionEvents(schedule: AthulyaSchedule, submissions: Athuly
   return submissions.filter((event) => event.scheduleId && ids.has(event.scheduleId));
 }
 
-type DutyFilter = "time_not_assigned" | "all" | "upcoming" | "in_progress" | "attention" | "completed" | "completed in Athulya" | "cancelled";
+type DutyFilter = "partially_assigned" | "time_not_assigned" | "all" | "upcoming" | "in_progress" | "attention" | "completed" | "completed in Athulya" | "cancelled";
 type StageFilter = "all" | "check_in" | "check_out" | "overnight";
 function matchesDutyFilter(status: AttendanceStatus, filter: DutyFilter) {
   if (filter === "all") return true;
   if (filter === "time_not_assigned") return status === "time not assigned";
+  if (filter === "partially_assigned") return status === "partially assigned";
   if (filter === "attention") return ["attention_required", "delayed", "retry", "retry_scheduled", "escalated", "unresolved"].includes(status);
   if (filter === "completed") return ["completed", "completed in Athulya"].includes(status);
   if (filter === "cancelled") return ["cancelled", "cancelled in Athulya", "manually cancelled", "schedule replaced"].includes(status);
@@ -446,8 +447,9 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const branchOptions = [...new Set(schedulesData.map(schedule => schedule.branch).filter(Boolean))].sort();
   const managerOptions = [...new Map(schedulesData.filter(schedule => schedule.careManager.id).map(schedule => [schedule.careManager.id, schedule.careManager.name || schedule.careManager.id])).entries()].sort((a,b) => a[1].localeCompare(b[1]));
   const scopedSchedules = enrichedSchedules.filter(({ schedule, localTasks }) => (caregiverFilter === "all" || (caregiverFilter === "single" ? groupBySchedule.get(schedule.id)?.caregiverCount === 1 : (groupBySchedule.get(schedule.id)?.caregiverCount || 0) > 1)) && (!branch || schedule.branch === branch) && (!manager || schedule.careManager.id === manager) && matchesStageFilter(schedule, stageFilter, selectedDate) && (!search.trim() || [schedule.athulyaScheduleId, schedule.athulyaSchedulePk, schedule.patient.name, schedule.patient.uhid, schedule.careManager.name, schedule.careManager.id, ...schedule.caregivers.flatMap(c => [c.name,c.id]), ...localTasks.flatMap(record => [record.employee.name,record.employee.id])].join(" ").toLowerCase().includes(search.trim().toLowerCase())));
-  const timingMatches = (schedule: AthulyaSchedule, source: string) => schedule.caregivers.some(c => caregiverDutyTiming(schedule,c).source === source);
-  const sortedSchedules = scopedSchedules.filter(({schedule,status}) => (dutyFilter === "time_not_assigned" ? timingMatches(schedule,"unassigned") : matchesDutyFilter(status,dutyFilter)) && (timingFilter === "all" || timingMatches(schedule,timingFilter))).sort((left, right) => {
+  const isPartial=(schedule:AthulyaSchedule,c:AthulyaSchedule["caregivers"][number])=>{const t=caregiverDutyTiming(schedule,c);return Boolean(t.scheduledStartAt)!==Boolean(t.scheduledEndAt);};
+  const timingMatches = (schedule: AthulyaSchedule, source: string) => schedule.caregivers.some(c => source==="partial"?isPartial(schedule,c):caregiverDutyTiming(schedule,c).source === source);
+  const sortedSchedules = scopedSchedules.filter(({schedule,status}) => (dutyFilter === "time_not_assigned" ? timingMatches(schedule,"unassigned") : dutyFilter==="partially_assigned"?timingMatches(schedule,"partial"):matchesDutyFilter(status,dutyFilter)) && (timingFilter === "all" || timingMatches(schedule,timingFilter))).sort((left, right) => {
     const a = left.schedule;
     const b = right.schedule;
     const startA = dutyBounds(a).start?.getTime() ?? Number.MAX_SAFE_INTEGER;
@@ -471,21 +473,22 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     return descending ? -comparison : comparison;
   });
   const visibleGroups = buildAttendanceGroups(sortedSchedules.map(duty => {
-    if (timingFilter==="all" && dutyFilter!=="time_not_assigned") return duty;
+    if (timingFilter==="all" && dutyFilter!=="time_not_assigned" && dutyFilter!=="partially_assigned") return duty;
     return {...duty,caregiverRows:duty.caregiverRows.filter(row => row.caregiver
-      && (timingFilter==="all" || caregiverDutyTiming(duty.schedule,row.caregiver).source===timingFilter)
+      && (timingFilter==="all" || (timingFilter==="partial"?isPartial(duty.schedule,row.caregiver):caregiverDutyTiming(duty.schedule,row.caregiver).source===timingFilter))
+      && (dutyFilter!=="partially_assigned" || isPartial(duty.schedule,row.caregiver))
       && (dutyFilter!=="time_not_assigned" || caregiverDutyTiming(duty.schedule,row.caregiver).source==="unassigned"))};
   }).filter(duty=>duty.caregiverRows.length));
   useEffect(() => setPage(0), [selectedDate, sortBy, search, branch, manager, stageFilter, dutyFilter, caregiverFilter,timingFilter]);
   useEffect(() => setPage(current => Math.min(current, Math.max(0, Math.ceil(visibleGroups.length / rowsPerPage) - 1))), [visibleGroups.length, rowsPerPage]);
   const safePage = Math.min(page, Math.max(0, Math.ceil(visibleGroups.length / rowsPerPage) - 1));
   const pageGroups = visibleGroups.slice(safePage * rowsPerPage, safePage * rowsPerPage + rowsPerPage);
-  const countFor = (filter: DutyFilter) => filter === "time_not_assigned" ? scopedSchedules.reduce((total,{schedule}) => total + schedule.caregivers.filter(c => caregiverDutyTiming(schedule,c).source === "unassigned").length,0) : scopedSchedules.filter(({status}) => matchesDutyFilter(status,filter)).length;
+  const countFor = (filter: DutyFilter) => filter==="partially_assigned" ? scopedSchedules.reduce((total,{schedule})=>total+schedule.caregivers.filter(c=>isPartial(schedule,c)).length,0) : filter === "time_not_assigned" ? scopedSchedules.reduce((total,{schedule}) => total + schedule.caregivers.filter(c => caregiverDutyTiming(schedule,c).source === "unassigned").length,0) : scopedSchedules.filter(({status}) => matchesDutyFilter(status,filter)).length;
   const today = todayInIndia(new Date(clockNow));
   const dateChoice = selectedDate === today ? "today" : selectedDate === shiftDate(today,-1) ? "yesterday" : selectedDate === shiftDate(today,1) ? "tomorrow" : "selected date";
   const selectDate = (value: string) => { setSelectedDate(value); setBranch(""); setManager(""); setPage(0); };
   const kpiValue = (filter: DutyFilter) => schedules.isSuccess && (filter === "all" || attendance.isSuccess) ? countFor(filter).toLocaleString() : "—";
-  const dutyFilterSummary = ({ all: "", upcoming: "Upcoming", in_progress: "In Progress", attention: "Attention Required", completed: "Completed", "completed in Athulya": "Completed in Athulya", cancelled: "Cancelled / closed", time_not_assigned:"Time Not Assigned" } satisfies Record<DutyFilter, string>)[dutyFilter];
+  const dutyFilterSummary = ({ all: "", upcoming: "Upcoming", in_progress: "In Progress", attention: "Attention Required", completed: "Completed", "completed in Athulya": "Completed in Athulya", cancelled: "Cancelled / closed", time_not_assigned:"Time Not Assigned", partially_assigned:"Partially Assigned" } satisfies Record<DutyFilter, string>)[dutyFilter];
   const clearFilters = () => { setSearch(""); setBranch(""); setManager(""); setDutyFilter("all"); setStageFilter("all"); setCaregiverFilter("all"); setTimingFilter("all"); };
   const dateLabel = selectedDate
     ? new Date(`${selectedDate}T12:00:00+05:30`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" })
@@ -527,7 +530,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
 
   return <Stack spacing={{xs:1,md:1.75}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:440}, pb:0, minWidth: 0, overflow: { md: "hidden" } }}>
     <PageHeader title="Attendance" inlineMobileActions titleActions={<Tooltip title={scheduleSync.isPending ? "Starting refresh…" : activeScheduleSync ? "Syncing schedules…" : "Refresh schedules"}><span style={{display:"inline-flex"}}><IconButton size="small" aria-label="Refresh schedules for selected date" aria-busy={scheduleSync.isPending || Boolean(activeScheduleSync)} disabled={scheduleSync.isPending || Boolean(activeScheduleSync)} onClick={() => scheduleSync.mutate()} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><SyncRoundedIcon fontSize="small" sx={scheduleSync.isPending || activeScheduleSync ? {animation:"attendanceRefreshSpin 1.2s linear infinite","@keyframes attendanceRefreshSpin":{"0%":{transform:"rotate(0deg)"},"100%":{transform:"rotate(360deg)"}},"@media (prefers-reduced-motion: reduce)":{animation:"none"}} : undefined}/></IconButton></span></Tooltip>} actions={<HeaderDateControls label="Schedule date" value={selectedDate} today={today} onChange={selectDate}/>} />
-    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", sm: "repeat(3,minmax(0,1fr))", lg:"repeat(6,minmax(0,1fr))" }, gap: { xs: 0.75, sm: 1.25 }, flexShrink: 0 }}>
+    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", sm: "repeat(3,minmax(0,1fr))", lg:"repeat(7,minmax(0,1fr))" }, gap: { xs: 0.75, sm: 1.25 }, flexShrink: 0 }}>
       {([
         { key: "all", label: "Total Duties", icon: <EventAvailableRoundedIcon />, tint: "#e9efff", accent: "#1557c0" },
         { key: "upcoming", label: "Upcoming", icon: <PendingActionsRoundedIcon />, tint: "#fff3df", accent: "#b8751a" },
@@ -535,6 +538,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         { key: "attention", label: "Attention Required", icon: <ErrorOutlineRoundedIcon />, tint: "#fff0ed", accent: "#c44747" },
         { key: "completed", label: "Completed", icon: <TaskAltRoundedIcon />, tint: "#e5f5ee", accent: "#178264" },
         { key:"time_not_assigned",label:"Time Not Assigned",icon:<ErrorOutlineRoundedIcon />,tint:"#fff3df",accent:"#b8751a" },
+        { key:"partially_assigned",label:"Partially Assigned",icon:<ErrorOutlineRoundedIcon />,tint:"#fff3df",accent:"#b8751a" },
       ] as const).map(kpi => <Card key={kpi.key} component="button" type="button" variant="outlined" aria-label={`Filter by ${kpi.label}: ${kpiValue(kpi.key)}${kpi.key === "completed" && attendance.isSuccess ? `, including ${countFor("completed in Athulya")} completed in Athulya` : ""}`} onClick={() => { setDutyFilter(kpi.key); setPage(0); }} sx={{ display: "flex", alignItems: "center", gap: { xs: 0.75, sm: 1.25 }, width: "100%", minWidth: 0, height: { xs: 60, md: 72 }, gridColumn: "auto", px: { xs: 1, lg: 1.5 }, py: 0.75, textAlign: "left", cursor: "pointer", fontFamily: "inherit", "&:hover": { bgcolor: "action.hover" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}>
         <Box sx={{ width: { xs: 28, lg: 34 }, height: { xs: 28, lg: 34 }, flexShrink: 0, display: "grid", placeItems: "center", borderRadius: 2, bgcolor: kpi.tint, color: kpi.accent, "& .MuiSvgIcon-root": { fontSize: 19 } }}>{kpi.icon}</Box>
         <Box sx={{ minWidth: 0, flex: 1 }}>
@@ -563,8 +567,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           <TextField select size="small" label="Branch" value={branch} onChange={event => setBranch(event.target.value)}><MenuItem value="">All branches</MenuItem>{branchOptions.map(value => <MenuItem key={value} value={value}>{value}</MenuItem>)}</TextField>
           {isAdmin && <TextField select size="small" label="Care manager" value={manager} onChange={event => setManager(event.target.value)}><MenuItem value="">All care managers</MenuItem>{managerOptions.map(([id,name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}</TextField>}
           <TextField select size="small" label="Caregiver assignment" value={caregiverFilter} onChange={event => setCaregiverFilter(event.target.value as CaregiverAssignmentFilter)}><MenuItem value="all">All assignments</MenuItem><MenuItem value="single">Single caregiver</MenuItem><MenuItem value="multiple">Multiple caregivers</MenuItem></TextField>
-          <TextField select size="small" label="Timing source" value={timingFilter} onChange={event => setTimingFilter(event.target.value)}><MenuItem value="all">All timing sources</MenuItem><MenuItem value="caregiver_schedule">Caregiver schedule</MenuItem><MenuItem value="patient_schedule">Patient schedule (fallback)</MenuItem><MenuItem value="unassigned">Time not assigned / incomplete</MenuItem></TextField>
-          <TextField select size="small" label="Duty status" value={dutyFilter} onChange={event => setDutyFilter(event.target.value as DutyFilter)}>{([["all","All statuses"],["upcoming","Upcoming"],["in_progress","In progress"],["attention","Attention required"],["completed","Completed (all)"],["completed in Athulya","Completed in Athulya"],["cancelled","Cancelled / closed"],["time_not_assigned","Time not assigned"]] as const).map(([value,label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
+          <TextField select size="small" label="Timing source" value={timingFilter} onChange={event => setTimingFilter(event.target.value)}><MenuItem value="all">All timing sources</MenuItem><MenuItem value="caregiver_schedule">Caregiver schedule</MenuItem><MenuItem value="patient_schedule">Patient schedule (fallback)</MenuItem><MenuItem value="unassigned">Time not assigned / review</MenuItem><MenuItem value="partial">Partially assigned</MenuItem></TextField>
+          <TextField select size="small" label="Duty status" value={dutyFilter} onChange={event => setDutyFilter(event.target.value as DutyFilter)}>{([["all","All statuses"],["upcoming","Upcoming"],["in_progress","In progress"],["attention","Attention required"],["completed","Completed (all)"],["completed in Athulya","Completed in Athulya"],["cancelled","Cancelled / closed"],["time_not_assigned","Time not assigned"],["partially_assigned","Partially assigned"]] as const).map(([value,label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
         </>} />
       {isMobile && <Stack spacing={1} sx={operationsListMobileSx}>
         {pageGroups.map(group => {
@@ -777,7 +781,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 <Detail label="Patient UHID" value={selectedSchedule.patient.uhid} />
                 <Detail label="Service" value={selectedSchedule.service} />
                  <Detail label="Patient schedule start" value={dateTimeLabel(dutyBounds(selectedSchedule).start?.toISOString())} />
-                 <Detail label="Patient schedule end" value={dateTimeLabel(dutyBounds(selectedSchedule).end?.toISOString())} />
+                 <Detail label="Patient schedule end" value={dateTimeLabel(dutyBounds(selectedSchedule).end?.toISOString())+(selectedSchedule.scheduleEndDateInferred?" (inferred next day)":"")} />
                 <Detail label="Care plan" value={selectedSchedule.carePlan} />
                 <Detail label="Branch" value={selectedSchedule.branch} />
                 <Detail label="Vendor" value={selectedSchedule.vendorCompany} />
@@ -814,7 +818,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                      <Detail label="Effective check-in" value={caregiverDutyTiming(selectedSchedule,caregiver).scheduledStartAt ? dateTimeLabel(caregiverDutyTiming(selectedSchedule,caregiver).scheduledStartAt!) : "Not assigned"} />
                      <Detail label="Effective check-out" value={caregiverDutyTiming(selectedSchedule,caregiver).scheduledEndAt ? dateTimeLabel(caregiverDutyTiming(selectedSchedule,caregiver).scheduledEndAt!) : "Not assigned"} />
                      <Detail label="Timing source" value={caregiverDutyTiming(selectedSchedule,caregiver).source === "caregiver_schedule" ? "Caregiver schedule" : caregiverDutyTiming(selectedSchedule,caregiver).source === "patient_schedule" ? "Patient schedule (single caregiver fallback)" : "Time not assigned / review required — no automatic calls"} />
-                     <Detail label="Timing eligibility" value={caregiverDutyTiming(selectedSchedule,caregiver).source === "unassigned" ? "Not eligible" : "Eligible (subject to duty status and call history)"} />
+                     <Detail label="Check-in eligibility" value={caregiverDutyTiming(selectedSchedule,caregiver).scheduledStartAt ? "Eligible (subject to duty status and call history)" : "Not eligible — no call"} />
+                     <Detail label="Check-out eligibility" value={caregiverDutyTiming(selectedSchedule,caregiver).scheduledEndAt ? "Eligible (subject to duty status and call history)" : "Not eligible — no call"} />
                    </Stack>
                 </Card>)}
               </Box> : <Alert severity="info">No caregivers are listed on this schedule.</Alert>}
@@ -841,13 +846,13 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       return <Grid key={stage} size={{ xs: 12, sm: 6 }}>
                         <Stack spacing={1} sx={{ p: 1.5, height: "100%", border: "1px solid", borderColor: "divider", borderRadius: 1.5, boxSizing: "border-box" }}>
                           <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap><Typography fontWeight={750}>{isCheckIn ? "Check-in" : "Check-out"}</Typography><StatusChip compact status={state.status === "confirmed" ? (isCheckIn ? "Checked In" : "Checked Out") : closed ? closedAttendanceStageStatus(state.status,isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount,record.stageReasons[stage]) : unreachable ? "unreachable" : state.status} /></Stack>
-                          <Detail label="Scheduled attendance" value={dateTimeLabel(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt)} />
+                          <Detail label="Scheduled attendance" value={(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt) ? dateTimeLabel(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt) : "Time not assigned"} />
                           <Detail label="Actual attendance" value={state.reportedAt ? dateTimeLabel(state.reportedAt) : null} />
                           <Typography variant="caption" color="text.secondary">Call attempts: {isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount}</Typography>
                           {unreachable && <Typography variant="caption" color="error.main">Care manager retry limit reached</Typography>}
                           {state.status === "review" && record.stageReasons[stage] && <Typography variant="caption" color="error.main">{chiefVoiceDisplayText(record.stageReasons[stage] || "")}</Typography>}
                           {!closed && state.nextCallAt && <Detail label="Next call" value={dateTimeLabel(state.nextCallAt)} />}
-                          <Button size="small" variant="outlined" onClick={() => setDetailsTab("calls")}>View calls</Button>
+                          {state.status!=="not_assigned" && <Button size="small" variant="outlined" onClick={() => setDetailsTab("calls")}>View calls</Button>}
                           {eligible && <Button size="small" variant="contained" color="success" onClick={() => openReview(selectedSchedule, record.sessionId, stageKey)}>{state.status === "escalated" ? "Review escalation" : "Mark as Completed"}</Button>}
                         </Stack>
                       </Grid>;

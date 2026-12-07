@@ -129,3 +129,23 @@ test("nested caregiver assignment identity is preserved independently of staff i
   assert.equal(item.caregivers[0].id,"E-test");
   assert.equal(resolveCaregiverTiming(item,item.caregivers[0]).source,"patient_schedule");
 });
+
+test("partial stage timings retain only the provided valid stage, with or without other caregivers",()=>{
+  const base={schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"20:00:00"};
+  for(const count of [1,2]){
+    for(const [start,end] of [["08:00:00",null],[null,"20:00:00"]]){
+      const [item]=sourceRecords([{...base,caregiver_schedule_count:count,caregiver_schedules:[{caregiver_id:"c1",sc_start_time:start,sc_end_time:end}]}]);
+      const t=resolveCaregiverTiming(item,item.caregivers[0]);
+      assert.equal(t.source,"caregiver_schedule");
+      assert.equal(t.scheduledStartAt,start?"2026-12-07T02:30:00.000Z":null);
+      assert.equal(t.scheduledEndAt,end?"2026-12-07T14:30:00.000Z":null);
+    }
+  }
+});
+test("clock-only multi-day individual timing is not guessed, explicit timestamps are retained",()=>{
+  const base={schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"08:00:00",check_out_date:"2026-12-12"};
+  const [ambiguous]=sourceRecords([{...base,caregiver_schedules:[{caregiver_id:"c1",sc_start_time:"08:00:00",sc_end_time:"08:00:00"}]}]);
+  assert.equal(resolveCaregiverTiming(ambiguous,ambiguous.caregivers[0]).source,"unassigned");
+  const [explicit]=sourceRecords([{...base,caregiver_schedules:[{caregiver_id:"c1",sc_start_time:"2026-12-07T08:00:00+05:30",sc_end_time:"2026-12-12T08:00:00+05:30"}]}]);
+  assert.equal(resolveCaregiverTiming(explicit,explicit.caregivers[0]).scheduledEndAt,"2026-12-12T02:30:00.000Z");
+});

@@ -85,9 +85,9 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   const languages = [...new Set(records.map((row) => row.language.toLowerCase()))];
   const upcomingForSelected = (upcomingTasks.data || [])
     .filter((task: AttendanceRecord) => task.employee.id === selected?.id
-      && new Date(task.scheduledEndAt).getTime() >= Date.now()
+      && new Date(task.scheduledEndAt || "").getTime() >= Date.now()
       && !["completed", "cancelled"].includes(task.sessionStatus.toLowerCase()))
-    .sort((a, b) => new Date(a.scheduledStartAt).getTime() - new Date(b.scheduledStartAt).getTime());
+    .sort((a, b) => new Date(a.scheduledStartAt || "").getTime() - new Date(b.scheduledStartAt || "").getTime());
   const saveStaff = () => {
     if (!canEdit) return;
     const phoneNumber = normalizeIndianMobile(staffForm.phoneNumber);

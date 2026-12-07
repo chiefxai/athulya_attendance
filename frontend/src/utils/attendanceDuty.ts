@@ -58,11 +58,12 @@ export function scheduledInstant(dateValue: string | null | undefined, timeValue
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-export type AttendanceStatus = "upcoming" | "in_progress" | "delayed" | "retry" | "escalated" | "unresolved" | "retry_scheduled" | "attention_required" | "completed" | "cancelled" | "completed in Athulya" | "cancelled in Athulya" | "manually cancelled" | "schedule replaced" | "time not assigned";
+export type AttendanceStatus = "upcoming" | "in_progress" | "delayed" | "retry" | "escalated" | "unresolved" | "retry_scheduled" | "attention_required" | "completed" | "cancelled" | "completed in Athulya" | "cancelled in Athulya" | "manually cancelled" | "schedule replaced" | "time not assigned" | "partially assigned";
 
 export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRecord[], now: number): AttendanceStatus {
   const externalStatus = String(schedule.status || "").trim().toLowerCase().replaceAll(/[\s_-]/g, "");
-  const eligibleCaregivers = schedule.caregivers.filter(c => c.timing?.source !== "unassigned");
+  const eligibleCaregivers = schedule.caregivers.filter(c => caregiverDutyTiming(schedule,c).source !== "unassigned");
+  const partiallyAssigned=eligibleCaregivers.some(c=>{const t=caregiverDutyTiming(schedule,c);return Boolean(t.scheduledStartAt)!==Boolean(t.scheduledEndAt);});
   if (schedule.caregivers.length && !eligibleCaregivers.length && !["cancelled","canceled"].includes(externalStatus)) return "time not assigned";
   if (eligibleCaregivers.length && eligibleCaregivers.length !== schedule.caregivers.length) {
     records = records.filter(record => eligibleCaregivers.some(c => caregiverMatchesAttendance(record,c)));
@@ -75,6 +76,7 @@ export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRec
   }
   if (["cancelled", "canceled"].includes(externalStatus)) return "cancelled in Athulya";
   if (!records.length && ["completed", "complete"].includes(externalStatus)) return "completed in Athulya";
+  if(partiallyAssigned && !records.some(r=>[r.checkIn.status,r.checkOut.status].some(status=>["review","unresolved","not_answered","missed","escalated","retry"].includes(status)))) return "partially assigned";
 
   const bounds = dutyBounds(schedule);
   const starts = eligibleCaregivers.map(c=>Date.parse(c.timing?.scheduledStartAt || "")).filter(Number.isFinite);
@@ -110,7 +112,7 @@ export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRec
     || (record.checkOut.status === "follow_up" && record.stageReasons.checkOut === "employee_requested_callback")
   )) return "delayed";
 
-  if (records.some(record => record.sessionStatus !== "cancelled" && ((record.checkIn.status === "scheduled" && new Date(record.scheduledStartAt).getTime() <= now) || (record.checkOut.status === "scheduled" && new Date(record.scheduledEndAt).getTime() <= now)))) return "attention_required";
+  if (records.some(record => record.sessionStatus !== "cancelled" && ((record.checkIn.status === "scheduled" && new Date(record.scheduledStartAt || "").getTime() <= now) || (record.checkOut.status === "scheduled" && new Date(record.scheduledEndAt || "").getTime() <= now)))) return "attention_required";
   if (stages.some(({ status }) => ["calling", "processing", "confirmed", "follow_up"].includes(status))
     || records.some((record) => record.checkInAttemptCount > 0 || record.checkOutAttemptCount > 0)) return "in_progress";
 
@@ -133,8 +135,8 @@ export function matchingAttendance(schedule: AthulyaSchedule, records: Attendanc
     if (!ids.has(record.assignmentId)) return false;
     if (record.athulyaScheduleDate) return record.athulyaScheduleDate === String(schedule.date || "").slice(0,10)
       && (!record.athulyaSchedulePk || record.athulyaSchedulePk === schedule.athulyaSchedulePk);
-    return scheduledStart == null || new Date(record.scheduledStartAt).getTime() === scheduledStart
-      || schedule.caregivers.some(c => caregiverMatchesAttendance(record,c) && Date.parse(c.timing?.scheduledStartAt || "") === Date.parse(record.scheduledStartAt));
+    return scheduledStart == null || new Date(record.scheduledStartAt || "").getTime() === scheduledStart
+      || schedule.caregivers.some(c => caregiverMatchesAttendance(record,c) && Date.parse(c.timing?.scheduledStartAt || "") === Date.parse(record.scheduledStartAt || ""));
   });
 }
 

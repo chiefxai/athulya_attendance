@@ -113,7 +113,8 @@ export interface AthulyaSchedule {
   carePlan: string;
   branch: string;
   vendorCompany: string;
-  caregivers: Array<{ id: string; caregiverScheduleId?: string | null; name: string; phone: string; status: string; timing?: { rawStartTime: string | null; rawEndTime: string | null; source: "caregiver_schedule" | "patient_schedule" | "unassigned"; reason: string | null; scheduledStartAt: string | null; scheduledEndAt: string | null } }>;
+  scheduleEndDateInferred?: boolean;
+  caregivers: Array<{ id: string; caregiverScheduleId?: string | null; name: string; phone: string; status: string; timing?: { rawStartTime: string | null; rawEndTime: string | null; source: "caregiver_schedule" | "patient_schedule" | "unassigned"; reason: string | null; startReason?: string | null; endReason?: string | null; scheduledStartAt: string | null; scheduledEndAt: string | null } }>;
   lastSyncedAt: string;
 }
 
@@ -436,8 +437,8 @@ export interface AttendanceRecord {
   language: string;
   employee: { id: string | null; name: string; companyName?: string; phoneMasked: string | null };
   patient: { id: string | null; name: string };
-  scheduledStartAt: string;
-  scheduledEndAt: string;
+  scheduledStartAt: string | null;
+  scheduledEndAt: string | null;
   checkIn: { status: string; reportedAt: string | null; nextCallAt: string | null; nextCallReason?: string | null; careManagerNextAttemptNumber?: number; careManagerAttemptNumber?: number; careManagerMaxAttempts?: number };
   checkOut: { status: string; reportedAt: string | null; nextCallAt: string | null; careManagerAttemptNumber?: number; careManagerMaxAttempts?: number };
   stageReasons: { checkIn: string | null; checkOut: string | null };
