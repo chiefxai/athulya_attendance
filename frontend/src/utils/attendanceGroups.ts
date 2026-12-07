@@ -49,3 +49,16 @@ export function buildAttendanceGroups<T extends Duty>(duties: T[]) {
   }
   return [...groups.values()];
 }
+
+
+// The patient cell spans all duties in the group, not just its first schedule.
+export type AttendanceHighlight = { groupKey: string; scheduleId: string | null; rowKey: string | null };
+export function attendanceHighlightForRow(active: AttendanceHighlight | null, groupKey: string, scheduleId: string, rowKey: string) {
+  const patient = active?.groupKey === groupKey;
+  const schedule = patient && (active.scheduleId === null || active.scheduleId === scheduleId);
+  const caregiver = schedule && active.rowKey === rowKey;
+  return { patient, schedule, caregiver, row: schedule && (active.rowKey === null || caregiver) };
+}
+export function clearAttendanceHighlight(active: AttendanceHighlight | null, target: AttendanceHighlight) {
+  return active && active.groupKey === target.groupKey && active.scheduleId === target.scheduleId && active.rowKey === target.rowKey ? null : active;
+}

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { buildAttendanceGroups, buildCaregiverRows, type CaregiverAssignmentFilter } from "../utils/attendanceGroups";
+import { buildAttendanceGroups, buildCaregiverRows, attendanceHighlightForRow, clearAttendanceHighlight, type AttendanceHighlight, type CaregiverAssignmentFilter } from "../utils/attendanceGroups";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -324,7 +324,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   useEffect(() => setCollapsedGroups(new Set()), [selectedDate]);
   const [, setClockTick] = useState(0);
-  const [hoveredCaregiver, setHoveredCaregiver] = useState<{ scheduleId: string; rowKey: string | null } | null>(null);
+  const [hoveredAttendance, setHoveredAttendance] = useState<AttendanceHighlight | null>(null);
   const [sortBy, setSortBy] = useState<ScheduleSort>("check_in_descending");
   const [selectedSchedule, setSelectedSchedule] = useState<AthulyaSchedule | null>(null);
   const [reviewFocus, setReviewFocus] = useState<{ sessionId: string; stage: "check_in" | "check_out" } | null>(null);
@@ -643,23 +643,28 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
               const emptyLabel = attendance.isLoading ? "Loading…" : attendance.isError ? "Unavailable" : "—";
               return <Fragment key={schedule.id}>
                 {caregiverRows.map((caregiverRow, caregiverIndex) => {
-                  const hoverKey = schedule.id + ":" + caregiverRow.key;
-                  const isScheduleHighlighted = hoveredCaregiver?.scheduleId === schedule.id;
-                  const isGroupHover = isScheduleHighlighted && hoveredCaregiver?.rowKey === null;
-                  const isCaregiverHovered = hoveredCaregiver?.rowKey === hoverKey;
-                  const enterScheduleGroup = () => setHoveredCaregiver({ scheduleId: schedule.id, rowKey: null });
-                  const leaveScheduleGroup = () => setHoveredCaregiver((current) =>
-                    current?.scheduleId === schedule.id && current.rowKey === null ? null : current);
-                  const enterCaregiverRow = () => setHoveredCaregiver({ scheduleId: schedule.id, rowKey: hoverKey });
-                  const leaveCaregiverRow = () => setHoveredCaregiver((current) =>
-                    current?.scheduleId === schedule.id && current.rowKey === hoverKey ? null : current);
+                  const patientTarget = { groupKey: group.key, scheduleId: null, rowKey: null };
+                  const scheduleTarget = { groupKey: group.key, scheduleId: schedule.id, rowKey: null };
+                  const caregiverTarget = { groupKey: group.key, scheduleId: schedule.id, rowKey: caregiverRow.key };
+                  const highlight = attendanceHighlightForRow(hoveredAttendance, group.key, schedule.id, caregiverRow.key);
+                  const isCaregiverHovered = highlight.caregiver;
+                  const enterPatientGroup = () => setHoveredAttendance(patientTarget);
+                  const leavePatientGroup = () => setHoveredAttendance(current => clearAttendanceHighlight(current, patientTarget));
+                  const enterScheduleGroup = () => setHoveredAttendance(scheduleTarget);
+                  const leaveScheduleGroup = () => setHoveredAttendance(current => clearAttendanceHighlight(current, scheduleTarget));
+                  const enterCaregiverRow = () => setHoveredAttendance(caregiverTarget);
+                  const leaveCaregiverRow = () => setHoveredAttendance(current => clearAttendanceHighlight(current, caregiverTarget));
                   const neutralHighlight = "#f1f3f4";
+                  const patientHighlightSx = {
+                    bgcolor: highlight.patient ? neutralHighlight : undefined,
+                    transition: "background-color .12s ease",
+                  };
                   const cellHighlightSx = {
-                    bgcolor: isScheduleHighlighted ? neutralHighlight : undefined,
+                    bgcolor: highlight.schedule ? neutralHighlight : undefined,
                     transition: "background-color .12s ease",
                   };
                   const rowHighlightSx = {
-                    bgcolor: isGroupHover || isCaregiverHovered ? neutralHighlight : undefined,
+                    bgcolor: highlight.row ? neutralHighlight : undefined,
                     transition: "background-color .12s ease",
                   };
                   return <TableRow key={caregiverRow.key} sx={{
@@ -668,11 +673,11 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     {dutyIndex === 0 && caregiverIndex === 0 && <TableCell
                       rowSpan={groupRowCount}
                       tabIndex={0}
-                      onMouseEnter={enterScheduleGroup}
-                      onMouseLeave={leaveScheduleGroup}
-                      onFocus={enterScheduleGroup}
-                      onBlur={leaveScheduleGroup}
-                      sx={{ minWidth: 190, verticalAlign: "middle", ...(count > 1 ? { borderLeft: "3px solid", borderLeftColor: "primary.main" } : {}), ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
+                      onMouseEnter={enterPatientGroup}
+                      onMouseLeave={leavePatientGroup}
+                      onFocus={enterPatientGroup}
+                      onBlur={leavePatientGroup}
+                      sx={{ minWidth: 190, verticalAlign: "middle", ...(count > 1 ? { borderLeft: "3px solid", borderLeftColor: "primary.main" } : {}), ...patientHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
                     >
                       <Typography variant="body2" fontWeight={700}>{schedule.patient.name || "—"}</Typography>
                       <Typography variant="caption" color="text.secondary" display="block">Care Manager · {schedule.careManager.name || schedule.careManager.id || "Unassigned"}</Typography>
