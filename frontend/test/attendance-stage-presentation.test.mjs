@@ -51,3 +51,5 @@ test("closed attendance preserves independent verification outcomes and ChiefVoi
   assert.equal(chiefVoiceDisplayText("sarvam_result_stage_mismatch"),"ChiefVoice attendance stage mismatch");
   assert.equal(chiefVoiceDisplayText("sarvam_call_failed"),"ChiefVoice call failed");
 });
+
+test("closed missing stage is not misclassified as a skipped call",()=>assert.equal(closedAttendanceStageStatus("not_assigned",0),"time not assigned"));

@@ -1,13 +1,16 @@
 import type { AttendanceRecord, AthulyaSchedule } from "../api/client";
 
-export function attendanceClosureLabel(record: { sessionStatus?: string; closure?: { eventType: string; sourceStatus: string | null; closedAt: string } | null }, externalStatus?: string | null) {
+export function attendanceClosureLabel(record: { sessionStatus?: string; scheduledEndAt?: string | null; closure?: { eventType: string; sourceStatus: string | null; closedAt: string; completionBeforeScheduledEnd?: boolean } | null }, externalStatus?: string | null) {
   if (record.sessionStatus !== "cancelled") return null;
   const event = record.closure?.eventType;
   const source = String(record.closure?.sourceStatus || "").trim().toLowerCase();
   if (event === "attendance.care_manager_cancelled") return "manually cancelled";
   if (event === "attendance.athulya_schedule_replaced") return "schedule replaced";
   if (event === "attendance.athulya_timing_unassigned") return "time not assigned";
-  if (event === "attendance.athulya_schedule_completed" || ["completed", "complete"].includes(source)) return "completed in Athulya";
+  if (event === "attendance.athulya_schedule_completed" || ["completed", "complete"].includes(source)) {
+    if(record.closure?.completionBeforeScheduledEnd || (record.scheduledEndAt && record.closure?.closedAt && Date.parse(record.closure.closedAt)<Date.parse(record.scheduledEndAt))) return "attention_required";
+    return "completed in Athulya";
+  }
   if (event === "attendance.athulya_schedule_cancelled") {
     if (["cancelled", "canceled"].includes(source)) return "cancelled in Athulya";
     if (!source && ["completed", "complete"].includes(String(externalStatus || "").trim().toLowerCase())) return "completed in Athulya";
@@ -62,8 +65,9 @@ export type AttendanceStatus = "upcoming" | "in_progress" | "delayed" | "retry" 
 
 export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRecord[], now: number): AttendanceStatus {
   const externalStatus = String(schedule.status || "").trim().toLowerCase().replaceAll(/[\s_-]/g, "");
-  const eligibleCaregivers = schedule.caregivers.filter(c => caregiverDutyTiming(schedule,c).source !== "unassigned");
+  const eligibleCaregivers = schedule.caregivers.filter(c => c.timing?.source !== "unassigned");
   const partiallyAssigned=eligibleCaregivers.some(c=>{const t=caregiverDutyTiming(schedule,c);return Boolean(t.scheduledStartAt)!==Boolean(t.scheduledEndAt);});
+  if (records.some(record=>attendanceClosureLabel(record,schedule.status)==="attention_required")) return "attention_required";
   if (schedule.caregivers.length && !eligibleCaregivers.length && !["cancelled","canceled"].includes(externalStatus)) return "time not assigned";
   if (eligibleCaregivers.length && eligibleCaregivers.length !== schedule.caregivers.length) {
     records = records.filter(record => eligibleCaregivers.some(c => caregiverMatchesAttendance(record,c)));

@@ -2473,6 +2473,11 @@ class PostgresRepository {
            'attendance:'||s.id::text||':'||$2
          FROM attendance_sessions s JOIN athulya_schedules source ON source.organization_id=s.organization_id
            AND (source.athulya_schedule_id=s.external_assignment_id OR source.athulya_schedule_pk=s.external_assignment_id)
+           AND (COALESCE(s.assignment_metadata->>'source','')<>'athulya_schedule_sync'
+             OR (source.athulya_schedule_id=s.external_assignment_id
+               AND source.athulya_schedule_pk=COALESCE(s.assignment_metadata->>'athulyaSchedulePk','')
+               AND source.schedule_date=COALESCE((s.assignment_metadata->>'athulyaScheduleDate')::date,
+                 (COALESCE(s.scheduled_start_at,s.scheduled_end_at) AT TIME ZONE 'Asia/Kolkata')::date)))
          JOIN athulya_schedule_caregivers caregiver ON caregiver.schedule_id=source.id AND caregiver.athulya_caregiver_id=s.employee->>'id'
          WHERE s.id=$1
          ON CONFLICT (organization_id,idempotency_key) DO NOTHING`,

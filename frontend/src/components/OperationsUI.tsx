@@ -271,7 +271,7 @@ export { attendanceClosureLabel } from "../utils/attendanceDuty";
 export function attendanceClosureReason(record: { sessionStatus?: string; scheduledEndAt?: string | null; closure?: { eventType: string; sourceStatus: string | null; closedAt: string; completionBeforeScheduledEnd?: boolean } | null }, externalStatus?: string | null) {
   const label = attendanceClosureLabel(record, externalStatus);
   if (!label) return "";
-  if (label === "completed in Athulya" && (record.closure?.completionBeforeScheduledEnd ||
+  if ((label === "completed in Athulya" || label === "attention_required") && (record.closure?.completionBeforeScheduledEnd ||
     (record.closure?.closedAt && record.scheduledEndAt && Date.parse(record.closure.closedAt)<Date.parse(record.scheduledEndAt)))) {
     return "Athulya reported completion before scheduled checkout. Calls were held for safety; reconcile this discrepancy before confirming attendance.";
   }

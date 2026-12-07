@@ -251,6 +251,7 @@ export interface AttendanceClosure {
   eventType: string;
   sourceStatus: string | null;
   closedAt: string;
+  completionBeforeScheduledEnd?: boolean;
 }
 
 export interface ScheduledAthulyaCallItem {

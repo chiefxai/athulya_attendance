@@ -46,6 +46,7 @@ export function chiefVoiceDisplayText(value: string): string {
  * presenting every non-confirmed stage as a stopped verification. */
 export function closedAttendanceStageStatus(status: string, attemptCount: number, reason?: string | null): string {
   if (status === "confirmed") return "confirmed";
+  if (status === "not_assigned") return "time not assigned";
   if (isAttendanceUnreachable(status,reason)) return "unreachable";
   if (["unresolved","review","not_answered","missed","failed"].includes(status)) return status === "review" ? "needs review" : status;
   return attemptCount === 0 ? "call skipped" : "verification stopped";
