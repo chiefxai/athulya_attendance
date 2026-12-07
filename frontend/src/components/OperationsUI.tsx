@@ -1,4 +1,5 @@
 import { attendanceClosureLabel } from "../utils/attendanceDuty";
+import { chiefVoiceDisplayText } from "../utils/attendanceStagePresentation";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Alert, Avatar, Box, Button, ButtonBase, Card, CardContent, Chip, DialogTitle, Drawer, IconButton, InputAdornment, Menu, MenuItem, Popover, Stack, TableContainer, TextField, Typography, useMediaQuery } from "@mui/material";
@@ -147,11 +148,11 @@ export function StatusChip({ status, compact = false, labelOverride, onClick }: 
   const label = compact ? compactLabels[normalized] || normalized : ["not placed", "call not placed"].includes(normalized) ? "Call Not Placed" : normalized === "call scheduled" ? "Call Scheduled" : normalized === "not answered" ? "Not Answered" : normalized === "unresolved" ? "Needs manual follow-up" : normalized === "check in" ? "Check-in" : normalized === "check out" ? "Check-out" : normalized;
   const color = ["verified", "confirmed", "completed", "checked in", "checked out", "active", "synced", "delivered", "check in", "check out"].includes(normalized) ? "success"
     : ["not placed", "not attempted", "not answered", "no answer", "call not placed", "missed", "needs review", "attention required", "critical", "failed", "exception", "unreachable", "retry", "retry scheduled", "unresolved", "missing check out"].includes(normalized) ? "error"
-      : ["delayed", "late", "retrying", "retry scheduled", "call scheduled", "escalated", "pending", "pending check in", "queued", "in progress", "calling", "processing", "high"].includes(normalized) ? "warning" : "default";
+      : ["delayed", "late", "retrying", "retry scheduled", "call scheduled", "escalated", "pending", "pending check in", "queued", "in progress", "calling", "processing", "high", "time not assigned", "partially assigned", "not assigned"].includes(normalized) ? "warning" : "default";
   const escalationColors = normalized === "retry" || normalized === "retry scheduled" || normalized === "unresolved"
     ? { bgcolor: "#DC2626", color: "#fff", "&.MuiChip-filled": { bgcolor: "#DC2626" } }
     : normalized === "escalated" ? { bgcolor: "#F59E0B", color: "#1f2937", "&.MuiChip-filled": { bgcolor: "#F59E0B" } } : {};
-  return <Chip size="small" color={color} variant={color === "default" ? "outlined" : "filled"} label={labelOverride ?? label} onClick={onClick} clickable={onClick ? true : undefined} sx={{ textTransform: "capitalize", fontWeight: 650, ...escalationColors, ...(compact ? { height: 22, fontSize: "0.72rem", "& .MuiChip-label": { px: 0.8 } } : {}) }} />;
+  return <Chip size="small" color={color} variant={color === "default" ? "outlined" : "filled"} label={chiefVoiceDisplayText(labelOverride ?? label)} onClick={onClick} clickable={onClick ? true : undefined} sx={{ textTransform: "capitalize", fontWeight: 650, ...escalationColors, ...(compact ? { height: 22, fontSize: "0.72rem", "& .MuiChip-label": { px: 0.8 } } : {}) }} />;
 }
 
 export function SectionCard({ title, subtitle, action, children }: { title: string; subtitle?: string; action?: ReactNode; children: ReactNode }) {
@@ -267,14 +268,19 @@ export const directoryProfilePaperSx = { m: 0, width: { xs: "100%", md: "76vw" }
 /** Distinguish source closure from verified attendance, including legacy audit rows. */
 export { attendanceClosureLabel } from "../utils/attendanceDuty";
 
-export function attendanceClosureReason(record: { sessionStatus?: string; closure?: { eventType: string; sourceStatus: string | null; closedAt: string } | null }, externalStatus?: string | null) {
+export function attendanceClosureReason(record: { sessionStatus?: string; scheduledEndAt?: string | null; closure?: { eventType: string; sourceStatus: string | null; closedAt: string; completionBeforeScheduledEnd?: boolean } | null }, externalStatus?: string | null) {
   const label = attendanceClosureLabel(record, externalStatus);
   if (!label) return "";
+  if ((label === "completed in Athulya" || label === "attention_required") && (record.closure?.completionBeforeScheduledEnd ||
+    (record.closure?.closedAt && record.scheduledEndAt && Date.parse(record.closure.closedAt)<Date.parse(record.scheduledEndAt)))) {
+    return "Athulya reported completion before scheduled checkout. Calls were held for safety; reconcile this discrepancy before confirming attendance.";
+  }
   if (label === "completed in Athulya") return record.closure?.eventType === "attendance.athulya_schedule_cancelled" && !record.closure.sourceStatus
     ? "Athulya synchronization closed this session. The current source status is Completed; the historical source status was not recorded. Attendance is not independently verified."
     : "Athulya reported the duty completed. Remaining calls were stopped; this does not confirm actual attendance.";
   if (label === "cancelled in Athulya") return "Athulya synchronization closed this session.";
   if (label === "manually cancelled") return "The duty was manually cancelled.";
   if (label === "schedule replaced") return "The original schedule was replaced during synchronization.";
+  if (label === "time not assigned") return "The caregiver assignment or its duty timings are no longer valid. Remaining attendance calls were stopped; historical attendance is retained.";
   return "This session was closed. The cancellation reason was not recorded.";
 }

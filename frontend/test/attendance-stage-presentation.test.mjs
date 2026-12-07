@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 const code = ts.transpileModule(readFileSync(new URL("../src/utils/attendanceStagePresentation.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { isAttendanceUnreachable, attendanceStageReviewChip, actualAttendanceLabel } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+const { isAttendanceUnreachable, attendanceStageReviewChip, actualAttendanceLabel, closedAttendanceStageStatus, chiefVoiceDisplayText } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
 test("exhausted care manager retries have a distinct unreachable chip", () => {
   assert.equal(isAttendanceUnreachable("unresolved", "care_manager_retry_limit_reached"), true);
   assert.deepEqual(attendanceStageReviewChip("unresolved", "care_manager_retry_limit_reached"), { status: "unreachable", labelOverride: "Unreachable" });
@@ -43,3 +43,13 @@ test("unknown scheduled time cannot hide the actual date and time", () => {
   assert.match(actualAttendanceLabel(null, "2026-12-06T08:00:00+05:30"), /6 Dec 2026/);
   assert.match(actualAttendanceLabel(new Date("invalid"), "2026-12-06T08:00:00+05:30"), /6 Dec 2026/);
 });
+
+test("closed attendance preserves independent verification outcomes and ChiefVoice branding",()=>{
+  assert.equal(closedAttendanceStageStatus("unresolved",3,"care_manager_retry_limit_reached"),"unreachable");
+  assert.equal(closedAttendanceStageStatus("review",1,"sarvam_result_stage_mismatch"),"needs review");
+  assert.equal(closedAttendanceStageStatus("scheduled",0),"call skipped");
+  assert.equal(chiefVoiceDisplayText("sarvam_result_stage_mismatch"),"ChiefVoice attendance stage mismatch");
+  assert.equal(chiefVoiceDisplayText("sarvam_call_failed"),"ChiefVoice call failed");
+});
+
+test("closed missing stage is not misclassified as a skipped call",()=>assert.equal(closedAttendanceStageStatus("not_assigned",0),"time not assigned"));

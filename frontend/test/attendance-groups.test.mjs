@@ -7,7 +7,7 @@ const compile=(path,imports={})=>{
  for(const [name,url] of Object.entries(imports)) code=code.replace(JSON.stringify(name),JSON.stringify(url));
  return "data:text/javascript;base64,"+Buffer.from(code).toString("base64");
 };
-const {buildAttendanceGroups,buildCaregiverRows}=await import(compile("../src/utils/attendanceGroups.ts",{"./attendanceDuty":compile("../src/utils/attendanceDuty.ts")}));
+const {buildAttendanceGroups,buildCaregiverRows,attendanceHighlightForRow,clearAttendanceHighlight}=await import(compile("../src/utils/attendanceGroups.ts",{"./attendanceDuty":compile("../src/utils/attendanceDuty.ts")}));
 const duty=(id,patient,manager,caregivers,date="2026-12-06")=>{const schedule={id,patient:{id:patient},careManager:{id:manager},caregivers:caregivers.map(id=>({id,name:id})),date,startTime:"08:00"};return {schedule,caregiverRows:buildCaregiverRows(schedule,[])};};
 test("groups same patient and manager across schedules; counts distinct caregivers",()=>{
  const a=duty("s1","p1","m1",["c1","c2"]),b=duty("s2","p1","m1",["c1","c3"]);
@@ -56,4 +56,45 @@ test("date-only and serialized same-day dates group, unknown dates remain separa
  const groups=buildAttendanceGroups([a,b,c,d,e]);
  assert.equal(groups.length,4);
  assert.deepEqual(groups[0].duties,[a,b]);
+});
+
+
+test("patient hover highlights every visible duty regardless of cancellation or caregiver identity",()=>{
+ const cancelled=duty("cancelled","p1","m1",["c1"]);
+ const inProgress=duty("active","p1","m1",["c1","c2"]);
+ const otherDate=duty("tomorrow","p1","m1",["c1"],"2026-12-07");
+ const groups=buildAttendanceGroups([cancelled,inProgress,otherDate]);
+ const group=groups[0], active={groupKey:group.key,scheduleId:null,rowKey:null};
+ for(const item of group.duties) for(const row of item.caregiverRows){
+   assert.deepEqual(attendanceHighlightForRow(active,group.key,item.schedule.id,row.key),{patient:true,schedule:true,caregiver:false,row:true});
+ }
+ assert.deepEqual(attendanceHighlightForRow(active,groups[1].key,"tomorrow",otherDate.caregiverRows[0].key),{patient:false,schedule:false,caregiver:false,row:false});
+});
+test("schedule and caregiver hover remain scoped even when staff IDs repeat",()=>{
+ const a=duty("s1","p1","m1",["c1","c2"]),b=duty("s2","p1","m1",["c1"]);
+ const [group]=buildAttendanceGroups([a,b]);
+ const target={groupKey:group.key,scheduleId:"s1",rowKey:null};
+ assert.equal(attendanceHighlightForRow(target,group.key,"s1",a.caregiverRows[1].key).row,true);
+ assert.equal(attendanceHighlightForRow(target,group.key,"s2",b.caregiverRows[0].key).row,false);
+ const caregiver={...target,rowKey:a.caregiverRows[0].key};
+ assert.equal(attendanceHighlightForRow(caregiver,group.key,"s1",a.caregiverRows[0].key).row,true);
+ assert.equal(attendanceHighlightForRow(caregiver,group.key,"s1",a.caregiverRows[1].key).row,false);
+ assert.equal(attendanceHighlightForRow(caregiver,group.key,"s2",b.caregiverRows[0].key).row,false);
+ assert.equal(clearAttendanceHighlight(caregiver,target),caregiver);
+ assert.equal(clearAttendanceHighlight(caregiver,caregiver),null);
+});
+test("merged patient cell uses patient-group hover and focus handlers",()=>{
+ const source=readFileSync(new URL("../src/pages/AttendanceSchedulesPage.tsx",import.meta.url),"utf8");
+ assert.match(source,/rowSpan=\{groupRowCount\}\s+tabIndex=\{0\}\s+onMouseEnter=\{enterPatientGroup\}\s+onMouseLeave=\{leavePatientGroup\}\s+onFocus=\{enterPatientGroup\}\s+onBlur=\{leavePatientGroup\}/);
+});
+
+test("removed caregiver history cannot create a current row or increase caregiver counts",()=>{
+ const item=duty("s1","p1","m1",["current"]);
+ const old={sessionId:"old",employee:{id:"removed",name:"Removed"},updatedAt:"2026-12-06T12:00:00Z"};
+ const current={sessionId:"new",employee:{id:"current",name:"Current"},updatedAt:"2026-12-06T12:00:00Z"};
+ const rows=buildCaregiverRows(item.schedule,[old,current]);
+ assert.equal(rows.length,1);assert.equal(rows[0].caregiver.id,"current");assert.deepEqual(rows[0].records,[current]);
+ assert.equal(buildAttendanceGroups([{...item,caregiverRows:rows}])[0].caregiverCount,1);
+ const empty=buildCaregiverRows({...item.schedule,caregivers:[]},[old]);
+ assert.equal(empty.length,1);assert.equal(empty[0].caregiver,null);assert.deepEqual(empty[0].records,[]);
 });

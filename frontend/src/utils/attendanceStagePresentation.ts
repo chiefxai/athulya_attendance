@@ -30,3 +30,24 @@ export function actualAttendanceLabel(scheduled: Date | null | undefined, report
   if (attendanceDayFormatter.format(scheduled) === attendanceDayFormatter.format(actual)) return attendanceClockFormatter.format(actual);
   return attendanceDateTimeFormatter.format(actual);
 }
+
+/** Keep provider identifiers internal; display ChiefVoice to customers. */
+export function chiefVoiceDisplayText(value: string): string {
+  const code = value.trim().toLowerCase().replace(/[ _-]+/g,"_");
+  const labels: Record<string,string> = {
+    sarvam_result_stage_mismatch: "ChiefVoice attendance stage mismatch",
+    sarvam_post_call_result_invalid: "Attendance result requires review",
+    sarvam_terminal_webhook_missing: "Call verification pending",
+    sarvam_provider_capacity: "Call capacity reached",
+  };
+  return labels[code] || value.replace(/sarvam/gi,"ChiefVoice").replace(/_/g," ");
+}
+/** Preserve resolved and unresolved outcomes on closure, instead of
+ * presenting every non-confirmed stage as a stopped verification. */
+export function closedAttendanceStageStatus(status: string, attemptCount: number, reason?: string | null): string {
+  if (status === "confirmed") return "confirmed";
+  if (status === "not_assigned") return "time not assigned";
+  if (isAttendanceUnreachable(status,reason)) return "unreachable";
+  if (["unresolved","review","not_answered","missed","failed"].includes(status)) return status === "review" ? "needs review" : status;
+  return attemptCount === 0 ? "call skipped" : "verification stopped";
+}

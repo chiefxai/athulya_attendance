@@ -14,8 +14,8 @@ export function buildCaregiverRows(schedule: AthulyaSchedule, localTasks: Attend
       !current || new Date(candidate.updatedAt).getTime() > new Date(current.updatedAt).getTime() ? candidate : current, null);
     return { key: "caregiver:" + caregiver.id + ":" + index, caregiver, employee: null, records: latest ? [latest] : [] };
   });
-  localTasks.filter(record => !claimed.has(record.sessionId)).forEach(record => rows.push({ key: "attendance:" + record.sessionId, caregiver: null, employee: record.employee, records: [record] }));
-  if (!rows.length) rows.push({ key: "none", caregiver: null, employee: null, records: [] });
+  // Unmatched sessions are history, not a current caregiver assignment.
+  if (!rows.length) rows.push({ key: "none", caregiver: null, employee: null, records: localTasks.filter(record=>record.employee.id==="__no_caregiver_assigned__").slice(0,1) });
   return rows;
 }
 
@@ -48,4 +48,17 @@ export function buildAttendanceGroups<T extends Duty>(duties: T[]) {
     group.caregiverCount = identities.size;
   }
   return [...groups.values()];
+}
+
+
+// The patient cell spans all duties in the group, not just its first schedule.
+export type AttendanceHighlight = { groupKey: string; scheduleId: string | null; rowKey: string | null };
+export function attendanceHighlightForRow(active: AttendanceHighlight | null, groupKey: string, scheduleId: string, rowKey: string) {
+  const patient = active?.groupKey === groupKey;
+  const schedule = patient && (active.scheduleId === null || active.scheduleId === scheduleId);
+  const caregiver = schedule && active.rowKey === rowKey;
+  return { patient, schedule, caregiver, row: schedule && (active.rowKey === null || caregiver) };
+}
+export function clearAttendanceHighlight(active: AttendanceHighlight | null, target: AttendanceHighlight) {
+  return active && active.groupKey === target.groupKey && active.scheduleId === target.scheduleId && active.rowKey === target.rowKey ? null : active;
 }

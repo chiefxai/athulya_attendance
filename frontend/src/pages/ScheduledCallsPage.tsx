@@ -9,7 +9,8 @@ import { CallRecording } from "../components/CallRecording";
 import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, directoryProfileDialogSx, directoryProfilePaperSx, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 
 import { appDateKey } from "../utils/dateTime";
-import { dutyStageInstants, shiftCallDate, stageFallsOnDate } from "../utils/scheduledCallDates";
+import { shiftCallDate, stageFallsOnDate } from "../utils/scheduledCallDates";
+import { caregiverDutyTiming } from "../utils/attendanceDuty";
 
 const ZONE = "Asia/Kolkata";
 
@@ -64,7 +65,10 @@ function dutyDateLabel(value: string) {
 function queueStatus(item: ScheduledAthulyaCallItem | undefined, schedule: AthulyaSchedule) {
   const task = String(item?.taskStatus || "").toLowerCase().replaceAll(/[_-]/g, " ");
   if (["confirmed", "completed"].includes(task)) return "completed";
-  if (item?.sessionStatus === "cancelled") return item.attemptCount > 0 ? "verification stopped" : "call skipped";
+  if (item?.sessionStatus === "cancelled") {
+    if (["review","failed","placement failed","not answered","no answer","missed","unresolved"].includes(task)) return "needs attention";
+    return item.attemptCount > 0 ? "verification stopped" : "call skipped";
+  }
   const external = String(schedule.status || "").trim().toLowerCase();
   if (["cancelled", "canceled"].includes(external)) return "cancelled in Athulya";
   if (!item && ["completed", "complete"].includes(external)) return "completed in Athulya";
@@ -133,7 +137,7 @@ export function ScheduledCallsPage() {
   });
   const schedulesQuery = useQuery({
     queryKey: ["admin-scheduled-calls", "athulya", selectedDate],
-    queryFn: () => fetchAthulyaSchedules({ fromDate: shiftCallDate(selectedDate, -1), toDate: selectedDate, limit: 5000 }),
+    queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate, limit: 5000 }),
     staleTime: 45_000,
     refetchInterval: selectedDate >= shiftCallDate(todayInIndia(), -1) ? 60_000 : false,
     refetchOnWindowFocus: true,
@@ -171,17 +175,19 @@ export function ScheduledCallsPage() {
         dutyDate, dutyTime: timeLabel(instant.toISOString()), queueStatus: actualQueueStatus, callTime, attemptNumber, systemItem: item });
     };
     for (const schedule of schedules) {
-      const instants = dutyStageInstants(schedule.date, schedule.startTime, schedule.endTime);
-      const caregivers = schedule.caregivers.length ? schedule.caregivers : [{ id: "", name: "No caregiver assigned", phone: "", status: "" }];
-      for (const caregiver of caregivers) {
+      for (const caregiver of schedule.caregivers) {
+        const timing = caregiverDutyTiming(schedule,caregiver);
         for (const stageKey of ["check_in", "check_out"] as const) {
-          const instant = instants[stageKey];
-          if (!instant) continue;
+          const value=stageKey==="check_in"?timing.scheduledStartAt:timing.scheduledEndAt;
+          if(!value) continue;
+          const instant=new Date(value);
+          if(!Number.isFinite(instant.getTime())) continue;
           const dutyDate = appDateKey(instant);
           const item = systemCalls.find(call => call.assignmentId === schedule.athulyaScheduleId
             && (!schedule.athulyaSchedulePk || call.schedulePk === schedule.athulyaSchedulePk)
+            && (!call.scheduleDate || call.scheduleDate===String(schedule.date).slice(0,10))
             && call.caregiverId === caregiver.id && call.stage === stageKey
-            && appDateKey(call.scheduledAt) === dutyDate);
+            && Date.parse(call.scheduledAt) === instant.getTime());
           if (!stageFallsOnDate(instant, selectedDate) && !item) continue;
           addRow(schedule, caregiver.id, caregiver.name || caregiver.phone || "—", stageKey, instant, item);
           if (item) represented.add(identity(item.assignmentId, item.schedulePk, item.caregiverId, item.stage, dutyDate));
@@ -196,13 +202,16 @@ export function ScheduledCallsPage() {
       const key = identity(item.assignmentId, item.schedulePk, item.caregiverId, item.stage, appDateKey(instant));
       if (represented.has(key)) continue;
       const source = schedules.find(s => s.athulyaScheduleId === item.assignmentId && s.athulyaSchedulePk === item.schedulePk
-        && appDateKey(dutyStageInstants(s.date, s.startTime, s.endTime)[item.stage]) === appDateKey(instant));
-      const schedule: AthulyaSchedule = source || {
-        id: item.sessionId, athulyaScheduleId: item.assignmentId, athulyaSchedulePk: item.schedulePk,
-        patient: { id: "", uhid: "", name: item.patientName }, careManager: { id: "", name: "", phone: "" },
-        date: appDateKey(instant), startTime: null, endTime: null, status: "", service: "", carePlan: "", branch: "", vendorCompany: "",
-        caregivers: [], lastSyncedAt: "",
-      };
+        && (!item.scheduleDate || item.scheduleDate===String(s.date).slice(0,10))
+        && s.caregivers.some(c => c.id===item.caregiverId && Date.parse((item.stage==="check_in"?caregiverDutyTiming(s,c).scheduledStartAt:caregiverDutyTiming(s,c).scheduledEndAt) || "") === instant.getTime()));
+      // Never recreate a current duty from historical calls. Preserve the
+      // no-caregiver escalation only for a currently returned empty roster.
+      const managerEscalation = item.caregiverId==="__no_caregiver_assigned__"
+        ? schedules.find(s=>s.athulyaScheduleId===item.assignmentId && s.athulyaSchedulePk===item.schedulePk
+          && String(s.date).slice(0,10)===item.scheduleDate && s.caregivers.length===0)
+        : undefined;
+      const schedule = source || managerEscalation;
+      if(!schedule) continue;
       addRow(schedule, item.caregiverId, item.caregiverName, item.stage, instant, item);
     }
     return result;

@@ -113,7 +113,8 @@ export interface AthulyaSchedule {
   carePlan: string;
   branch: string;
   vendorCompany: string;
-  caregivers: Array<{ id: string; name: string; phone: string; status: string }>;
+  scheduleEndDateInferred?: boolean;
+  caregivers: Array<{ id: string; caregiverScheduleId?: string | null; name: string; phone: string; status: string; timing?: { rawStartTime: string | null; rawEndTime: string | null; source: "caregiver_schedule" | "patient_schedule" | "mixed" | "unassigned"; startSource?: "caregiver_schedule" | "patient_schedule"; endSource?: "caregiver_schedule" | "patient_schedule"; reason: string | null; startReason?: string | null; endReason?: string | null; scheduledStartAt: string | null; scheduledEndAt: string | null } }>;
   lastSyncedAt: string;
 }
 
@@ -250,6 +251,7 @@ export interface AttendanceClosure {
   eventType: string;
   sourceStatus: string | null;
   closedAt: string;
+  completionBeforeScheduledEnd?: boolean;
 }
 
 export interface ScheduledAthulyaCallItem {
@@ -259,6 +261,7 @@ export interface ScheduledAthulyaCallItem {
   taskId: string;
   assignmentId: string;
   schedulePk: string;
+  scheduleDate?: string;
   caregiverId: string;
   caregiverName: string;
   patientName: string;
@@ -428,14 +431,16 @@ export interface AssignmentPayload {
 }
 
 export interface AttendanceRecord {
+  athulyaSchedulePk?: string;
+  athulyaScheduleDate?: string;
   sessionId: string;
   assignmentId: string;
   scheduleVersion: string;
   language: string;
   employee: { id: string | null; name: string; companyName?: string; phoneMasked: string | null };
   patient: { id: string | null; name: string };
-  scheduledStartAt: string;
-  scheduledEndAt: string;
+  scheduledStartAt: string | null;
+  scheduledEndAt: string | null;
   checkIn: { status: string; reportedAt: string | null; nextCallAt: string | null; nextCallReason?: string | null; careManagerNextAttemptNumber?: number; careManagerAttemptNumber?: number; careManagerMaxAttempts?: number };
   checkOut: { status: string; reportedAt: string | null; nextCallAt: string | null; careManagerAttemptNumber?: number; careManagerMaxAttempts?: number };
   stageReasons: { checkIn: string | null; checkOut: string | null };
