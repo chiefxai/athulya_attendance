@@ -146,7 +146,7 @@ jobs:
           mv "$RUNNER_TEMP/qa.tmp" "$RUNNER_TEMP/qa.json"
           plan
           apply
-          curl --fail --silent --show-error --retry 5 --retry-all-errors "https://$gateway/health" >/dev/null
+          curl --fail --silent --show-error --retry 5 --retry-all-errors "https://$gateway/health-check" >/dev/null
           if [[ "$ENABLE_MAINTENANCE" == true || "$ENABLE_AUTO_SYNC" == true ]]; then
             jq --argjson maintenance "$ENABLE_MAINTENANCE" --argjson sync "$ENABLE_AUTO_SYNC" '.qa_enable_native_maintenance=$maintenance | .qa_enable_auto_sync=$sync' "$RUNNER_TEMP/qa.json" > "$RUNNER_TEMP/qa.tmp"
             mv "$RUNNER_TEMP/qa.tmp" "$RUNNER_TEMP/qa.json"
