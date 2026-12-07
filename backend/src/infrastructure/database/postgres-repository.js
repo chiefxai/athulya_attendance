@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const callAnalytics = require("./call-analytics");
 const integrationMonitoring = require("./integration-monitoring");
 const { retryCountForStage } = require("../../domain/attendance/retry-policy");
+const { sourceRecords, resolveCaregiverTiming } = require("../integrations/athulya-platform");
 
 function json(value) { return typeof value === "string" ? JSON.parse(value) : value; }
 const SARVAM_CALL_CONTEXT_FIELDS = new Set([
@@ -463,6 +464,36 @@ class PostgresRepository {
             [organizationId,id,caregiver.id,caregiver.name,caregiver.phone,caregiver.status],
           );
         }
+        // Reconcile the source snapshot and blocked sessions atomically; retain
+        // all previous attempts and confirmed outcomes for audit and review.
+        const terminalSource = ["cancelled","canceled","completed","complete"].includes(String(source.schedule_status || "").trim().toLowerCase());
+        if (!terminalSource) {
+          const eligibleIds = item.caregivers.filter(c => resolveCaregiverTiming(item,c).scheduledStartAt
+            && !["cancelled","canceled","completed","complete"].includes(String(c.status || "").trim().toLowerCase())).map(c => c.id);
+          const closed = await client.query(
+            `WITH stopped AS (
+              UPDATE attendance_sessions SET session_status='cancelled',updated_at=NOW()
+              WHERE organization_id=$1 AND external_assignment_id=$2
+                AND assignment_metadata->>'source'='athulya_schedule_sync'
+                AND COALESCE(assignment_metadata->>'athulyaSchedulePk','')=$3
+                AND COALESCE(assignment_metadata->>'athulyaScheduleDate',(scheduled_start_at AT TIME ZONE $6)::date::text)=$4
+                AND session_status IN ('active','exception')
+                AND NOT (COALESCE(assignment_metadata->>'athulyaCaregiverId','')=ANY($5::text[]))
+              RETURNING id,organization_id
+            ), audited AS (
+              INSERT INTO attendance_audit_events(organization_id,session_id,event_type,event_data)
+              SELECT organization_id,id,'attendance.athulya_timing_unassigned',jsonb_build_object('scheduleId',$2::text,'schedulePk',$3::text) FROM stopped
+            ) SELECT id FROM stopped`, [organizationId,scheduleId,schedulePk,item.scheduleDate,eligibleIds,process.env.APP_TIMEZONE || "Asia/Kolkata"],
+          );
+          if (closed.rowCount) await client.query(
+            `WITH stopped_jobs AS (
+              UPDATE attendance_jobs SET status='done',completed_at=NOW(),dispatch_state='cancelled',updated_at=NOW()
+              WHERE job_type='place_call' AND status='queued' AND payload->>'sessionId'=ANY($1::text[]) RETURNING id
+            ) UPDATE attendance_schedule_outbox SET action='delete',run_at=NULL,status='pending',attempts=0,
+              available_at=NOW(),lease_until=NULL,last_error=NULL,updated_at=NOW()
+              WHERE job_id IN (SELECT id FROM stopped_jobs)`,[closed.rows.map(row=>row.id)],
+          );
+        }
         upserted += 1;
       }
       await client.query("COMMIT");
@@ -491,7 +522,13 @@ class PostgresRepository {
     return rows.map((row) => ({ id: row.id, athulyaScheduleId: row.athulya_schedule_id, athulyaSchedulePk: row.athulya_schedule_pk,
       patient: { id: row.patient_external_id, uhid: row.patient_uhid, name: row.patient_name }, careManager: { id: row.care_manager_external_id, name: row.care_manager_name, phone: row.care_manager_phone },
       date: row.schedule_date, startTime: row.start_time, endTime: row.end_time, status: row.schedule_status, service: row.service_name, carePlan: row.care_plan,
-      branch: row.branch, vendorCompany: row.vendor_company, caregivers: json(row.caregivers) || [], lastSyncedAt: row.last_synced_at }));
+      branch: row.branch, vendorCompany: row.vendor_company,
+       caregivers: (() => {
+         const raw = json(row.raw_source_data);
+         if (!raw) return json(row.caregivers) || [];
+         const [item] = sourceRecords([raw]);
+         return item.caregivers.map(c => ({id:c.id,name:c.name,phone:c.phone,status:c.status,timing:resolveCaregiverTiming(item,c)}));
+       })(), lastSyncedAt: row.last_synced_at }));
   }
   async listAthulyaSyncRuns(organizationId, limit = 100, careManagerExternalId = null) {
     const { rows } = await this.pool.query(
@@ -919,6 +956,23 @@ class PostgresRepository {
           [organizationId, row.id, JSON.stringify({ scheduleId, schedulePk, replacementVersion: scheduleVersion })],
         );
       }
+      // If timings are restored, only recreate untouched held duties; attempted
+      // or confirmed duties stay historical and require explicit review.
+      const held = await client.query(
+        `SELECT s.id,s.check_in_status,s.check_out_status,
+          EXISTS(SELECT 1 FROM attendance_call_attempts a WHERE a.session_id=s.id) AS attempted
+          FROM attendance_sessions s WHERE s.organization_id=$1 AND s.external_assignment_id=$2
+          AND s.assignment_metadata->>'athulyaSchedulePk'=$3 AND s.assignment_metadata->>'athulyaCaregiverId'=$4
+          AND s.session_status='cancelled'
+          AND COALESCE(s.assignment_metadata->>'athulyaScheduleDate',(s.scheduled_start_at AT TIME ZONE $6)::date::text)
+            =COALESCE($7::text,($5::timestamptz AT TIME ZONE $6)::date::text)
+          AND EXISTS(SELECT 1 FROM attendance_audit_events e WHERE e.session_id=s.id AND e.event_type='attendance.athulya_timing_unassigned')
+          ORDER BY s.updated_at DESC FOR UPDATE`,[organizationId,scheduleId,schedulePk,caregiverId,scheduledStartAt,process.env.APP_TIMEZONE || "Asia/Kolkata",metadata.athulyaScheduleDate || null],
+      );
+      if (held.rows.some(row=>row.attempted || row.check_in_status==="confirmed" || row.check_out_status==="confirmed")) {
+        await client.query("COMMIT"); return {session:null,skippedReason:"timing_restored_after_attendance_activity"};
+      }
+      if (held.rows.length) assignment.scheduleVersion = `${scheduleVersion}-${held.rows[0].id}`;
       const session = await this.createAttendanceSession(assignment, client);
       await client.query("COMMIT");
       return { session, skippedReason: null };
@@ -1219,7 +1273,7 @@ class PostgresRepository {
       `SELECT s.*, CASE WHEN s.session_status='cancelled' THEN (SELECT jsonb_build_object('eventType', e.event_type, 'sourceStatus', e.event_data->>'sourceStatus', 'closedAt', e.created_at, 'completionBeforeScheduledEnd', COALESCE((e.event_data->>'completionBeforeScheduledEnd')::boolean, e.event_type='attendance.athulya_schedule_completed' AND e.created_at<s.scheduled_end_at))
           FROM attendance_audit_events e
           WHERE e.session_id=s.id AND e.organization_id=s.organization_id
-            AND e.event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled','attendance.care_manager_cancelled','attendance.athulya_schedule_replaced')
+            AND e.event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled','attendance.care_manager_cancelled','attendance.athulya_schedule_replaced','attendance.athulya_timing_unassigned')
           ORDER BY e.created_at DESC LIMIT 1) END AS session_closure, COUNT(a.id)::int AS call_attempt_count,
          COUNT(a.id) FILTER (WHERE a.stage='check_in' AND a.call_target_role='employee')::int AS check_in_attempt_count,
          COUNT(a.id) FILTER (WHERE a.stage='check_out' AND a.call_target_role='employee')::int AS check_out_attempt_count,
@@ -1677,7 +1731,7 @@ class PostgresRepository {
         CASE WHEN s.session_status='cancelled' THEN (SELECT jsonb_build_object('eventType', e.event_type, 'sourceStatus', e.event_data->>'sourceStatus', 'closedAt', e.created_at, 'completionBeforeScheduledEnd', COALESCE((e.event_data->>'completionBeforeScheduledEnd')::boolean, e.event_type='attendance.athulya_schedule_completed' AND e.created_at<s.scheduled_end_at))
           FROM attendance_audit_events e
           WHERE e.session_id=s.id AND e.organization_id=s.organization_id
-            AND e.event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled','attendance.care_manager_cancelled','attendance.athulya_schedule_replaced')
+            AND e.event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled','attendance.care_manager_cancelled','attendance.athulya_schedule_replaced','attendance.athulya_timing_unassigned')
           ORDER BY e.created_at DESC LIMIT 1) END AS session_closure,
         NULLIF(t.active_context->>'nextCallAt','')::timestamptz AS next_call_at,
         job.id AS queue_job_id,job.status AS queue_job_status,job.run_at AS queue_run_at,
@@ -1718,6 +1772,8 @@ class PostgresRepository {
              AND COALESCE(job.run_at, NULLIF(t.active_context->>'nextCallAt','')::timestamptz) < (($2::date + 1)::timestamp AT TIME ZONE $3)
            )
          )
+         AND NOT (s.session_status='cancelled' AND COALESCE(attempts.attempt_count,0)=0 AND EXISTS (
+           SELECT 1 FROM attendance_audit_events e WHERE e.session_id=s.id AND e.event_type='attendance.athulya_timing_unassigned'))
        ORDER BY (s.session_status='cancelled'),t.scheduled_at,s.employee->>'name',t.stage,s.updated_at DESC
        LIMIT 5000`,
       [organizationId,date,timeZone],
@@ -1739,6 +1795,28 @@ class PostgresRepository {
     }));
   }
 
+  async athulyaSessionTimingCurrent(session, client = this.pool) {
+    const metadata = json(session.assignment_metadata) || {};
+    if (metadata.source !== "athulya_schedule_sync") return true;
+    const snapshots = await client.query(
+      `SELECT raw_source_data FROM athulya_schedules WHERE organization_id=$1
+        AND athulya_schedule_id=$2 AND athulya_schedule_pk=$3
+        AND schedule_date=COALESCE($4::date,($5::timestamptz AT TIME ZONE $6)::date) LIMIT 1`,
+      [session.organization_id,session.external_assignment_id,metadata.athulyaSchedulePk || "",metadata.athulyaScheduleDate || null,session.scheduled_start_at,process.env.APP_TIMEZONE || "Asia/Kolkata"],
+    );
+    const raw = json(snapshots.rows[0]?.raw_source_data);
+    if (!raw) return false;
+    const [item] = sourceRecords([raw]);
+    const status = String(raw.schedule_status || "").trim().toLowerCase().replace(/[\s-]+/g,"_");
+    if (!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(status)) return false;
+    const caregiver = item.caregivers.find(c => c.id === metadata.athulyaCaregiverId);
+    if (!caregiver || ["completed","complete","cancelled","canceled"].includes(String(caregiver.status || "").trim().toLowerCase())) return false;
+    const timing = resolveCaregiverTiming(item,caregiver);
+    return Boolean(timing.scheduledStartAt && timing.scheduledEndAt
+      && Date.parse(timing.scheduledStartAt)===new Date(session.scheduled_start_at).getTime()
+      && Date.parse(timing.scheduledEndAt)===new Date(session.scheduled_end_at).getTime());
+  }
+
   async createCallAttempt({ organizationId, sessionId, stage, attemptNumber, callTargetRole = "employee", scheduledAt, consecutiveNoAnswer = 0, maxConsecutiveNoAnswer = 3, maxTechnicalAttempts = 2, recoveringDispatch = false }) {
     if (!["check_in","check_out"].includes(stage) || !["employee","care_manager"].includes(callTargetRole)
       || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) return null;
@@ -1748,7 +1826,7 @@ class PostgresRepository {
       // Serialize all attempt creation for the assignment across replicas.
       // The same row lock also coordinates explicit administrative retries.
       const result = await client.query(
-        "SELECT session_status,check_in_status,check_out_status,active_context FROM attendance_sessions WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+        "SELECT session_status,check_in_status,check_out_status,active_context,organization_id,external_assignment_id,assignment_metadata,scheduled_start_at,scheduled_end_at FROM attendance_sessions WHERE id=$1 AND organization_id=$2 FOR UPDATE",
         [sessionId, organizationId],
       );
       const session = result.rows[0];
@@ -1758,6 +1836,9 @@ class PostgresRepository {
         && (callTargetRole === "care_manager" ? stageStatus === "escalated" : ["scheduled","retry","follow_up"].includes(stageStatus));
       if (!session || ["completed","cancelled"].includes(session.session_status)) {
         await client.query("COMMIT"); return null;
+      }
+      if (!await this.athulyaSessionTimingCurrent(session,client)) {
+        await client.query("COMMIT"); return {blockedReason:"athulya_timing_requires_review"};
       }
       const existing = await client.query(
         `SELECT * FROM attendance_call_attempts WHERE session_id=$1 AND stage=$2
@@ -1911,6 +1992,8 @@ class PostgresRepository {
     );
   }
   async markCallPlacing(id) {
+    const current = await this.pool.query("SELECT s.* FROM attendance_sessions s JOIN attendance_call_attempts a ON a.session_id=s.id WHERE a.id=$1",[id]);
+    if (!current.rows[0] || !await this.athulyaSessionTimingCurrent(current.rows[0])) return false;
     const r = await this.pool.query(
       `UPDATE attendance_call_attempts a SET status='placing',updated_at=NOW()
        FROM attendance_sessions s WHERE a.id=$1 AND a.status='scheduled' AND a.session_id=s.id

@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { encryptSecret, decryptSecret, validateBaseUrl, caregiverRows, sourceRecords, fetchAthulyaSchedules, resolveAttendanceCallerId } = require("../src/infrastructure/integrations/athulya-platform");
+const { encryptSecret, decryptSecret, validateBaseUrl, caregiverRows, sourceRecords, resolveCaregiverTiming, fetchAthulyaSchedules, resolveAttendanceCallerId } = require("../src/infrastructure/integrations/athulya-platform");
 
 process.env.ATHULYA_CREDENTIALS_ENCRYPTION_KEY = "a".repeat(64);
 
@@ -95,4 +95,29 @@ test("offset timestamps use IST day and retain a long checkout instant", () => {
 test("a duty spanning the requested day remains eligible for synchronization",async()=>{
  const rows=await fetchAthulyaSchedules({apiBaseUrl:"https://homecare.athulyaliving.net/api",apiKey:"x",filters:{from_date:"2026-12-09",to_date:"2026-12-09"},fetchImpl:async()=>({ok:true,text:async()=>JSON.stringify([{schedule_id:"long",schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"08:00:00",check_out_date:"2026-12-12"}])})});
  assert.equal(rows.length,1);
+});
+
+test("single caregiver fallback and mixed multi-caregiver timing eligibility",()=>{
+  const base={schedule_id:"s",schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"08:00:00"};
+  const [single]=sourceRecords([{...base,caregiver_schedules:[{caregiver_id:"c1",sc_start_time:null,sc_end_time:null}]}]);
+  assert.equal(resolveCaregiverTiming(single,single.caregivers[0]).source,"patient_schedule");
+  assert.equal(resolveCaregiverTiming(single,single.caregivers[0]).scheduledEndAt,"2026-12-08T02:30:00.000Z");
+  const [multi]=sourceRecords([{...base,caregiver_schedule_count:2,caregiver_schedules:[{caregiver_id:"c1"},{caregiver_id:"c2",sc_start_time:"20:00:00",sc_end_time:"08:00:00"}]}]);
+  assert.equal(resolveCaregiverTiming(multi,multi.caregivers[0]).reason,"time_not_assigned");
+  assert.equal(resolveCaregiverTiming(multi,multi.caregivers[1]).scheduledStartAt,"2026-12-07T14:30:00.000Z");
+  assert.equal(resolveCaregiverTiming(multi,multi.caregivers[1]).scheduledEndAt,"2026-12-08T02:30:00.000Z");
+});
+test("partial invalid and ambiguous individual timing never falls back",()=>{
+  for(const [start,end,reason] of [["08:00:00",null,"incomplete_caregiver_timing"],["99:00:00","20:00:00","invalid_caregiver_timing"]]){
+    const [item]=sourceRecords([{schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"20:00:00",caregiver_schedules:[{caregiver_id:"c1",sc_start_time:start,sc_end_time:end}]}]);
+    assert.equal(resolveCaregiverTiming(item,item.caregivers[0]).reason,reason);
+  }
+  const [item]=sourceRecords([{schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"20:00:00",caregiver_schedule_count:2,caregiver_schedules:[{caregiver_id:"c1"}]}]);
+  assert.equal(resolveCaregiverTiming(item,item.caregivers[0]).reason,"time_not_assigned");
+});
+test("after-midnight caregiver clock aligns to the overnight patient duty",()=>{
+  const [item]=sourceRecords([{schedule_date:"2026-12-07",start_time:"20:00:00",end_time:"08:00:00",caregiver_schedules:[{caregiver_id:"c1",sc_start_time:"02:00:00",sc_end_time:"08:00:00"}]}]);
+  const timing=resolveCaregiverTiming(item,item.caregivers[0]);
+  assert.equal(timing.scheduledStartAt,"2026-12-07T20:30:00.000Z");
+  assert.equal(timing.scheduledEndAt,"2026-12-08T02:30:00.000Z");
 });
