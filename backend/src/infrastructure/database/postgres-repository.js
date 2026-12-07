@@ -1,6 +1,8 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const { PostgresJobQueue } = require("./postgres-queue");
+const { normalizeIndianMobile } = require("../../domain/attendance/phone-number");
 const callAnalytics = require("./call-analytics");
 const integrationMonitoring = require("./integration-monitoring");
 const { retryCountForStage } = require("../../domain/attendance/retry-policy");
@@ -27,6 +29,38 @@ function stableJson(value) {
     return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
   }
   return JSON.stringify(value);
+}
+
+// A completed parent record is not proof of an individual overnight checkout.
+// Only an existing confirmed check-in with matching caregiver identity and
+// unambiguous overnight timings may authorize this narrowly scoped recovery.
+function overnightCheckoutMatches(session, item, caregiver) {
+  if (!caregiver || session.check_in_status !== "confirmed" ||
+      !["completed","complete"].includes(String(item.source?.schedule_status || "").trim().toLowerCase()) ||
+      ["cancelled","canceled"].includes(String(caregiver.status || "").trim().toLowerCase())) return false;
+  const timing = resolveCaregiverTiming(item, caregiver);
+  const start = Date.parse(timing.scheduledStartAt), end = Date.parse(timing.scheduledEndAt);
+  const actual = Date.parse(json(session.active_context)?.checkIn?.reportedAt);
+  const employee = json(session.employee) || {}, patient = json(session.patient) || {};
+  const phone = normalizeIndianMobile(caregiver.phone);
+  return timing.source === "caregiver_schedule" && Number.isFinite(start) && Number.isFinite(end) &&
+    end > start && localDateInTimeZone(new Date(start)) !== localDateInTimeZone(new Date(end)) &&
+    sameTimestamp(session.scheduled_start_at, timing.scheduledStartAt) &&
+    Number.isFinite(actual) && actual >= start - 2 * 60 * 60_000 && actual < end &&
+    String(employee.id || "") === String(caregiver.id) && Boolean(phone) &&
+    phone === normalizeIndianMobile(employee.phoneNumber) &&
+    String(patient.id || "") !== "" && String(patient.id) === String(item.source?.patient_id || "").trim();
+}
+
+function authorizedOvernightCheckout(session, item, caregiver) {
+  if (!overnightCheckoutMatches(session,item,caregiver)) return false;
+  const marker = json(session.active_context)?.overnightCheckoutRecovery;
+  const timing = resolveCaregiverTiming(item,caregiver);
+  return marker?.source === "premature_completion" &&
+    String(marker.caregiverScheduleId || "") === String(caregiver.caregiverScheduleId || "") &&
+    sameTimestamp(marker.startAt,timing.scheduledStartAt) &&
+    sameTimestamp(marker.endAt,timing.scheduledEndAt) &&
+    sameTimestamp(session.scheduled_end_at,timing.scheduledEndAt);
 }
 
 class PostgresRepository {
@@ -483,7 +517,11 @@ class PostgresRepository {
         // all previous attempts and confirmed outcomes for audit and review.
         const terminalSource = ["cancelled","canceled","completed","complete"].includes(String(source.schedule_status || "").trim().toLowerCase());
         if (terminalSource) {
-          await this.closeAthulyaSourceDuty(client,organizationId,scheduleId,schedulePk,item.scheduleDate,String(source.schedule_status||"").trim().toLowerCase());
+          const sourceStatus=String(source.schedule_status||"").trim().toLowerCase();
+          const recovered = ["completed","complete"].includes(sourceStatus)
+            ? await this.recoverPrematureOvernightCheckouts(client,organizationId,scheduleId,schedulePk,item)
+            : [];
+          await this.closeAthulyaSourceDuty(client,organizationId,scheduleId,schedulePk,item.scheduleDate,sourceStatus,recovered);
         } else {
           const eligibleIds = item.caregivers.filter(c => {
             const t=resolveCaregiverTiming(item,c);
@@ -541,7 +579,92 @@ class PostgresRepository {
     finally { client.release(); }
   }
 
-  async closeAthulyaSourceDuty(client,organizationId,scheduleId,schedulePk,scheduleDate,status){
+  async recoverPrematureOvernightCheckouts(client,organizationId,scheduleId,schedulePk,item) {
+    const protectedIds = [];
+    const queue = new PostgresJobQueue(this.pool);
+    for (const caregiver of item.caregivers) {
+      if (!caregiver.id || !caregiver.caregiverScheduleId) continue;
+      const matches = await client.query(
+        `SELECT s.* FROM attendance_sessions s WHERE organization_id=$1 AND external_assignment_id=$2
+          AND assignment_metadata->>'source'='athulya_schedule_sync'
+          AND COALESCE(assignment_metadata->>'athulyaSchedulePk','')=$3
+          AND COALESCE(assignment_metadata->>'athulyaScheduleDate',(COALESCE(scheduled_start_at,scheduled_end_at) AT TIME ZONE $6)::date::text)=$4
+          AND assignment_metadata->>'athulyaCaregiverId'=$5 FOR UPDATE`,
+        [organizationId,scheduleId,schedulePk,item.scheduleDate,caregiver.id,process.env.APP_TIMEZONE||"Asia/Kolkata"]);
+      // Ambiguous history must not produce a new call.
+      if (matches.rowCount !== 1) continue;
+      const row=matches.rows[0];
+      if (!overnightCheckoutMatches(row,item,caregiver) || !row.from_number) continue;
+      if (["active","exception"].includes(row.session_status) && authorizedOvernightCheckout(row,item,caregiver)) {
+        // Subsequent identical ingestion must not cancel an authorized checkout,
+        // even when the call is being processed or retried.
+        protectedIds.push(row.id);
+        continue;
+      }
+      if (!["active","exception","cancelled"].includes(row.session_status) ||
+          !["scheduled","review"].includes(row.check_out_status) ||
+          json(row.active_context)?.checkOut?.reportedAt) continue;
+      if (row.check_out_status === "review" &&
+          json(row.active_context)?.checkOut?.reason !== "athulya_timing_requires_review") continue;
+      if (row.session_status === "cancelled") {
+        const closure=await client.query(
+          `SELECT event_type FROM attendance_audit_events WHERE session_id=$1
+            AND event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled',
+              'attendance.athulya_schedule_removed','attendance.athulya_schedule_replaced','attendance.athulya_timing_unassigned')
+            ORDER BY created_at DESC LIMIT 1`,[row.id]);
+        if (closure.rows[0]?.event_type !== "attendance.athulya_schedule_completed") continue;
+      }
+      const timing=resolveCaregiverTiming(item,caregiver);
+      const future=await client.query("SELECT $1::timestamptz>NOW()+INTERVAL '60 seconds' AND $2::timestamptz<=NOW() AS safe",
+        [timing.scheduledEndAt,timing.scheduledStartAt]);
+      if (!future.rows[0]?.safe) continue;
+      const tasks=await client.query(
+        "SELECT * FROM attendance_stage_tasks WHERE assignment_session_id=$1 AND stage='check_out' FOR UPDATE",[row.id]);
+      const task=tasks.rows[0];
+      if (!task || !["review","scheduled"].includes(task.status) || json(task.active_context)?.reportedAt) continue;
+      const attempts=await client.query("SELECT 1 FROM attendance_call_attempts WHERE session_id=$1 AND stage='check_out' LIMIT 1",[row.id]);
+      if (attempts.rowCount) continue;
+      const jobs=await client.query(
+        `SELECT * FROM attendance_jobs WHERE job_type='place_call' AND payload->>'sessionId'=$1
+          AND payload->>'stage'='check_out' FOR UPDATE`,[row.id]);
+      // Never replace claimed or uncertain dispatches. Consumed/cancelled
+      // jobs remain historical; only untouched queued jobs can be stopped.
+      if (jobs.rows.some(j=>!(
+        (["done","dead"].includes(j.status) && ["consumed","cancelled"].includes(j.dispatch_state)) ||
+        (j.status==="queued" && j.dispatch_state==null && Number(j.attempts)===0)
+      ))) continue;
+      await this.stopAthulyaPendingJobs([row.id],client);
+      const generation=Number(task.dispatch_generation || 0)+1;
+      const marker={source:"premature_completion",caregiverScheduleId:String(caregiver.caregiverScheduleId),
+        startAt:timing.scheduledStartAt,endAt:timing.scheduledEndAt};
+      const context={status:"scheduled",reason:"overnight_checkout_recovered",nextCallAt:null};
+      await client.query(
+        `UPDATE attendance_sessions SET session_status='active',scheduled_end_at=$2,check_out_status='scheduled',
+          active_context=jsonb_set(jsonb_set(COALESCE(active_context,'{}'::jsonb),'{checkOut}',$3::jsonb,true),
+            '{overnightCheckoutRecovery}',$4::jsonb,true),updated_at=NOW() WHERE id=$1`,
+        [row.id,timing.scheduledEndAt,JSON.stringify(context),JSON.stringify(marker)]);
+      await client.query(
+        `UPDATE attendance_stage_tasks SET status='scheduled',scheduled_at=$2,active_context=$3::jsonb,
+          dispatch_generation=$4,updated_at=NOW() WHERE id=$1`,
+        [task.id,timing.scheduledEndAt,JSON.stringify(context),generation]);
+      const job=await queue.enqueue("place_call",{sessionId:row.id,taskId:task.id,stage:"check_out",attemptNumber:1,
+        callTargetRole:"employee",stageGeneration:generation},{
+        idempotencyKey:`call:${row.id}:check_out:employee:1:g${generation}`,
+        runAt:new Date(timing.scheduledEndAt),skipIfPast:true,client});
+      if (!job || job.status!=="queued") throw new Error("Overnight checkout recovery could not queue future dispatch");
+      await client.query(
+        `INSERT INTO attendance_audit_events(organization_id,session_id,event_type,event_data)
+          VALUES($1,$2,'attendance.overnight_checkout_recovered',$3::jsonb)`,
+        [organizationId,row.id,JSON.stringify({previousSessionStatus:row.session_status,previousCheckoutStatus:row.check_out_status,
+          previousEndAt:row.scheduled_end_at,previousCheckoutContext:json(row.active_context)?.checkOut || {},
+          previousTaskContext:json(task.active_context)||{},scheduledEndAt:timing.scheduledEndAt,
+          jobId:job.id,dispatchGeneration:generation})]);
+      protectedIds.push(row.id);
+    }
+    return protectedIds;
+  }
+
+  async closeAthulyaSourceDuty(client,organizationId,scheduleId,schedulePk,scheduleDate,status,protectedIds=[]){
     const eventType=status==="removed"?"attendance.athulya_schedule_removed":
       ["completed","complete"].includes(status)?"attendance.athulya_schedule_completed":"attendance.athulya_schedule_cancelled";
     const closed=await client.query(
@@ -551,12 +674,12 @@ class PostgresRepository {
           AND assignment_metadata->>'source'='athulya_schedule_sync'
           AND COALESCE(assignment_metadata->>'athulyaSchedulePk','')=$3
           AND COALESCE(assignment_metadata->>'athulyaScheduleDate',(COALESCE(scheduled_start_at,scheduled_end_at) AT TIME ZONE $6)::date::text)=$4
-          AND session_status IN ('active','exception') RETURNING id,organization_id,scheduled_end_at
+          AND session_status IN ('active','exception') AND NOT(id=ANY($8::uuid[])) RETURNING id,organization_id,scheduled_end_at
       ), audited AS (
         INSERT INTO attendance_audit_events(organization_id,session_id,event_type,event_data)
         SELECT organization_id,id,$5::text,jsonb_build_object('scheduleId',$2::text,'schedulePk',$3::text,'scheduleDate',$4::text,
           'sourceStatus',$7::text,'scheduledEndAt',scheduled_end_at,'completionBeforeScheduledEnd',$5='attendance.athulya_schedule_completed' AND scheduled_end_at>NOW()) FROM stopped
-      ) SELECT id FROM stopped`,[organizationId,scheduleId,schedulePk,scheduleDate,eventType,process.env.APP_TIMEZONE||"Asia/Kolkata",status]);
+      ) SELECT id FROM stopped`,[organizationId,scheduleId,schedulePk,scheduleDate,eventType,process.env.APP_TIMEZONE||"Asia/Kolkata",status,protectedIds]);
     await this.stopAthulyaPendingJobs(closed.rows.map(row=>row.id),client);
   }
 
@@ -2112,6 +2235,10 @@ class PostgresRepository {
     if (!raw) return false;
     const [item] = sourceRecords([raw]);
     const status = String(raw.schedule_status || "").trim().toLowerCase().replace(/[\s-]+/g,"_");
+    if (["completed","complete"].includes(status)) {
+      const caregiver=item.caregivers.find(c=>c.id===metadata.athulyaCaregiverId);
+      return stage==="check_out" && authorizedOvernightCheckout(session,item,caregiver);
+    }
     if (!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(status)) return false;
     let timing;
     if(metadata.noCaregiverAssigned===true){
@@ -2137,7 +2264,7 @@ class PostgresRepository {
       // Serialize all attempt creation for the assignment across replicas.
       // The same row lock also coordinates explicit administrative retries.
       const result = await client.query(
-        "SELECT session_status,check_in_status,check_out_status,active_context,organization_id,external_assignment_id,assignment_metadata,scheduled_start_at,scheduled_end_at FROM attendance_sessions WHERE id=$1 AND organization_id=$2 FOR UPDATE",
+        "SELECT session_status,check_in_status,check_out_status,active_context,organization_id,external_assignment_id,assignment_metadata,scheduled_start_at,scheduled_end_at,employee,patient FROM attendance_sessions WHERE id=$1 AND organization_id=$2 FOR UPDATE",
         [sessionId, organizationId],
       );
       const session = result.rows[0];
@@ -2832,5 +2959,5 @@ class PostgresRepository {
   }
 }
 
-module.exports = { PostgresRepository };
+module.exports = { PostgresRepository, overnightCheckoutMatches, authorizedOvernightCheckout };
 
