@@ -414,6 +414,11 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
   const url = new URL(`${base}/caremanager/clients`);
   if (filters.from_date && filters.to_date && filters.to_date < filters.from_date) throw new Error("to_date must be the same as or later than from_date");
   const requestFilters = { ...filters };
+  // QA's mock API filters by source date. Request the preceding day as
+  // well so an individual overnight caregiver checkout is not lost.
+  // The selected day remains the reconciliation and visibility boundary.
+  if(requireCompleteSnapshot && process.env.ENVIRONMENT==="qa" && filters.from_date)
+    requestFilters.from_date=shiftScheduleDate(filters.from_date,-1);
   for (const key of ["from_date", "to_date", "care_manager_id", "branch_id", "client_id"]) {
     if (requestFilters[key] != null && String(requestFilters[key]).trim()) url.searchParams.set(key, String(requestFilters[key]).trim());
   }
@@ -438,9 +443,15 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
       const fromDate = filters.from_date ? String(filters.from_date) : null;
       const toDate = filters.to_date ? String(filters.to_date) : null;
       // Keep only shifts that include the requested day, even when check-in starts earlier or checkout ends later.
-      const scoped = records.filter(({ scheduleDate, scheduleEndDate }) => scheduleDate && scheduleEndDate
-        && (!fromDate || scheduleEndDate >= fromDate)
-        && (!toDate || scheduleDate <= toDate));
+      const scoped = records.filter(item => {
+        const {scheduleDate,scheduleEndDate}=item;
+        if(!scheduleDate || !scheduleEndDate || (toDate && scheduleDate>toDate)) return false;
+        if(!fromDate || scheduleEndDate>=fromDate) return true;
+        return item.caregivers.some(c=>{
+          const timing=resolveCaregiverTiming(item,c);
+          return [timing.scheduledStartAt,timing.scheduledEndAt].some(at=>at && localDateInTimeZone(new Date(at))>=fromDate);
+        });
+      });
       return requireCompleteSnapshot ? {records:scoped,scope} : scoped;
     } finally { clearTimeout(timeout); }
   });

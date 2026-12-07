@@ -529,8 +529,10 @@ class PostgresRepository {
           `UPDATE athulya_schedules SET source_present=FALSE,updated_at=NOW()
            WHERE organization_id=$1 AND source_present AND NOT(id=ANY($2::uuid[]))
              AND (schedule_date BETWEEN $3::date AND $4::date
-               OR (schedule_date >= $5::date AND schedule_date < $3::date AND end_time LIKE '____-__-__T%'
-                 AND (end_time::timestamptz AT TIME ZONE $6)::date >= $3::date))
+               OR (schedule_date >= $5::date AND schedule_date < $3::date AND (
+                 CASE WHEN end_time LIKE '____-__-__T%' THEN (end_time::timestamptz AT TIME ZONE $6)::date >= $3::date ELSE FALSE END
+                 OR EXISTS(SELECT 1 FROM athulya_schedule_caregivers c WHERE c.schedule_id=athulya_schedules.id AND
+                   (COALESCE(c.effective_end_at,c.effective_start_at) AT TIME ZONE $6)::date >= $3::date))))
            RETURNING athulya_schedule_id,athulya_schedule_pk,schedule_date::text AS duty_date`,
           [organizationId,seen,snapshot.fromDate,snapshot.toDate,snapshot.coverageFrom||snapshot.fromDate,process.env.APP_TIMEZONE||"Asia/Kolkata"]);
         for(const duty of absent.rows)
@@ -572,7 +574,8 @@ class PostgresRepository {
           CASE WHEN s.end_time LIKE '____-__-__T%'
             THEN (s.end_time::timestamptz AT TIME ZONE $6)::date
             ELSE s.schedule_date
-          END >= $2::date)
+          END >= $2::date OR EXISTS(SELECT 1 FROM athulya_schedule_caregivers ac WHERE ac.schedule_id=s.id
+            AND (COALESCE(ac.effective_end_at,ac.effective_start_at) AT TIME ZONE $6)::date >= $2::date))
         AND ($3::date IS NULL OR s.schedule_date <= $3::date)
         AND ($5::text IS NULL OR s.care_manager_external_id=$5)
       GROUP BY s.id ORDER BY s.schedule_date,s.start_time,s.id LIMIT $4 OFFSET $7
@@ -882,15 +885,14 @@ class PostgresRepository {
   async stopAthulyaPendingJobs(sessionIds, client = this.pool, stage = null) {
     if (!sessionIds.length) return;
     if(process.env.NATIVE_TASKS_ENABLED==="true"){
-      await client.query(`WITH stopped AS (
-        UPDATE attendance_jobs SET status='done',completed_at=COALESCE(completed_at,NOW()),
+      const stopped=await client.query(`UPDATE attendance_jobs SET status='done',completed_at=COALESCE(completed_at,NOW()),
           dispatch_state='cancelled',dispatch_finished_at=NOW(),dispatch_owner=NULL,dispatch_lease_until=NULL,
           native_wait_provider=NULL,updated_at=NOW()
         WHERE job_type='place_call' AND payload->>'sessionId'=ANY($1::text[])
           AND ($2::text IS NULL OR payload->>'stage'=$2)
           AND (status='queued' OR (status='done' AND dispatch_state IN ('pending','legacy_unverified')))
-        RETURNING id
-      ) DELETE FROM attendance_native_task_outbox WHERE job_id IN (SELECT id FROM stopped)`,[sessionIds,stage]);
+        RETURNING id`,[sessionIds,stage]);
+      if(stopped.rowCount) await client.query("DELETE FROM attendance_native_task_outbox WHERE job_id=ANY($1::uuid[])",[stopped.rows.map(row=>row.id)]);
       return;
     }
     await client.query(

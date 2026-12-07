@@ -1,6 +1,6 @@
 import type { AttendanceRecord, AthulyaSchedule } from "../api/client";
 import { appDateKey } from "./dateTime";
-import { dutyBounds, matchingAttendance, unifiedAttendanceStatus, caregiverMatchesAttendance, type AttendanceStatus } from "./attendanceDuty";
+import { dutyBounds, matchingAttendance, unifiedAttendanceStatus, caregiverMatchesAttendance, caregiverDutyTiming, type AttendanceStatus } from "./attendanceDuty";
 
 export const dutyCategories = ["upcoming", "in_progress", "completed", "attention", "closed"] as const;
 export type DutyCategory = typeof dutyCategories[number];
@@ -31,9 +31,15 @@ export function buildAttendanceDashboard(schedules: AthulyaSchedule[], records: 
     const status = unifiedAttendanceStatus(schedule, matching, now);
     return { schedule, bounds, records: matching, status, category: dashboardDutyCategory(status) };
   });
-  const selected = duties.filter(({bounds}) => {
+  const selected = duties.filter(({schedule,bounds}) => {
     const start = appDateKey(bounds.start), end = appDateKey(bounds.end);
-    return Boolean(start && end && start <= date && end >= date);
+    return Boolean(start && end && start <= date && end >= date)
+      || schedule.caregivers.some(c=>{
+        const timing=caregiverDutyTiming(schedule,c);
+        const a=appDateKey(timing.scheduledStartAt?new Date(timing.scheduledStartAt):null);
+        const b=appDateKey(timing.scheduledEndAt?new Date(timing.scheduledEndAt):null);
+        return Boolean((a&&b&&a<=date&&b>=date)||a===date||b===date);
+      });
   });
   const trend = Array.from({length:7}, (_, index) => {
     const key = shiftDashboardDate(date, index - 6);
@@ -45,7 +51,9 @@ export function buildAttendanceDashboard(schedules: AthulyaSchedule[], records: 
     for (const caregiver of duty.schedule.caregivers) {
       const record = duty.records.filter(row => caregiverMatchesAttendance(row, caregiver)).sort((a,b) => Date.parse(b.updatedAt)-Date.parse(a.updatedAt))[0];
       for (const stage of ["checkIn","checkOut"] as const) {
-        const key = appDateKey(stage === "checkIn" ? duty.bounds.start : duty.bounds.end);
+        const timing=caregiverDutyTiming(duty.schedule,caregiver);
+        const value=stage==="checkIn"?timing.scheduledStartAt:timing.scheduledEndAt;
+        const key=appDateKey(value?new Date(value):null);
         const confirmed = record?.[stage].status === "confirmed";
         // Source closure must never count as a verified attendance stage.
         if (!confirmed && (duty.category === "closed" || record?.sessionStatus === "cancelled")) continue;
