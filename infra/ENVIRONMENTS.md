@@ -121,4 +121,4 @@ Dev frontend retirement resumes safely after partial applies: verify both Vercel
 
 ## QA sandbox
 
-Use the `testing` branch and the isolated `qa` environment described in [QA deployment](environments/qa/README.md). QA and Dev each provision their own independent Mock Athulya service; Production does not. Live Athulya is disabled in QA. Sarvam remains the real calling provider. Its outbound recipient allowlist is empty by default; scheduled live sync and recurring AWS recovery start disabled until explicitly enabled. Existing Dev and Prod workflows and credentials are not used for QA.
+Use the `testing` branch and the isolated `qa` environment described in [QA deployment](environments/qa/README.md). QA and Dev each provision their own independent Mock Athulya service; Production does not. Live Athulya is disabled in QA. Sarvam remains the real calling provider. QA does not require a phone allowlist; it uses valid recipients from mock assignments. Automatic sync and recurring AWS recovery start disabled until explicitly enabled. Existing Dev and Prod workflows and credentials are not used for QA.

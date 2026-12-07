@@ -93,16 +93,6 @@ variable "dev_call_recipient_mode" {
   }
 }
 
-# QA never permits arbitrary live recipients. An empty allowlist blocks all calls.
-variable "qa_call_allowed_phones" {
-  type        = list(string)
-  default     = []
-  description = "Consenting QA test recipients only, in Indian E.164 format. Empty blocks every outbound call."
-  validation {
-    condition     = alltrue([for phone in var.qa_call_allowed_phones : can(regex("^\\+91[6-9][0-9]{9}$", phone))])
-    error_message = "QA call recipients must be valid Indian E.164 mobile numbers."
-  }
-}
 
 variable "qa_enable_auto_sync" {
   type        = bool
@@ -1198,17 +1188,17 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.environment
       }
       dynamic "env" {
-        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
+        for_each = var.environment == "dev" ? [1] : []
         content {
           name  = "DEV_CALL_ALLOWED_PHONES"
-          value = var.environment == "qa" ? join(",", var.qa_call_allowed_phones) : "+916384670687,+919999900001"
+          value = "+916384670687,+919999900001"
         }
       }
       dynamic "env" {
-        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
+        for_each = var.environment == "dev" ? [1] : []
         content {
           name  = "DEV_CALL_RECIPIENT_MODE"
-          value = var.environment == "qa" ? "allowlist" : var.dev_call_recipient_mode
+          value = var.dev_call_recipient_mode
         }
       }
       env {
@@ -1416,17 +1406,17 @@ resource "google_cloud_run_v2_service" "worker" {
         value = var.environment
       }
       dynamic "env" {
-        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
+        for_each = var.environment == "dev" ? [1] : []
         content {
           name  = "DEV_CALL_ALLOWED_PHONES"
-          value = var.environment == "qa" ? join(",", var.qa_call_allowed_phones) : "+916384670687,+919999900001"
+          value = "+916384670687,+919999900001"
         }
       }
       dynamic "env" {
-        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
+        for_each = var.environment == "dev" ? [1] : []
         content {
           name  = "DEV_CALL_RECIPIENT_MODE"
-          value = var.environment == "qa" ? "allowlist" : var.dev_call_recipient_mode
+          value = var.dev_call_recipient_mode
         }
       }
       env {

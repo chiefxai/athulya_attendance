@@ -4,8 +4,8 @@ QA is a third Terraform environment, not an alias for Dev or Production. Use a d
 
 ## Safety defaults
 
-- Independent QA mock Athulya service with its own database state and secret. No mock Sarvam provider. Live Athulya is blocked in QA; select Mock Athulya in Settings. Real Sarvam dialing remains restricted by the QA recipient allowlist.
-- Empty QA phone allowlist blocks all outbound recipients at the application layer, even if live mode is requested. Add only consenting QA test numbers after validation.
+- Independent QA mock Athulya service with its own database state and secret. No mock Sarvam provider. Live Athulya is blocked in QA; select Mock Athulya in Settings. Real Sarvam uses valid mobile numbers from the mock attendance assignments.
+- No separate QA phone allowlist. Use only consenting recipients in mock caregiver and care-manager fixtures. Calls are real and may incur provider charges.
 - Twice-daily sync and AWS recovery start disabled. Manual import worker remains available for a test-only integration.
 - QA API and worker each have one revision-level maximum instance. Worker HTTP concurrency is four; request-based billing is enabled.
 - Use synthetic schedules only. Do not configure a real Athulya endpoint/key or reuse a live Sarvam workspace.

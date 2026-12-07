@@ -82,10 +82,12 @@ function validateReportedTime(value, now = new Date()) {
 
 function isAllowedDevCallRecipient(phoneNumber, environment = process.env) {
   const deployment = String(environment.ENVIRONMENT || "").toLowerCase();
-  if (!["dev", "qa"].includes(deployment)) return true;
+  // QA uses actual Sarvam calls to valid numbers configured in mock Athulya.
+  if (deployment === "qa") return Boolean(normalizeIndianMobile(phoneNumber));
+  if (deployment !== "dev") return true;
   // Live mode is an explicit infrastructure opt-in; retain the allowlist as
   // the default if the deployment setting is missing or unrecognized.
-  if (deployment === "dev" && environment.DEV_CALL_RECIPIENT_MODE === "live") return Boolean(normalizeIndianMobile(phoneNumber));
+  if (environment.DEV_CALL_RECIPIENT_MODE === "live") return Boolean(normalizeIndianMobile(phoneNumber));
   const allowlist = String(environment.DEV_CALL_ALLOWED_PHONES || "")
     .split(",")
     .map((value) => normalizeIndianMobile(value))
