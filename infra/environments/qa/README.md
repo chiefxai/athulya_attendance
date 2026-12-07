@@ -1,51 +1,56 @@
-# QA deployment from the testing branch
+# Isolated GCP-native QA deployment (testing)
 
-QA is a third Terraform environment, not an alias for Dev or Production. Use a dedicated GCP project, AWS account or independently approved QA account, GCS/S3 state buckets, secrets, database, recordings and Sarvam test credentials. Never use the client's Dev database, gateway, credentials, frontend domains or state files.
+Use a new GCP project, dedicated versioned private GCS state bucket, independent QA Secret Manager credentials, PostgreSQL, recordings and real Sarvam test workspace/agent. Never use the client's existing Dev/Prod project, state, database, Sarvam workspace, gateway or frontend domain.
 
-## Safety defaults
+## Credentials only
 
-- Independent QA mock Athulya service with its own database state and secret. No mock Sarvam provider. Live Athulya is blocked in QA; select Mock Athulya in Settings. Real Sarvam uses valid mobile numbers from the mock attendance assignments.
-- No separate QA phone allowlist. Use only consenting recipients in mock caregiver and care-manager fixtures. Calls are real and may incur provider charges.
-- Twice-daily sync and AWS recovery start disabled. Manual import worker remains available for a test-only integration.
-- QA API and worker each have one revision-level maximum instance. Worker HTTP concurrency is four; request-based billing is enabled.
-- Use synthetic schedules only. Do not configure a real Athulya endpoint/key or reuse a live Sarvam workspace.
+Create the GitHub environment qa, restricted to testing and with required reviewers. Configure these environment variables:
 
-## Bootstrap and deploy
+- GCP_QA_PROJECT_ID (a dedicated QA project, not Dev/Prod)
+- GCP_QA_REGION (asia-south1)
+- GCP_QA_WIF_PROVIDER (full projects/.../locations/global/workloadIdentityPools/.../providers/... name)
+- GCP_QA_DEPLOYER_SERVICE_ACCOUNT (QA deployer email)
+- GCP_QA_TF_STATE_BUCKET (private versioned bucket containing attendance-qa)
 
-1. Check out `testing`. The branch runs validation CI without cloud credentials. Fix any failures first.
-2. Create dedicated QA cloud project/account credentials and private state buckets with versioning. Create QA secret IDs and values using the examples in this directory. Initialize registry and build/push immutable API and worker images using the existing Docker build process. Do not commit the filled-in inputs.
-3. Copy the four .example files in this directory to names without .example and fill placeholders. Keep `aws_schedule_manager_url` empty on initial GCP bootstrap.
-4. Use a fresh checkout/work directory; verify authenticated GCP project and AWS account before each plan. Never reconfigure an existing Dev/Prod Terraform checkout.
-5. Plan GCP, verify all changed names and identities belong exclusively to QA, then apply only the reviewed saved plan:
+Configure the environment secret GCP_QA_TFVARS_JSON as JSON matching gcp.tfvars.example, with secret IDs only. Use GCP Workload Identity Federation restricted to this repository, the qa environment and testing ref. Do not create long-lived service-account keys. A QA project administrator must enable billing, required APIs, and the build service account's required Cloud Build/logging permissions. Grant the deployer scoped permissions to manage the resources declared by infra/gcp and QA state; verify the actual Cloud Functions build identity (the template grants source and image permissions to the project's default Compute service account).
+
+Create independent secrets with enabled versions before planning: attendance-qa-postgres-password, attendance-qa-redis-password (retained by the existing VM bootstrap), attendance-qa-database-url, attendance-qa-api-admin-token, attendance-qa-athulya-encryption-key (32 random bytes encoded as 64 hex characters), attendance-qa-sarvam-api-key, attendance-qa-sarvam-context-token, attendance-qa-call-task-secret. Use the same call-task secret ID in both runtime maps. DB URL must use attendance_qa, the matching URL-encoded bootstrap password, 10.42.0.10:5432, and attendance_calls_qa. Use a separate authorized real Sarvam workspace and agent. Terraform generates the independent mock Athulya key. No AWS credentials or AWS Terraform state are required.
+
+## Deployment
+
+The manual QA workflow is restricted to testing and the protected qa environment. Run registry first (targeted registry bootstrap), plan (review the resource actions), then apply after explicit approval. Plan builds/pushes the commit-tagged image if it is missing; it does not apply infrastructure. Apply creates a fresh guarded plan, applies it, executes the migration job, sets the Sarvam gateway origin using the Terraform output, and verifies API Gateway health. Only enable schedulers after controlled tests. The activation options default to false on every run.
+
+GitHub can require a new workflow file to exist on the default branch before it supports workflow_dispatch. Do not merge testing to main to bypass this requirement. If unavailable, use the reviewed local Terraform route below from a fresh checkout of testing. The QA state prefix is always attendance/qa/gcp. Never reuse a Dev/Prod initialized directory.
 
 ```sh
+# Copy gcp.backend.hcl.example and gcp.tfvars.example to ignored local files
+# and fill in the QA-only values. Start with both scheduler flags false.
 terraform -chdir=infra/gcp init -reconfigure -backend-config=../environments/qa/gcp.backend.hcl
+terraform -chdir=infra/gcp plan -var-file=../environments/qa/gcp.tfvars -target=google_artifact_registry_repository.images -out=qa-registry.tfplan
+# Review and apply only in QA, then build/push immutable backend image.
+terraform -chdir=infra/gcp apply qa-registry.tfplan
+# Set api_image and worker_image to that immutable image.
 terraform -chdir=infra/gcp plan -var-file=../environments/qa/gcp.tfvars -out=qa-gcp.tfplan
 terraform -chdir=infra/gcp show qa-gcp.tfplan
-# After review: terraform -chdir=infra/gcp apply qa-gcp.tfplan
+# Review project, identities, names and every deletion; then apply only the reviewed plan.
+terraform -chdir=infra/gcp apply qa-gcp.tfplan
+# Explicitly select the QA project/region and run the migration job.
+# Set sarvam_gateway_origin to https:// plus api_gateway_url output.
+# Plan, review and apply again before any real call test.
 ```
 
-Execute the QA migration job in the explicitly selected QA project and region; verify the database contains synthetic data only. Set `api_gateway_url` in AWS inputs to the QA gateway origin.
+The legacy AWS example files in this folder are not used for native QA. Never run Terraform in infra/aws for QA.
 
-```sh
-terraform -chdir=infra/aws init -reconfigure -backend-config=../environments/qa/aws.backend.hcl
-terraform -chdir=infra/aws plan -var-file=../environments/qa/aws.tfvars -out=qa-aws.tfplan
-terraform -chdir=infra/aws show qa-aws.tfplan
-# After review: terraform -chdir=infra/aws apply qa-aws.tfplan
-```
+## Activation and validation
 
-Set `aws_schedule_manager_url` and `sarvam_gateway_origin` in QA GCP inputs from the QA outputs; review/apply a fresh QA plan. Keep auto-sync/recovery disabled until credentials and call safety have been checked. Enable them explicitly for controlled recovery/load tests.
+Live Athulya is blocked. Select Mock Athulya; QA has no seeded phone fixtures. Create synthetic assignments with consenting phone recipients only. Sarvam is real and may incur charges. There is no separate phone allowlist; ordinary phone validation remains. Configure Sarvam callback/context URLs with the verified QA gateway and no production credentials.
 
-## Frontend and GitHub
+- Test manual import, scheduled delivery, duplicate/retried tasks, four active calls plus six waiting, and immediate slot-release dispatch.
+- Test authenticated callbacks, delayed/duplicate callbacks, and missing callback verification. Unconfirmed provider completion must retain its slot; investigate unresolved calls manually.
+- Verify source mode is preserved for attendance submission, database state, recordings, and private OIDC task delivery.
+- Enable qa_enable_native_maintenance for 15-minute reconciliation and daily retention. Enable qa_enable_auto_sync separately for twice-daily import.
+- Compare matched workloads and billing; the VM, disks, snapshots and NAT remain always-on charges.
 
-Create a separate Vercel project with the QA API Gateway URL using the existing frontend build/proxy configuration. Do not reassign the Dev or Production domains. A QA-only hostname is optional. The GitHub `qa` deployment environment must be created by a repository administrator and restricted to branch `testing`; do not copy existing Dev/Prod secrets. This commit does not automatically apply infrastructure or deploy a frontend.
+For frontend, configure a separate Vercel QA project using the existing frontend build/proxy configuration with only the QA gateway URL. Never reassign Dev/Prod domains. Frontend deployment is separate from the QA backend workflow.
 
-## Validation
-
-Test authenticated API requests, single-instance concurrency, scheduled jobs, idempotency, provider-capacity deferrals, webhook processing and billable instance time with synthetic data. Compare the same workload before and after the billing changes. Only after passing review should changes be promoted to Dev/Prod.
-
-## Worker call ownership and frontend polling
-
-QA always sets `CALL_TASK_EXECUTION_OWNER=worker`. Cloud Tasks delivers directly to the private QA Worker with OIDC and the shared task secret. The worker uses the existing persisted dispatch lease and global provider capacity guard. The API task route returns 503 without placing calls; frontend requests and durable job submission remain on the API. Dev and Prod retain the legacy execution owner until `call_dispatch_to_worker=true` is explicitly applied after pausing dispatch, stopping the publisher, reconciling all old API-targeted tasks and durable dispatch intents, and verifying the new worker route. Never purge tasks indiscriminately; inspect ambiguous provider attempts and preserve job IDs. The AWS bridge still wakes the worker via API Gateway; this change does not bypass it. Compare 429 counts and billable time with matched workloads; moving placement alone does not eliminate provider-capacity deferrals.
-
-Clock calibration now refreshes every five minutes, live attendance lists every 30–60 seconds, and older attendance/scheduled-call views stop periodic polling (refresh on focus). Yesterday remains live to protect overnight duties. Active manual sync and live call queue polling remain fast. Verify freshness and user actions before promotion.
+Dev/Prod retain their existing scheduling path. No promotion or live cutover is authorized by these changes.

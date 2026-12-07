@@ -118,3 +118,63 @@ test("import-only worker claims only due sync jobs, not calls or maintenance", {
   assert.equal((await pool.query("SELECT lease_owner FROM attendance_jobs WHERE id=$1",[call.id])).rows[0].lease_owner,"expired");
   await assert.rejects(queue.claim("invalid",{jobTypes:[]}));
 });
+
+test("native jobs park six of ten due calls and wake one per confirmed slot release", {skip: !url}, async (t) => {
+  assert.equal(new URL(url).pathname, "/attendance_dispatch_test");
+  const pool = new Pool({connectionString:url,max:8});
+  t.after(()=>pool.end());
+  const repository = new PostgresRepository(pool);
+  const queue = new PostgresJobQueue(pool);
+  queue.nativePublisher = {flush:async()=>({})};
+  const providerKey = "native-test-"+randomUUID();
+  const org = "native-test";
+  const active = [];
+  const parked = [];
+  for (let n=0;n<10;n++) {
+    const session=await repository.createAttendanceSession({
+      organizationId:org,assignmentId:randomUUID(),callProvider:"sarvam",language:"en",
+      employee:{name:"Synthetic",phoneNumber:"+916000000001"},patient:{name:"Synthetic"},
+      fromNumber:"+918000000001",scheduledStartAt:new Date(Date.now()-60_000),scheduledEndAt:new Date(Date.now()+60_000),
+    });
+    const attempt=await repository.createCallAttempt({organizationId:org,sessionId:session.id,stage:"check_in",attemptNumber:1,scheduledAt:new Date()});
+    const job=await queue.enqueue("place_call",{sessionId:session.id,stage:"check_in",attemptNumber:1},{idempotencyKey:randomUUID()});
+    const {generation}=(await pool.query("SELECT generation FROM attendance_native_task_outbox WHERE job_id=$1",[job.id])).rows[0];
+    const worker="native-"+n;
+    const owner="dispatch-"+n;
+    assert.equal((await queue.claim(worker,{jobId:job.id,generation})).id,job.id);
+    assert.equal(await queue.beginCallDispatch(job.id,worker),"dispatch");
+    assert.equal((await queue.claimCallDispatch(job.id,owner)).state,"claimed");
+    const slot=await repository.reserveOutboundCallSlot({callAttemptId:attempt.id,organizationId:org,maxConcurrentCalls:4,maxConcurrentDispatches:10,maxCallsPerSecond:0,providerKey});
+    if (slot===false) {
+      assert.equal(await queue.deferNativeCall(job,worker,owner,{waitForCapacity:true,maxConcurrentCalls:4,providerKey}),true);
+      parked.push({job,attempt,generation});
+      assert.equal(await queue.claim("stale",{jobId:job.id,generation}),null);
+    } else {
+      assert.ok(slot===true||slot.reserved);
+      active.push(attempt);
+      await queue.finishCallDispatch(job.id,owner,true);
+      await queue.complete(job.id,worker);
+    }
+  }
+  assert.equal(active.length,4);
+  assert.equal(parked.length,6);
+  const parkedCount=async()=>Number((await pool.query("SELECT COUNT(*) FROM attendance_jobs WHERE native_wait_provider=$1",[providerKey])).rows[0].count);
+  assert.equal(await parkedCount(),6);
+  for (const attempt of active) {
+    const before=await parkedCount();
+    await queue.transaction(client=>repository.releaseOutboundCallSlot(attempt.id,client));
+    assert.equal(await parkedCount(),before-1);
+    await queue.transaction(client=>repository.releaseOutboundCallSlot(attempt.id,client));
+    assert.equal(await parkedCount(),before-1);
+  }
+  assert.equal(await parkedCount(),2);
+  assert.equal(await queue.reconcileNativeCapacity(4,providerKey),2);
+  assert.equal(await parkedCount(),0);
+  for(const {job,generation} of parked) {
+    const row=(await pool.query("SELECT generation FROM attendance_native_task_outbox WHERE job_id=$1",[job.id])).rows[0];
+    assert.ok(row);
+    assert.notEqual(row.generation,generation);
+    assert.equal(await queue.claim("stale",{jobId:job.id,generation}),null);
+    assert.equal((await queue.claim("fresh",{jobId:job.id,generation:row.generation})).id,job.id);
+  }
+});

@@ -345,7 +345,7 @@ data "google_project" "current" {
 # Artifact Registry, and logging roles by a project administrator. The deployment
 # identity intentionally cannot change project-level IAM policy.
 resource "google_storage_bucket_iam_member" "function_build_source_reader" {
-  bucket = "gcf-v2-sources-${data.google_project.current.number}-${var.region}"
+  bucket = local.native_tasks_enabled ? google_storage_bucket.function_source.name : "gcf-v2-sources-${data.google_project.current.number}-${var.region}"
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
 }
