@@ -88,7 +88,10 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("-target=google_cloudfunctions2_function.sarvam_webhook", backend)
         self.assertIn("-target=google_cloudfunctions2_function.athulya_schedule_sync", backend)
         self.assertIn("attendance-dev-athulya-schedule-sync", backend)
-        self.assertIn("buildConfig.source.storageSource.object", backend)
+        self.assertIn("serviceConfig.environmentVariables.BACKEND_SOURCE_SHA256", backend)
+        self.assertIn("serviceConfig.allTrafficOnLatestRevision == true", backend)
+        infra = (ROOT / "infra/gcp/main.tf").read_text()
+        self.assertEqual(infra.count("BACKEND_SOURCE_SHA256"), 2)
         self.assertLess(backend.index("Plan and apply only backend services"), backend.index("Verify both backend functions use the released source"))
 
     def test_targeted_dev_backend_migrates_addresses_without_frontend_changes(self):

@@ -124,10 +124,10 @@ jobs:
       - name: Verify both backend functions use the released source
         run: |
           set -euo pipefail
-          expected="functions/sarvam-webhook-$(sha256sum infra/gcp/.terraform/sarvam-webhook-source.zip | cut -d ' ' -f 1).zip"
+          expected="$(sha256sum infra/gcp/.terraform/sarvam-webhook-source.zip | cut -d ' ' -f 1)"
           for function in attendance-dev-sarvam-webhook attendance-dev-athulya-schedule-sync; do
             gcloud functions describe "$function" --gen2 --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format=json \
-              | jq -e --arg expected "$expected" '.state == "ACTIVE" and .buildConfig.source.storageSource.object == $expected' >/dev/null
+              | jq -e --arg expected "$expected" '.state == "ACTIVE" and .serviceConfig.allTrafficOnLatestRevision == true and .serviceConfig.environmentVariables.BACKEND_SOURCE_SHA256 == $expected' >/dev/null
             echo "$function uses the released backend source"
           done
       - name: Run database migrations

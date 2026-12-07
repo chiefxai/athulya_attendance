@@ -828,11 +828,12 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
     }
     direct_vpc_egress = "VPC_EGRESS_PRIVATE_RANGES_ONLY"
     environment_variables = {
-      FUNCTION_DB_POOL_MAX = "1"
-      NODE_ENV             = "production"
-      ENVIRONMENT          = var.environment
-      APP_ENV              = var.environment == "dev" ? "development" : "production"
-      DATA_RETENTION_DAYS  = tostring(var.data_retention_days)
+      FUNCTION_DB_POOL_MAX  = "1"
+      NODE_ENV              = "production"
+      ENVIRONMENT           = var.environment
+      APP_ENV               = var.environment == "dev" ? "development" : "production"
+      DATA_RETENTION_DAYS   = tostring(var.data_retention_days)
+      BACKEND_SOURCE_SHA256 = data.archive_file.sarvam_webhook.output_sha256
     }
     secret_environment_variables {
       key        = "DATABASE_URL"
@@ -888,11 +889,13 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     min_instance_count               = 0
     max_instance_request_concurrency = 1
     ingress_settings                 = "ALLOW_ALL"
+    all_traffic_on_latest_revision   = true
     environment_variables = {
-      NODE_ENV     = "production"
-      ENVIRONMENT  = var.environment
-      APP_ENV      = var.environment == "dev" ? "development" : "production"
-      APP_TIMEZONE = "Asia/Kolkata"
+      NODE_ENV              = "production"
+      ENVIRONMENT           = var.environment
+      APP_ENV               = var.environment == "dev" ? "development" : "production"
+      APP_TIMEZONE          = "Asia/Kolkata"
+      BACKEND_SOURCE_SHA256 = data.archive_file.sarvam_webhook.output_sha256
     }
     dynamic "secret_environment_variables" {
       for_each = {
