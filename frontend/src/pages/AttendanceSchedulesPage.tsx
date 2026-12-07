@@ -258,7 +258,10 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
     {records.map((record) => {
       const stageStatus = record[stage];
       const recordScheduledTime = stage === "checkIn" ? record.scheduledStartAt : record.scheduledEndAt;
-      const stageScheduledTime = compact && scheduledTime ? scheduledTime : recordScheduledTime || scheduledTime;
+      const stageScheduledTime = (compact || caregivers.length===1) && scheduledTime ? scheduledTime : recordScheduledTime || scheduledTime;
+      const currentDue=scheduledInstant(scheduleDate,scheduledTime);
+      const storedDue=scheduledInstant(scheduleDate,recordScheduledTime);
+      const timingChanged=Boolean((compact || caregivers.length===1) && currentDue && storedDue && currentDue.getTime()!==storedDue.getTime());
       const recordDueAt = scheduledInstant(scheduleDate, recordScheduledTime || stageScheduledTime);
       const recordOverdue = Boolean(recordDueAt && recordDueAt.getTime() <= now);
       const attemptCount = stage === "checkIn" ? record.checkInAttemptCount : record.checkOutAttemptCount;
@@ -278,6 +281,7 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
       else if (retryScheduled && reason === "not_answered") displayStatus = "not answered";
       else if (retryScheduled) displayStatus = "retry scheduled";
       else if (stageStatus.status === "review") displayStatus = "needs review";
+      if(timingChanged) displayStatus="needs review";
       const displayTime = stageScheduledTime;
       const actualLabel = stageStatus.status === "confirmed" ? actualAttendanceLabel(recordDueAt, stageStatus.reportedAt) : null;
       const stageHint = !closed || ["unresolved","review","not_answered","missed"].includes(stageStatus.status) ? localStageHint([record], stage, scheduleDate, retryLimit) : null;
@@ -292,11 +296,12 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
             {displayTime ? scheduleClock(displayTime) : emptyLabel}
           </Typography>
           {displayDayHint && <Typography variant="caption" color="text.secondary">{displayDayHint}</Typography>}
-          {!closed && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
+          {!timingChanged && !closed && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
             ? <StatusChip compact {...attendanceStageReviewChip(stageStatus.status, reason)} onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
             : <StatusChip compact status={displayStatus} />}
         </Stack>
-        {actualLabel && <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>Actual · {actualLabel}</Typography>}
+        {timingChanged && <Typography variant="caption" color="warning.dark" sx={{fontSize:11}}>Timing changed · previous {dateTimeLabel(recordScheduledTime)}{stageStatus.status==="confirmed"?" (confirmed)":""}. Review current duty.</Typography>}
+        {actualLabel && <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>{timingChanged?"Historical actual":"Actual"} · {actualLabel}</Typography>}
         {wasNotPlaced && <Typography variant="caption" color="error.main" sx={{ fontSize: 11, lineHeight: 1.2 }}>No call attempt is recorded for this overdue stage. Check schedule dispatch and worker logs.</Typography>}
         {hint && <Typography variant="caption" color={hint.startsWith("Retry") ? "error.main" : hint.startsWith("Care manager") ? "warning.dark" : hint.includes("follow-up") ? "error.main" : "text.secondary"} sx={{ fontSize: 11, lineHeight: 1.2 }}>{hint}</Typography>}
       </Stack>;
@@ -847,7 +852,16 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       return <Grid key={stage} size={{ xs: 12, sm: 6 }}>
                         <Stack spacing={1} sx={{ p: 1.5, height: "100%", border: "1px solid", borderColor: "divider", borderRadius: 1.5, boxSizing: "border-box" }}>
                           <Stack direction="row" alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap><Typography fontWeight={750}>{isCheckIn ? "Check-in" : "Check-out"}</Typography><StatusChip compact status={state.status === "confirmed" ? (isCheckIn ? "Checked In" : "Checked Out") : closed ? closedAttendanceStageStatus(state.status,isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount,record.stageReasons[stage]) : unreachable ? "unreachable" : state.status} /></Stack>
-                          <Detail label="Scheduled attendance" value={(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt) ? dateTimeLabel(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt) : "Time not assigned"} />
+                          <Detail label="Recorded session timing" value={(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt) ? dateTimeLabel(isCheckIn ? record.scheduledStartAt : record.scheduledEndAt) : "Time not assigned"} />
+                          {(() => {
+                            const caregiver=selectedSchedule.caregivers.find(c=>caregiverMatchesAttendance(record,c));
+                            if(!caregiver)return null;
+                            const timing=caregiverDutyTiming(selectedSchedule,caregiver);
+                            const current=isCheckIn?timing.scheduledStartAt:timing.scheduledEndAt;
+                            const previous=isCheckIn?record.scheduledStartAt:record.scheduledEndAt;
+                            return current && previous && Date.parse(current)!==Date.parse(previous)
+                              ? <Alert severity="warning">Historical attendance only. Current source timing: {dateTimeLabel(current)}. Requires review.</Alert>:null;
+                          })()}
                           <Detail label="Actual attendance" value={state.reportedAt ? dateTimeLabel(state.reportedAt) : null} />
                           <Typography variant="caption" color="text.secondary">Call attempts: {isCheckIn ? record.checkInAttemptCount : record.checkOutAttemptCount}</Typography>
                           {unreachable && <Typography variant="caption" color="error.main">Care manager retry limit reached</Typography>}

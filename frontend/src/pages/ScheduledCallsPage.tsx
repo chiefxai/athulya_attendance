@@ -6,7 +6,7 @@ import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, DialogActions, DialogContent, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
-import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, retryUnqueuedAthulyaCall, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
+import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, retryClosedDutyVerification, retryUnqueuedAthulyaCall, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
 import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 
@@ -98,10 +98,26 @@ type Row = {
   callTime: string;
   attemptNumber: number | null;
   systemItem: ScheduledAthulyaCallItem | undefined;
+  timingChanged: boolean;
 };
+
+function closedVerificationAvailable(row:Row) {
+  const item=row.systemItem;
+  const caregiver=row.schedule.caregivers.find(c=>c.id===row.caregiverId);
+  const latest=String(item?.latestAttemptStatus||"").toLowerCase().replace(/[ _-]/g,"");
+  return Boolean(item?.taskId && item.sessionStatus==="cancelled" && item.closure?.eventType==="attendance.athulya_schedule_completed"
+    && ["completed","complete"].includes(String(row.schedule.status||"").trim().toLowerCase())
+    && caregiver && !["cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())
+    && Number.isFinite(Date.parse(row.scheduledAt)) && Date.parse(row.scheduledAt)<=Date.now()
+    && (!["confirmed","completed"].includes(item.taskStatus)||row.timingChanged)
+    && ["review","scheduled","unresolved","missed","not_answered","failed","confirmed","completed"].includes(item.taskStatus)
+    && !item.queueJobStatus && !item.activeCallStatus && !["scheduled","placing","starting","calling","ringing","answered","inprogress","timeoutunknown","placementfailed"].includes(latest));
+}
 
 function canRetryCall(row: Row) {
   const item = row.systemItem;
+  if(closedVerificationAvailable(row)) return true;
+  if(row.timingChanged) return false;
   if(!["not queued","needs attention"].includes(row.queueStatus)) return false;
   const sourceStatus=String(row.schedule.status||"").trim().toLowerCase().replace(/[\s-]+/g,"_");
   const caregiver=row.schedule.caregivers.find(c=>c.id===row.caregiverId);
@@ -133,7 +149,9 @@ export function ScheduledCallsPage() {
   const [search, setSearch] = useState("");
   const notify = useToast();
   const retryMutation = useMutation({
-    mutationFn: (row: Row) => row.systemItem?.taskId
+    mutationFn: (row: Row) => closedVerificationAvailable(row) && row.systemItem?.taskId
+      ? retryClosedDutyVerification(row.systemItem.taskId,row.scheduledAt)
+      : row.systemItem?.taskId
       ? retryAttendanceTasksNow([row.systemItem.taskId])
       : retryUnqueuedAthulyaCall({scheduleId:row.schedule.id,caregiverId:row.caregiverId,stage:row.stageKey,scheduledAt:row.scheduledAt}),
     onSuccess: async (result) => {
@@ -144,7 +162,10 @@ export function ScheduledCallsPage() {
         queryClient.invalidateQueries({ queryKey: ["session-artifacts"] }),
       ]);
     },
-    onError: (error) => notify({ severity: "error", text: error instanceof Error ? error.message : "Could not queue this call for retry." }),
+    onError: async (error) => {
+      notify({ severity: "error", text: error instanceof Error ? error.message : "Could not queue this call for retry." });
+      await queryClient.invalidateQueries({queryKey:["admin-scheduled-calls"]});
+    },
   });
   const schedulesQuery = useQuery({
     queryKey: ["admin-scheduled-calls", "athulya", selectedDate],
@@ -169,7 +190,9 @@ export function ScheduledCallsPage() {
       const key = identity(schedule.athulyaScheduleId, schedule.athulyaSchedulePk, caregiverId, stageKey, dutyDate);
       if (represented.has(key)) return;
       represented.add(key);
-      const actualQueueStatus = !item && systemCallsQuery.isError ? "queue unavailable" : queueStatus(item, schedule);
+      const timingChanged=Boolean(item && Date.parse(item.scheduledAt)!==instant.getTime());
+      const actualQueueStatus = item?.activeCallStatus ? "calling" : item?.queueJobStatus==="queued" ? "queued" : item?.queueJobStatus==="running" ? "processing"
+        : timingChanged ? "needs attention" : !item && systemCallsQuery.isError ? "queue unavailable" : queueStatus(item, schedule);
       const callTime = ["call skipped", "verification stopped", "completed in Athulya", "cancelled in Athulya", "cancelled"].includes(actualQueueStatus)
         ? "No further calls"
         : actualQueueStatus === "completed" ? "—"
@@ -179,7 +202,7 @@ export function ScheduledCallsPage() {
         : "Not scheduled";
       const attemptNumber = item?.sessionStatus === "cancelled" ? item.latestAttemptNumber : item?.activeAttemptNumber || item?.queuedAttemptNumber || item?.latestAttemptNumber || null;
       result.push({ key, schedule, caregiverId, caregiverName, stage: stageKey === "check_in" ? "Check-in" : "Check-out", stageKey,
-        dutyDate, dutyTime: timeLabel(instant.toISOString()), scheduledAt:instant.toISOString(), queueStatus: actualQueueStatus, callTime, attemptNumber, systemItem: item });
+        dutyDate, dutyTime: timeLabel(instant.toISOString()), scheduledAt:instant.toISOString(), queueStatus: actualQueueStatus, callTime, attemptNumber, systemItem: item, timingChanged });
     };
     for (const schedule of schedules) {
       for (const caregiver of schedule.caregivers) {
@@ -190,12 +213,13 @@ export function ScheduledCallsPage() {
           const instant=new Date(value);
           if(!Number.isFinite(instant.getTime())) continue;
           const dutyDate = appDateKey(instant);
-          const item = systemCalls.find(call => call.assignmentId === schedule.athulyaScheduleId
-            && (!schedule.athulyaSchedulePk || call.schedulePk === schedule.athulyaSchedulePk)
-            && (!call.scheduleDate || call.scheduleDate===String(schedule.date).slice(0,10))
-            && call.caregiverId === caregiver.id && call.stage === stageKey
-            && Date.parse(call.scheduledAt) === instant.getTime());
-          if (!stageFallsOnDate(instant, selectedDate) && !item) continue;
+          const candidates=systemCalls.filter(call => call.assignmentId===schedule.athulyaScheduleId
+            && call.schedulePk===(schedule.athulyaSchedulePk||"")
+            && call.scheduleDate===String(schedule.date).slice(0,10)
+            && call.caregiverId===caregiver.id && call.stage===stageKey);
+          const exact=candidates.filter(call=>Date.parse(call.scheduledAt)===instant.getTime());
+          const item=exact.length===1?exact[0]:exact.length>1?exact.find(call=>call.sessionStatus!=="cancelled"):candidates.length===1?candidates[0]:undefined;
+          if (!stageFallsOnDate(instant, selectedDate) && (!item || Date.parse(item.scheduledAt)!==instant.getTime())) continue;
           addRow(schedule, caregiver.id, caregiver.name || caregiver.phone || "—", stageKey, instant, item);
           if (item) represented.add(identity(item.assignmentId, item.schedulePk, item.caregiverId, item.stage, dutyDate));
         }
@@ -241,10 +265,13 @@ export function ScheduledCallsPage() {
   const pageRows = filtered.slice(safePage * rowsPerPage, (safePage + 1) * rowsPerPage);
   const dateText = dateLabel(selectedDate);
   const selectDate = (value: string) => { setSelectedDate(value); setPage(0); setSelectedRowKey(null); };
-  const retryAvailable=(row:Row)=>schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !schedulesQuery.isFetching && canRetryCall(row);
+  const retryAvailable=(row:Row)=>schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !schedulesQuery.isFetching && !systemCallsQuery.isFetching && canRetryCall(row);
   const requestRetry=(row:Row)=>{
     if(retryMutation.isPending||!retryAvailable(row)) return;
-    if(window.confirm("Retry this "+row.stage.toLowerCase()+" call for "+row.caregiverName+" now?")) retryMutation.mutate(row);
+    const warning=closedVerificationAvailable(row)
+      ? "Athulya closed this duty. Verify only "+row.stage.toLowerCase()+" for "+row.caregiverName+" at "+fullDateTime(row.scheduledAt)+"? "+(row.timingChanged?"Previous attendance belongs to "+fullDateTime(row.systemItem?.scheduledAt)+". ":"")+"The result will be held for review; no attendance will be submitted automatically."
+      : "Retry this "+row.stage.toLowerCase()+" call for "+row.caregiverName+" now?";
+    if(window.confirm(warning)) retryMutation.mutate(row);
   };
   const actionMenu = (row: Row) => <Stack direction="row" alignItems="center" spacing={0.5}>
     {retryAvailable(row) && <Button size="small" variant="outlined" disabled={retryMutation.isPending} onClick={()=>requestRetry(row)}>Retry</Button>}
@@ -255,7 +282,7 @@ export function ScheduledCallsPage() {
   const patientCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk || "—"}</Typography></>;
   const caregiverCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.caregiverName}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.caregiverId ? "Staff ID · " + row.caregiverId : "—"}</Typography></>;
   const dutyCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.dutyTime}</Typography><Typography variant="caption" color="text.secondary" display="block">{dutyDateLabel(row.dutyDate)}</Typography></>;
-  const statusCell = (row: Row, showChip = true) => <>{showChip && <StatusChip status={row.queueStatus} />}{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}{row.queueStatus === "needs attention" && row.systemItem?.latestAttemptStatus ? " · " + row.systemItem.latestAttemptStatus.replaceAll(/[_-]/g, " ") : ""}</Typography> : null}</>;
+  const statusCell = (row: Row, showChip = true) => <>{showChip && <StatusChip status={row.queueStatus} />}{row.timingChanged && <Typography variant="caption" color="warning.dark" display="block">Timing changed · history {fullDateTime(row.systemItem?.scheduledAt)}</Typography>}{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}{row.queueStatus === "needs attention" && row.systemItem?.latestAttemptStatus ? " · " + row.systemItem.latestAttemptStatus.replaceAll(/[_-]/g, " ") : ""}</Typography> : null}</>;
   const nextCell = (row: Row) => row.systemItem?.queueRunAt && row.queueStatus === "queued" ? <><Typography variant="body2" fontWeight={650}>{timeLabel(row.systemItem.queueRunAt)}</Typography><Typography variant="caption" color="text.secondary" display="block">{dateLabel(appDateKey(row.systemItem.queueRunAt))}</Typography></> : <Typography variant="body2">{row.callTime}</Typography>;
   const emptyMessage = rows.length ? "No call items match these filters." : "No calls are scheduled for " + dateText + ".";
   return <Stack spacing={{xs:1,md:1.75}} sx={{height:{xs:"auto",md:"calc(100dvh - 152px)"},minHeight:{xs:0,md:320},pb:0,minWidth:0}}>
@@ -328,6 +355,7 @@ export function ScheduledCallsPage() {
             <Box>
               <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Scheduling information</Typography>
               {selectedRow.systemItem?.sessionStatus === "cancelled" && <Alert severity="info" sx={{ mb: 1.5 }}>{attendanceClosureReason(selectedRow.systemItem, selectedRow.schedule.status)}{selectedRow.systemItem.closure?.closedAt ? ` Closed at ${fullDateTime(selectedRow.systemItem.closure.closedAt)} IST.` : ""}</Alert>}
+              {selectedRow.timingChanged && <Alert severity="warning" sx={{mb:1.5}}>Previous task timing: {fullDateTime(selectedRow.systemItem?.scheduledAt)}. Current caregiver timing: {fullDateTime(selectedRow.scheduledAt)}. Historical confirmation does not verify the revised duty.</Alert>}
               <Grid container spacing={{xs:1,sm:1.5}}>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call status</Typography><Box><StatusChip status={selectedRow.queueStatus} /></Box></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Next call</Typography><Typography>{selectedRow.callTime}</Typography></Grid>
@@ -367,6 +395,7 @@ export function ScheduledCallsPage() {
                           {attempt.durationSeconds != null && <Typography variant="caption" color="text.secondary">{attempt.durationSeconds}s</Typography>}
                           {attempt.answeredAt && <Typography variant="caption" color="text.secondary">Answered {fullDateTime(attempt.answeredAt)}</Typography>}
                         </Stack>
+                        {attempt.manualVerification && <Alert severity="info">Manual verification · {fullDateTime(attempt.manualVerification.scheduledAt)}. Result held for review; no automatic attendance submission.{typeof attempt.outcome?.reviewReason==="string"?" "+attempt.outcome.reviewReason.replaceAll("_"," "):""}</Alert>}
                         {attempt.recordingAvailable
                           ? <CallRecording sessionId={selectedSessionId} attemptId={attempt.id} />
                           : <Typography variant="body2" color="text.secondary">Recording is not available for this attempt yet.</Typography>}

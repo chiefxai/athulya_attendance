@@ -68,6 +68,14 @@ async function processChiefVoiceResult({ event, repository, queue }) {
       if (reviewReason === "sarvam_result_stage_mismatch") {
         console.warn("[sarvam-webhook] attendance result stage mismatch", {callAttemptId:attempt.id,providerCallId:event.providerCallId,...stageMismatchDetails});
       }
+      if(attempt.manualVerification){
+        if(event.transcript) await repository.saveTranscript({organizationId:attempt.organizationId,sessionId:attempt.sessionId,
+          callAttemptId:attempt.id,language:event.transcriptLanguage||"",text:event.transcript},client);
+        await repository.saveCallOutcome(attempt.id,{...(event.postCallResult||{}),manualVerification:true,
+          reviewRequired:true,reviewReason:reviewReason||"manual_verification_requires_review",...stageMismatchDetails,
+          verifiedScheduledAt:attempt.manualVerification.scheduledAt},client);
+        return {duplicate:false,reviewRequired:true,reviewReason:reviewReason||"manual_verification_requires_review"};
+      }
       if (attempt.callTargetRole === "care_manager") {
         const session = await repository.getAttendanceSession(attempt.sessionId, client);
         if (event.transcript) {
@@ -188,6 +196,13 @@ async function processChiefVoiceFailure({ event, repository, queue }) {
     if (event.callAttemptId && event.callAttemptId !== attempt.id) throw Object.assign(new Error("Webhook call attempt correlation mismatch"), { status: 400, safeCode: "call_attempt_mismatch" });
     if (provider === "sarvam") await repository.clearSarvamAgentContext(attempt.id, client);
 
+    if(attempt.manualVerification){
+      await repository.saveCallOutcome(attempt.id,{manualVerification:true,reviewRequired:true,
+        reviewReason:"manual_verification_call_failed",failureCode:event.failure.code,verifiedScheduledAt:attempt.manualVerification.scheduledAt},client);
+      if(provider==="sarvam" && event.interactionId) await queue.enqueue("sync_sarvam_artifacts",{callAttemptId:attempt.id,pollCount:0},{
+        idempotencyKey:`sarvam-artifacts:${attempt.id}:0`,client,runAt:new Date(Date.now()+10_000)});
+      return {duplicate:false,reviewRequired:true,reviewReason:"manual_verification_call_failed"};
+    }
     const noAnswer = isNoAnswerFailureCode(event.failure.code)
       || (event.eventType === "call.post_call.failed" && !attempt.answeredAt);
     if (attempt.callTargetRole === "care_manager" && attempt.sessionId) {

@@ -68,6 +68,12 @@ export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRec
   const eligibleCaregivers = schedule.caregivers.filter(c => c.timing?.source !== "unassigned");
   const partiallyAssigned=eligibleCaregivers.some(c=>{const t=caregiverDutyTiming(schedule,c);return Boolean(t.scheduledStartAt)!==Boolean(t.scheduledEndAt);});
   if (records.some(record=>attendanceClosureLabel(record,schedule.status)==="attention_required")) return "attention_required";
+  if (records.some(record=>schedule.caregivers.some(c=>{
+    if(!caregiverMatchesAttendance(record,c))return false;
+    const timing=caregiverDutyTiming(schedule,c);
+    return [[record.scheduledStartAt,timing.scheduledStartAt],[record.scheduledEndAt,timing.scheduledEndAt]].some(([oldAt,newAt])=>
+      Boolean(oldAt && newAt && Date.parse(oldAt)!==Date.parse(newAt)));
+  }))) return "attention_required";
   if (schedule.caregivers.length && !eligibleCaregivers.length && !["cancelled","canceled"].includes(externalStatus)) return "time not assigned";
   if (eligibleCaregivers.length && eligibleCaregivers.length !== schedule.caregivers.length) {
     records = records.filter(record => eligibleCaregivers.some(c => caregiverMatchesAttendance(record,c)));

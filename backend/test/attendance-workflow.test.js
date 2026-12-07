@@ -360,3 +360,40 @@ test("unrelated checkout exceptions still require review", () => {
   });
   assert.deepEqual(decision, { action: "review", reason: "identity_mismatch" });
 });
+
+test("manual closed-duty check-in dials only the authorized stage with current timing",async()=>{
+  const previousProvider=process.env.CALL_PROVIDER;
+  process.env.CALL_PROVIDER="sarvam";
+  try{
+    const currentStart="2026-12-07T14:30:00.000Z",currentEnd="2026-12-08T02:30:00.000Z";
+    const manualVerification={taskId:"task",scheduledStartAt:currentStart,scheduledEndAt:currentEnd};
+    const attempt={id:"attempt",sessionId:"session",stage:"check_in",attemptNumber:2,status:"scheduled",manualVerification};
+    const writes=[], calls=[];
+    const repository={
+      getAttendanceSession:async()=>({id:"session",organizationId:"org",sessionStatus:"cancelled",checkInStatus:"review",
+        checkInTask:{id:"task"},employee:{name:"Synthetic caregiver",phoneNumber:"+916000000001"},patient:{name:"Synthetic patient"},
+        language:"ta",scheduledStartAt:"2026-12-07T02:30:00.000Z",scheduledEndAt:currentStart,activeContext:{}}),
+      getCallAttempt:async()=>attempt,createCallAttempt:async()=>{throw new Error("must reuse authorized attempt");},
+      reserveOutboundCallSlot:async()=>true,
+      markClosedDutyVerificationPlacing:async id=>{assert.equal(id,"attempt");return true;},
+      setStageStatus:async()=>{throw new Error("must not modify historical stage");},
+      setSarvamAttemptTargetPhone:async()=>true,
+      setSarvamWebhookTokenHash:async()=>{},
+      setSarvamAgentVariables:async(id,vars)=>writes.push(vars),
+      attachProviderCallId:async()=>{},
+    };
+    const queue={enqueue:async()=>{throw new Error("unexpected follow-up");}};
+    const chiefvoice={createOutboundCall:async payload=>{calls.push(payload);return {id:"provider-id"};}};
+    const handlers=createAttendanceHandlers({repository,queue,chiefvoice,backend:{}});
+    // Respect an externally configured Dev allowlist, if one is present.
+    if(!isAllowedDevCallRecipient("+916000000001")) return;
+    await handlers.place_call({sessionId:"session",taskId:"task",stage:"check_in",attemptNumber:2,manualVerificationAttemptId:"attempt"},{cloudTask:true});
+    assert.equal(calls.length,1);
+    assert.equal(writes[0].attendance_stage,"check_in");
+    assert.equal(writes[0].scheduled_check_in_at,currentStart);
+    assert.equal(writes[0].scheduled_check_out_at,currentEnd);
+    assert.equal(calls[0].stage,"check_in");
+    await handlers.process_call_result({callAttemptId:"attempt"});
+    await handlers.extract_intent({callAttemptId:"attempt"});
+  }finally{if(previousProvider===undefined)delete process.env.CALL_PROVIDER;else process.env.CALL_PROVIDER=previousProvider;}
+});

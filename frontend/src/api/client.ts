@@ -307,6 +307,18 @@ export async function retryAttendanceTasksNow(taskIds: string[]) {
   return { enqueued };
 }
 
+export async function retryClosedDutyVerification(taskId:string,scheduledAt:string) {
+  try {
+    const response=await api.post<{enqueued:Array<{taskId:string;stage:string;attemptId:string;jobId:string|null}>}>("/attendance-tasks/retry",{
+      taskIds:[taskId],confirmedTaskIds:[taskId],manualVerification:{confirmed:true,scheduledAt}
+    });
+    return response.data;
+  }catch(error){
+    const data=axios.isAxiosError(error)?error.response?.data:null;
+    throw new Error(data?.tasks?.[0]?.reason?.replaceAll("_"," ") || data?.error || (error instanceof Error?error.message:"Could not queue verification."));
+  }
+}
+
 export async function retryUnqueuedAthulyaCall(source: {scheduleId:string;caregiverId:string;stage:"check_in"|"check_out";scheduledAt:string}) {
   try {
     const response=await api.post<{enqueued:Array<{taskId:string;stage:string;attemptId:string;jobId:string|null}>}>("/attendance-tasks/retry",{source,confirmedSource:true});
@@ -390,6 +402,7 @@ export interface AssignmentStatus {
 }
 
 export interface SessionCallAttempt {
+  manualVerification?: { scheduledAt: string; historicalScheduledAt: string | null };
   id: string;
   stage: "check_in" | "check_out";
   callTargetRole: "employee" | "patient" | "care_manager";
