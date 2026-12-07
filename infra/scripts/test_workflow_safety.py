@@ -83,6 +83,14 @@ class WorkflowSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unrelated"):
             requires_frontend_cutover({"resource_changes": [frontend, {"address": "google_storage_bucket.recordings", "change": {"actions": ["delete"]}}]}, "gcp", "dev")
 
+    def test_dev_backend_release_updates_automatic_schedule_sync(self):
+        backend = (ROOT / ".github/workflows/deploy-dev-backend.yml").read_text()
+        self.assertIn("-target=google_cloudfunctions2_function.sarvam_webhook", backend)
+        self.assertIn("-target=google_cloudfunctions2_function.athulya_schedule_sync", backend)
+        self.assertIn("attendance-dev-athulya-schedule-sync", backend)
+        self.assertIn("buildConfig.source.storageSource.object", backend)
+        self.assertLess(backend.index("Plan and apply only backend services"), backend.index("Verify both backend functions use the released source"))
+
     def test_targeted_dev_backend_migrates_addresses_without_frontend_changes(self):
         backend = (ROOT / ".github/workflows/deploy-dev-backend.yml").read_text()
         self.assertLess(backend.index("verify_dev_env.sh"), backend.index("migrate_frontend_state_addresses.sh"))

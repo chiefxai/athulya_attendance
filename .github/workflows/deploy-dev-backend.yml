@@ -114,12 +114,22 @@ jobs:
             -target=google_cloud_run_v2_service.worker \
             -target=google_cloud_run_v2_job.migrate \
             -target=google_cloudfunctions2_function.sarvam_webhook \
+            -target=google_cloudfunctions2_function.athulya_schedule_sync \
             -out="$RUNNER_TEMP/backend.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/backend.tfplan" > "$RUNNER_TEMP/backend-plan.json"
           # Backend releases must never update, create or delete a legacy frontend.
           jq -e 'all(.resource_changes[]?; ((.address | test("^google_.*\\\\.frontend(_[a-z_]+)?(\\\\[0\\\\])?$")) | not) or (.change.actions == ["no-op"] or .change.actions == ["read"]))' "$RUNNER_TEMP/backend-plan.json" >/dev/null
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/backend-plan.json" --provider gcp --environment dev
           terraform -chdir=infra/gcp apply -lock-timeout=10m -input=false -auto-approve "$RUNNER_TEMP/backend.tfplan"
+      - name: Verify both backend functions use the released source
+        run: |
+          set -euo pipefail
+          expected="functions/sarvam-webhook-$(sha256sum infra/gcp/.terraform/sarvam-webhook-source.zip | cut -d ' ' -f 1).zip"
+          for function in attendance-dev-sarvam-webhook attendance-dev-athulya-schedule-sync; do
+            gcloud functions describe "$function" --gen2 --region "$GCP_REGION" --project "$GCP_PROJECT_ID" --format=json \
+              | jq -e --arg expected "$expected" '.state == "ACTIVE" and .buildConfig.source.storageSource.object == $expected' >/dev/null
+            echo "$function uses the released backend source"
+          done
       - name: Run database migrations
         run: |
           set -euo pipefail
