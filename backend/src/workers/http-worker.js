@@ -20,7 +20,7 @@ async function main() {
   app.post("/api/call-service/internal/tasks/place-call", createCloudCallTaskHttpHandler({
     queue: runtime.queue,
     placeCallHandler: runtime.handlers.place_call,
-    enabled: process.env.CALL_TASK_EXECUTION_OWNER === "worker",
+    enabled: process.env.CALL_TASK_EXECUTION_OWNER === "worker" && !runtime.queue.nativePublisher,
   }));
 
   app.post("/api/call-service/internal/tasks/run-job", createNativeTaskHttpHandler({ runtime }));
