@@ -119,7 +119,10 @@ test("source-only retry uses current snapshot and rejects outdated, closed or hi
  const due=new Date(now.getTime()-1000).toISOString();
  const end=new Date(now.getTime()+60000).toISOString();
  const raw={schedule_id:"S",schedule_pk:"P",schedule_date:day,check_in_datetime:due,check_out_datetime:end,schedule_status:"In Progress",patient_id:"p",caregiver_schedules:[{caregiver_id:"C",caregiver_phone:"916000000001",sc_start_time:due,sc_end_time:end}]};
- const pool={query:async()=>({rows:[{raw_source_data:raw}]})};
+ const pool={
+   query:async()=>({rows:[{raw_source_data:raw}]}),
+   async connect(){throw new Error("connect should not be called");},
+ };
  const repo=new PostgresRepository(pool);
  repo.getActiveStaffDirectoryRecord=async()=>({id:"C",phoneNumber:"+916000000001",language:"ta"});
  repo.getActivePatientDirectoryRecord=async()=>({id:"p",name:"Synthetic",language:"ta"});
