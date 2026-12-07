@@ -182,4 +182,20 @@ test("closed-duty verification uses the current stage timing, not the historical
   duplicate=true;assert.equal((await inspect(due)).reason,"manual_verification_multiple_sessions");duplicate=false;
   row.raw_source_data.schedule_status="Cancelled";
   assert.equal((await inspect(due)).reason,"source_not_retryable");
+  row.raw_source_data.schedule_status="Completed";
+  const setDuty=(start,end)=>{
+    row.raw_source_data.schedule_date=localDateInTimeZone(new Date(start));
+    row.raw_source_data.check_in_datetime=start;
+    row.raw_source_data.check_out_datetime=end;
+    row.raw_source_data.caregiver_schedules[0].sc_start_time=start;
+    row.raw_source_data.caregiver_schedules[0].sc_end_time=end;
+  };
+  const dayMs=86_400_000;
+  const olderStart=new Date(now-2*dayMs).toISOString(), oldEnd=new Date(now-dayMs-60_000).toISOString();
+  setDuty(olderStart,oldEnd);
+  assert.equal((await inspect(olderStart)).reason,"manual_verification_window_expired");
+  assert.equal((await repo.inspectClosedDutyVerification("org","task",olderStart,pool,"queued-attempt")).reason,"manual_verification_window_expired");
+  const recentEnd=new Date(now-dayMs+60_000).toISOString();
+  setDuty(olderStart,recentEnd);
+  assert.equal((await inspect(olderStart)).eligible,true,"recent checkout keeps an older check-in eligible");
 });

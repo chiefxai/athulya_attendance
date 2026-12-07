@@ -38,3 +38,10 @@ export function dutyStageInstants(date: string | null, startTime: string | null,
 export function stageFallsOnDate(instant: Date | null, date: string) {
   return Boolean(instant && appDateKey(instant) === date);
 }
+
+// A completed duty remains eligible for manual verification only until 24
+// hours after its own checkout. Overnight check-ins can be older than that.
+export function withinClosedDutyRetryWindow(scheduledEndAt: string | null | undefined, now = Date.now()) {
+  const end = Date.parse(scheduledEndAt || "");
+  return Number.isFinite(end) && now <= end + 86_400_000;
+}

@@ -1460,6 +1460,11 @@ class PostgresRepository {
     const currentAt=row.stage==="check_in"?timing.scheduledStartAt:timing.scheduledEndAt;
     if(!currentAt || !sameTimestamp(currentAt,scheduledAt)) return blocked("manual_verification_timing_changed");
     if(Date.parse(currentAt)>Date.now()) return blocked("task_not_due");
+    // Restrict manual re-verification of completed source duties, including
+    // the placement-time recheck. Use effective caregiver checkout, not the
+    // selected date or check-in, so overnight and multi-day duties are safe.
+    const checkoutAt=Date.parse(timing.scheduledEndAt || "");
+    if(!Number.isFinite(checkoutAt) || Date.now()>checkoutAt+86_400_000) return blocked("manual_verification_window_expired");
     const historicalTimingChanged=!sameTimestamp(row.scheduled_at,currentAt);
     if(["confirmed","completed"].includes(row.task_status) && !historicalTimingChanged) return blocked("attendance_already_confirmed");
     if(!["review","scheduled","unresolved","missed","not_answered","failed","confirmed","completed"].includes(row.task_status)) return blocked("task_not_retryable");
