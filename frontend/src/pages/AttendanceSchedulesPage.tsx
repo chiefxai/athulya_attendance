@@ -105,10 +105,14 @@ function matchesDutyFilter(status: AttendanceStatus, filter: DutyFilter) {
 }
 function matchesStageFilter(schedule: AthulyaSchedule, filter: StageFilter, date: string) {
   if (filter === "all") return true;
-  const { start, end } = dutyBounds(schedule);
-  if (filter === "check_in") return !!start && todayInIndia(start) === date;
-  if (filter === "check_out") return !!end && todayInIndia(end) === date;
-  return !!start && !!end && todayInIndia(start) !== todayInIndia(end);
+  return schedule.caregivers.some(c => {
+    const timing=caregiverDutyTiming(schedule,c);
+    const start=timing.scheduledStartAt ? new Date(timing.scheduledStartAt) : null;
+    const end=timing.scheduledEndAt ? new Date(timing.scheduledEndAt) : null;
+    if (filter === "check_in") return !!start && todayInIndia(start) === date;
+    if (filter === "check_out") return !!end && todayInIndia(end) === date;
+    return !!start && !!end && todayInIndia(start) !== todayInIndia(end);
+  });
 }
 async function fetchDailyAttendance(date: string, search?: string) {
   const rows: AttendanceRecord[] = [];
@@ -251,8 +255,8 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
     {records.map((record) => {
       const stageStatus = record[stage];
       const recordScheduledTime = stage === "checkIn" ? record.scheduledStartAt : record.scheduledEndAt;
-      const stageScheduledTime = recordScheduledTime || scheduledTime;
-      const recordDueAt = scheduledInstant(scheduleDate, stageScheduledTime);
+      const stageScheduledTime = compact && scheduledTime ? scheduledTime : recordScheduledTime || scheduledTime;
+      const recordDueAt = scheduledInstant(scheduleDate, recordScheduledTime || stageScheduledTime);
       const recordOverdue = Boolean(recordDueAt && recordDueAt.getTime() <= now);
       const attemptCount = stage === "checkIn" ? record.checkInAttemptCount : record.checkOutAttemptCount;
       const reason = stage === "checkIn" ? record.stageReasons.checkIn : record.stageReasons.checkOut;
@@ -466,7 +470,12 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     }
     return descending ? -comparison : comparison;
   });
-  const visibleGroups = buildAttendanceGroups(sortedSchedules);
+  const visibleGroups = buildAttendanceGroups(sortedSchedules.map(duty => {
+    if (timingFilter==="all" && dutyFilter!=="time_not_assigned") return duty;
+    return {...duty,caregiverRows:duty.caregiverRows.filter(row => row.caregiver
+      && (timingFilter==="all" || caregiverDutyTiming(duty.schedule,row.caregiver).source===timingFilter)
+      && (dutyFilter!=="time_not_assigned" || caregiverDutyTiming(duty.schedule,row.caregiver).source==="unassigned"))};
+  }).filter(duty=>duty.caregiverRows.length));
   useEffect(() => setPage(0), [selectedDate, sortBy, search, branch, manager, stageFilter, dutyFilter, caregiverFilter,timingFilter]);
   useEffect(() => setPage(current => Math.min(current, Math.max(0, Math.ceil(visibleGroups.length / rowsPerPage) - 1))), [visibleGroups.length, rowsPerPage]);
   const safePage = Math.min(page, Math.max(0, Math.ceil(visibleGroups.length / rowsPerPage) - 1));
@@ -804,6 +813,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                      <Detail label="Effective check-in" value={caregiverDutyTiming(selectedSchedule,caregiver).scheduledStartAt ? dateTimeLabel(caregiverDutyTiming(selectedSchedule,caregiver).scheduledStartAt!) : "Not assigned"} />
                      <Detail label="Effective check-out" value={caregiverDutyTiming(selectedSchedule,caregiver).scheduledEndAt ? dateTimeLabel(caregiverDutyTiming(selectedSchedule,caregiver).scheduledEndAt!) : "Not assigned"} />
                      <Detail label="Timing source" value={caregiverDutyTiming(selectedSchedule,caregiver).source === "caregiver_schedule" ? "Caregiver schedule" : caregiverDutyTiming(selectedSchedule,caregiver).source === "patient_schedule" ? "Patient schedule (single caregiver fallback)" : "Time not assigned / review required — no automatic calls"} />
+                     <Detail label="Timing eligibility" value={caregiverDutyTiming(selectedSchedule,caregiver).source === "unassigned" ? "Not eligible" : "Eligible (subject to duty status and call history)"} />
                    </Stack>
                 </Card>)}
               </Box> : <Alert severity="info">No caregivers are listed on this schedule.</Alert>}

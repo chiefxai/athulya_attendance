@@ -428,6 +428,8 @@ export interface AssignmentPayload {
 }
 
 export interface AttendanceRecord {
+  athulyaSchedulePk?: string;
+  athulyaScheduleDate?: string;
   sessionId: string;
   assignmentId: string;
   scheduleVersion: string;

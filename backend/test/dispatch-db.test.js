@@ -159,3 +159,34 @@ test("confirmed check-in survives source status changes and an untouched five-da
  assert.equal(blocked.session,null);
  assert.equal((await repository.getAttendanceSession(session.id)).checkInStatus,"confirmed");
 });
+
+test("adding a second caregiver revokes fallback and stops queued dispatch without erasing attendance",{skip:!url},async(t)=>{
+  assert.equal(new URL(url).pathname,"/attendance_dispatch_test");
+  const pool=new Pool({connectionString:url,max:4});t.after(()=>pool.end());
+  const repository=new PostgresRepository(pool),queue=new PostgresJobQueue(pool);
+  const {sourceRecords,resolveCaregiverTiming}=require("../src/infrastructure/integrations/athulya-platform");
+  const org="athulya-timing-test",scheduleId=randomUUID(),schedulePk=randomUUID();
+  const base={schedule_id:scheduleId,schedule_pk:schedulePk,schedule_date:"2030-01-02",start_time:"08:00:00",end_time:"20:00:00",schedule_status:"Pending",patient_id:"synthetic",client_name:"Synthetic"};
+  const c1={caregiver_id:"c1",caregiver_name:"Synthetic one",caregiver_phone:"+916000000001",status:"Pending",sc_start_time:null,sc_end_time:null};
+  const c2={caregiver_id:"c2",caregiver_name:"Synthetic two",caregiver_phone:"+916000000002",status:"Pending",sc_start_time:"12:00:00",sc_end_time:"20:00:00"};
+  const [initial]=sourceRecords([{...base,caregiver_schedules:[c1]}]);
+  await repository.upsertAthulyaSchedules(org,[initial]);
+  const timing=resolveCaregiverTiming(initial,initial.caregivers[0]);
+  const assignment={organizationId:org,scheduleId,schedulePk,caregiverId:"c1",staff:{id:"c1",name:"Synthetic one",phoneNumber:"+916000000001"},patient:{id:"synthetic",name:"Synthetic"},fromNumber:"+918000000001",language:"en",scheduledStartAt:timing.scheduledStartAt,scheduledEndAt:timing.scheduledEndAt,sourceStatus:"pending"};
+  const {session}=await repository.createAthulyaAttendanceSession(assignment);
+  assert.equal(await repository.athulyaSessionTimingCurrent((await pool.query("SELECT * FROM attendance_sessions WHERE id=$1",[session.id])).rows[0]),true);
+  await repository.setStageStatus(session.id,"check_in","confirmed",{reportedAt:timing.scheduledStartAt});
+  const job=await queue.enqueue("place_call",{sessionId:session.id,taskId:session.checkOutTask.id,stage:"check_out",attemptNumber:1},{idempotencyKey:randomUUID(),runAt:timing.scheduledEndAt});
+  const [changed]=sourceRecords([{...base,caregiver_schedules:[c1,c2]}]);
+  await repository.upsertAthulyaSchedules(org,[changed]);
+  const current=await repository.getAttendanceSession(session.id);
+  assert.equal(current.sessionStatus,"cancelled");
+  assert.equal(current.checkInStatus,"confirmed");
+  assert.equal((await pool.query("SELECT dispatch_state FROM attendance_jobs WHERE id=$1",[job.id])).rows[0].dispatch_state,"cancelled");
+  assert.equal(await repository.createCallAttempt({organizationId:org,sessionId:session.id,stage:"check_out",attemptNumber:1,scheduledAt:new Date()}),null);
+  const listed=(await repository.listAthulyaSchedules(org)).find(s=>s.athulyaScheduleId===scheduleId);
+  assert.equal(listed.caregivers.find(c=>c.id==="c1").timing.source,"unassigned");
+  assert.equal(listed.caregivers.find(c=>c.id==="c2").timing.source,"caregiver_schedule");
+  await repository.upsertAthulyaSchedules(org,[initial]);
+  assert.equal((await repository.createAthulyaAttendanceSession(assignment)).session,null);
+});

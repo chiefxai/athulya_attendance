@@ -65,10 +65,16 @@ function listValue(value) {
 function caregiverRows(record) {
   if (Array.isArray(record.caregiver_schedules) && record.caregiver_schedules.length) {
     const clean = value => value == null ? null : String(value).trim() || null;
-    return record.caregiver_schedules.filter(row => row && typeof row === "object").map(row => ({
-      id: clean(row.caregiver_id), name: clean(row.caregiver_name), phone: clean(row.caregiver_phone),
-      status: clean(row.status), rawStartTime: clean(row.sc_start_time), rawEndTime: clean(row.sc_end_time),
-    })).filter(row => row.id || row.name || row.phone);
+    const flattened = caregiverRows({...record,caregiver_schedules:null});
+    const nested = record.caregiver_schedules.filter(row => row && typeof row === "object").map(row => {
+      const id = clean(row.caregiver_id);
+      const fallback = flattened.find(c => id && c.id === id);
+      return {id, name:clean(row.caregiver_name) || fallback?.name || null,
+        phone:clean(row.caregiver_phone) || fallback?.phone || null, status:clean(row.status) || fallback?.status || null,
+        rawStartTime:clean(row.sc_start_time),rawEndTime:clean(row.sc_end_time)};
+    }).filter(row => row.id || row.name || row.phone);
+    // Do not reduce an incomplete nested list to a single caregiver.
+    return [...nested,...flattened.filter(c => !nested.some(n => c.id && n.id===c.id || !c.id && c.phone && n.phone===c.phone))];
   }
   const ids = listValue(record.caregiver_ids);
   const names = listValue(record.caregiver_names);
@@ -397,7 +403,7 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
         const schedulePk = String(source.schedule_pk || "").trim();
         if (!scheduleId) { skippedSchedules += 1; continue; }
         if (["cancelled", "canceled", "completed", "complete"].includes(status)) {
-          await repository.cancelActiveAthulyaAttendanceSessions({ organizationId, scheduleId, schedulePk, sourceStatus: status });
+          await repository.cancelActiveAthulyaAttendanceSessions({ organizationId, scheduleId, schedulePk, scheduleDate:item.scheduleDate, sourceStatus: status });
           continue;
         }
         if (!["pending", "scheduled", "active", "confirmed", "approved", "assigned", "in_progress"].includes(status)) {
