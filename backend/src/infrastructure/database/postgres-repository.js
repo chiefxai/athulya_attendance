@@ -1707,8 +1707,24 @@ class PostgresRepository {
          AND ($3='all' OR s.check_in_status=$3 OR s.check_out_status=$3 OR s.session_status=$3)
          AND ($6::text IS NULL OR EXISTS (SELECT 1 FROM athulya_schedules aps WHERE aps.organization_id=s.organization_id AND aps.athulya_schedule_id=s.external_assignment_id AND aps.care_manager_external_id=$6))
          AND (CASE WHEN $10::boolean THEN
-           ($7::date IS NULL OR COALESCE(s.scheduled_end_at,s.scheduled_start_at) >= ($7::date::timestamp AT TIME ZONE $9))
-           AND ($8::date IS NULL OR COALESCE(s.scheduled_start_at,s.scheduled_end_at) < (($8::date + 1)::timestamp AT TIME ZONE $9))
+           (
+             (($7::date IS NULL OR COALESCE(s.scheduled_end_at,s.scheduled_start_at) >= ($7::date::timestamp AT TIME ZONE $9))
+             AND ($8::date IS NULL OR COALESCE(s.scheduled_start_at,s.scheduled_end_at) < (($8::date + 1)::timestamp AT TIME ZONE $9)))
+             OR EXISTS (
+               SELECT 1 FROM athulya_schedules src
+               JOIN athulya_schedule_caregivers cg ON cg.schedule_id=src.id
+               WHERE s.assignment_metadata->>'source'='athulya_schedule_sync'
+                 AND src.organization_id=s.organization_id AND src.source_present
+                 AND src.athulya_schedule_id=s.external_assignment_id
+                 AND src.athulya_schedule_pk=COALESCE(s.assignment_metadata->>'athulyaSchedulePk','')
+                 AND src.schedule_date::text=COALESCE(s.assignment_metadata->>'athulyaScheduleDate',(COALESCE(s.scheduled_start_at,s.scheduled_end_at) AT TIME ZONE $9)::date::text)
+                 AND cg.athulya_caregiver_id=s.assignment_metadata->>'athulyaCaregiverId'
+                 AND src.patient_external_id=s.patient->>'id'
+                 AND cg.effective_start_at IS NOT NULL AND cg.effective_end_at IS NOT NULL
+                 AND ($7::date IS NULL OR cg.effective_end_at >= ($7::date::timestamp AT TIME ZONE $9))
+                 AND ($8::date IS NULL OR cg.effective_start_at < (($8::date + 1)::timestamp AT TIME ZONE $9))
+             )
+           )
          ELSE (($7::date IS NULL AND $8::date IS NULL) OR EXISTS (
            SELECT 1 FROM attendance_stage_tasks stage_date
            WHERE stage_date.assignment_session_id=s.id
