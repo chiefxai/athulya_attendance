@@ -156,6 +156,7 @@ export function matchingAttendance(schedule: AthulyaSchedule, records: Attendanc
   const scheduledStart = scheduledInstant(schedule.date, schedule.startTime)?.getTime();
   return records.filter(record => {
     if (!ids.has(record.assignmentId)) return false;
+    if (record.patient?.id && schedule.patient.id && record.patient.id !== schedule.patient.id) return false;
     if (record.athulyaSchedulePk && record.athulyaSchedulePk !== schedule.athulyaSchedulePk) return false;
     if (record.athulyaScheduleDate) {
       if (record.athulyaScheduleDate === String(schedule.date || "").slice(0,10)) return true;
@@ -174,6 +175,12 @@ export function preferredAttendanceRecord(schedule: AthulyaSchedule, current: At
   if (!current) return candidate;
   const exactCurrent=exactCaregiverDuty(schedule,current), exactCandidate=exactCaregiverDuty(schedule,candidate);
   if (exactCurrent && exactCandidate) {
+    // An explicit cancellation must not be hidden by an earlier verified row.
+    const explicitlyCancelled = (r: AttendanceRecord) => r.sessionStatus==="cancelled" &&
+      ["manually cancelled","cancelled in Athulya"].includes(attendanceClosureLabel(r,schedule.status)||"");
+    if (explicitlyCancelled(current) || explicitlyCancelled(candidate)) {
+      return new Date(candidate.updatedAt).getTime() >= new Date(current.updatedAt).getTime()?candidate:current;
+    }
     const confirmed = (r: AttendanceRecord) => Number(r.checkIn?.status==="confirmed")+Number(r.checkOut?.status==="confirmed");
     const diff=confirmed(candidate)-confirmed(current);
     if (diff) return diff>0?candidate:current;
