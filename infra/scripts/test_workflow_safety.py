@@ -34,6 +34,19 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertNotIn('"infra/gcp/**"', backend)
         self.assertNotIn('"infra/scripts/**"', backend)
 
+    def test_dev_terraform_paths_use_four_call_application_ceiling(self):
+        # Older protected tfvars secrets can contain a two-call ceiling.
+        # Every Dev Terraform entry point must normalize that value identically.
+        for name in ("deploy-dev-backend.yml", "deploy-dev-infra.yml", "deploy-dev-cloud.yml"):
+            with self.subTest(workflow=name):
+                workflow = (ROOT / ".github/workflows" / name).read_text()
+                normalization = next(line for line in workflow.splitlines()
+                                     if "jq --arg environment" in line and ".object_storage_mode" in line)
+                self.assertIn(".sarvam_max_active_calls=4", normalization)
+                self.assertLess(workflow.index(normalization), workflow.index("verify_dev_env.sh"))
+        terraform = (ROOT / "infra/gcp/main.tf").read_text()
+        self.assertEqual(terraform.count("value = tostring(var.sarvam_max_active_calls)"), 2)
+
     def test_production_plan_approval_and_apply_are_separate_and_exact(self):
         workflow = (ROOT / ".github/workflows/production-cloud-release.yml").read_text()
         self.assertIn("plan-prod:", workflow)
