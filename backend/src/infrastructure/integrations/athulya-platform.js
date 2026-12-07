@@ -65,6 +65,19 @@ function listValue(value) {
 }
 
 function caregiverRows(record) {
+  if (Array.isArray(record.caregiver_schedules) && record.caregiver_schedules.length) {
+    const clean = value => value == null ? null : String(value).trim() || null;
+    const flattened = caregiverRows({...record,caregiver_schedules:null});
+    const nested = record.caregiver_schedules.filter(row => row && typeof row === "object").map(row => {
+      const id = clean(row.caregiver_id);
+      const fallback = flattened.find(c => id && c.id === id);
+      return {id, ...(clean(row.caregiver_schedule_id) ? {caregiverScheduleId:clean(row.caregiver_schedule_id)} : {}), name:clean(row.caregiver_name) || fallback?.name || null,
+        phone:clean(row.caregiver_phone) || fallback?.phone || null, status:clean(row.status) || fallback?.status || null,
+        rawStartTime:clean(row.sc_start_time),rawEndTime:clean(row.sc_end_time)};
+    }).filter(row => row.id || row.name || row.phone);
+    // Do not reduce an incomplete nested list to a single caregiver.
+    return [...nested,...flattened.filter(c => !nested.some(n => c.id && n.id===c.id || !c.id && c.phone && n.phone===c.phone))];
+  }
   const ids = listValue(record.caregiver_ids);
   const names = listValue(record.caregiver_names);
   const phones = listValue(record.caregiver_phones);
@@ -142,25 +155,40 @@ function sourceRecords(payload) {
     const startValue = source.check_in_time ?? source.checkin_time ?? source.check_in_datetime ?? source.checkInDateTime ?? source.scheduled_start_at ?? source.start_datetime ?? source.startDateTime ?? source.start_time;
     const endValue = source.check_out_time ?? source.checkout_time ?? source.check_out_datetime ?? source.checkOutDateTime ?? source.scheduled_end_at ?? source.end_datetime ?? source.endDateTime ?? source.end_time;
     const times = normalizeMatchingScheduleTimes(startValue, endValue);
+    // A timestamp with an offset must be interpreted in the duty timezone,
+    // not by slicing its UTC date. Explicit duty dates are authoritative;
+    // service_from_date/service_to_date describe the package, not the shift.
+    const timestampDate = value => {
+      const raw = String(value || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}[T ]/.test(raw)) return dateOnly(raw);
+      if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) {
+        const instant = new Date(raw);
+        if (Number.isFinite(instant.getTime())) return localDateInTimeZone(instant);
+      }
+      return dateOnly(raw);
+    };
     const scheduleDate = dateOnly(
       source.check_in_date ?? source.checkin_date ?? source.check_in_schedule_date
         ?? source.start_date ?? source.schedule_start_date ?? source.scheduleStartDate,
-    ) || dateOnly(startValue) || dateOnly(source.schedule_date ?? source.current_date);
+    ) || timestampDate(startValue) || dateOnly(source.schedule_date ?? source.current_date);
     const explicitEndDate = dateOnly(
       source.check_out_date ?? source.checkout_date ?? source.check_out_schedule_date
         ?? source.end_date ?? source.schedule_end_date ?? source.scheduleEndDate,
-    ) || dateOnly(endValue);
+    ) || timestampDate(endValue);
     const scheduleEndDate = explicitEndDate || shiftScheduleDate(scheduleDate, times.endDayOffset || 0);
     const endDateDiffers = Boolean(scheduleDate && scheduleEndDate && scheduleDate !== scheduleEndDate);
+    const startValueHasDate = /^\d{4}-\d{2}-\d{2}[T ]/.test(String(startValue || "").trim());
     const endValueHasDate = /^\d{4}-\d{2}-\d{2}[T ]/.test(String(endValue || "").trim());
-    const datedEndTime = endDateDiffers && !endValueHasDate
+    const datedStartTime = startValueHasDate ? localScheduleDateTimeToUtc(scheduleDate,times.startTime) : null;
+    const datedEndTime = endDateDiffers || endValueHasDate
       ? localScheduleDateTimeToUtc(scheduleEndDate, times.endTime)
       : null;
     return {
       source,
       scheduleDate,
       scheduleEndDate,
-      scheduleStartTime: times.startTime,
+      scheduleEndDateInferred: !explicitEndDate && Boolean(times.endDayOffset),
+      scheduleStartTime: datedStartTime || times.startTime,
       scheduleEndTime: datedEndTime || times.endTime,
       scheduleTimesNormalized: times.normalized,
       serviceFromDate: dateOnly(source.service_from_date),
@@ -168,6 +196,106 @@ function sourceRecords(payload) {
       caregivers: caregiverRows(source),
     };
   });
+}
+
+// Resolve from the source snapshot, never from a directory or patient-wide count.
+function caregiverCount(item) {
+  const declared = Number(item.source?.caregiver_schedule_count || 0);
+  return Math.max(item.caregivers.length, Number.isFinite(declared) ? declared : 0, listValue(item.source?.caregiver_ids).length);
+}
+
+function patientDutyTiming(item) {
+  const scheduledStartAt = localScheduleDateTimeToUtc(item.scheduleDate, item.scheduleStartTime);
+  const scheduledEndAt = localScheduleDateTimeToUtc(item.scheduleEndDate, item.scheduleEndTime);
+  return scheduledStartAt && scheduledEndAt && Date.parse(scheduledEndAt)>Date.parse(scheduledStartAt)
+    ? { scheduledStartAt, scheduledEndAt } : null;
+}
+
+function resolveNoCaregiverTiming(item) {
+  if (caregiverCount(item) !== 0 || !String(item.source?.care_manager_id || "").trim() || !String(item.source?.care_manager_phone || "").trim()) return null;
+  return patientDutyTiming(item);
+}
+
+// Resolve clock-only partial stages against the known patient dates. Never
+// manufacture the absent stage or choose between multiple possible dates.
+function resolveIndividualStage(item, raw, bounds) {
+  if (!raw) return {at:null,reason:"time_not_assigned"};
+  if (!scheduleClock(raw)) {
+    const at = localScheduleDateTimeToUtc(item.scheduleDate,raw);
+    return {at,reason:at?null:"invalid_caregiver_timing"};
+  }
+  if (item.scheduleDate === item.scheduleEndDate) {
+    const at=localScheduleDateTimeToUtc(item.scheduleDate,raw);
+    return {at,reason:at?null:"invalid_caregiver_timing"};
+  }
+  if (!bounds || !item.scheduleDate || !item.scheduleEndDate) return {at:null,reason:"ambiguous_caregiver_date"};
+  const matches=[];
+  // At most two matches are needed to prove ambiguity; a very long patient
+  // schedule cannot turn a clock-only caregiver time into an explicit date.
+  const days=Math.min(3,Math.ceil((Date.parse(item.scheduleEndDate)-Date.parse(item.scheduleDate))/86400000)+1);
+  for(let i=0;i<days;i++){
+    const at=localScheduleDateTimeToUtc(shiftScheduleDate(item.scheduleDate,i),raw);
+    if(at && Date.parse(at)>=Date.parse(bounds.scheduledStartAt) && Date.parse(at)<=Date.parse(bounds.scheduledEndAt)) matches.push(at);
+  }
+  if(matches.length===1 && Date.parse(item.scheduleEndDate)-Date.parse(item.scheduleDate)<=86400000) return {at:matches[0],reason:null};
+  return {at:null,reason:"ambiguous_caregiver_date"};
+}
+
+function resolveCaregiverTiming(item, caregiver) {
+  const rawStartTime = caregiver?.rawStartTime ?? null;
+  const rawEndTime = caregiver?.rawEndTime ?? null;
+  const blocked = reason => ({ rawStartTime, rawEndTime, source:"unassigned", reason, startReason:reason, endReason:reason, scheduledStartAt:null, scheduledEndAt:null });
+  if (!caregiver?.id) return blocked("caregiver_not_assigned");
+  if (item.caregivers.filter(row => row.id === caregiver.id).length !== 1) return blocked("ambiguous_caregiver_assignment");
+  const bounds=patientDutyTiming(item);
+  if (!rawStartTime && !rawEndTime) {
+    if (caregiverCount(item)!==1) return blocked("time_not_assigned");
+    if (!bounds) return blocked("invalid_patient_timing");
+    return {rawStartTime,rawEndTime,source:"patient_schedule",reason:null,startReason:null,endReason:null,...bounds};
+  }
+  const result=(start,end,reason=null)=>({rawStartTime,rawEndTime,
+    source:start.at||end.at?"caregiver_schedule":"unassigned",
+    reason:reason || start.reason || end.reason || null,startReason:start.reason,endReason:end.reason,
+    scheduledStartAt:start.at,scheduledEndAt:end.at});
+  const startClock=scheduleClock(rawStartTime),endClock=scheduleClock(rawEndTime);
+  const multiDay=bounds && Date.parse(bounds.scheduledEndAt)-Date.parse(bounds.scheduledStartAt)>86400000;
+  if (!rawStartTime || !rawEndTime || multiDay || !startClock || !endClock) {
+    const start=resolveIndividualStage(item,rawStartTime,bounds);
+    const end=resolveIndividualStage(item,rawEndTime,bounds);
+    // A single assigned caregiver may inherit ONLY an absent stage. Never
+    // replace an invalid supplied value, or infer an ambiguous individual date.
+    if (caregiverCount(item)===1 && Boolean(rawStartTime)!==Boolean(rawEndTime)) {
+      const provided=rawStartTime?start:end;
+      const missing=rawStartTime?end:start;
+      if (bounds && provided.at && Date.parse(provided.at)>=Date.parse(bounds.scheduledStartAt)
+        && Date.parse(provided.at)<=Date.parse(bounds.scheduledEndAt)) {
+        const inherited=rawStartTime?bounds.scheduledEndAt:bounds.scheduledStartAt;
+        const ordered=rawStartTime?Date.parse(inherited)>Date.parse(provided.at):Date.parse(inherited)<Date.parse(provided.at);
+        if (ordered) {
+          missing.at=inherited;
+          missing.reason=null;
+          return {...result(start,end),source:"mixed",startSource:rawStartTime?"caregiver_schedule":"patient_schedule",endSource:rawEndTime?"caregiver_schedule":"patient_schedule"};
+        }
+      }
+      missing.reason=provided.at?"inconsistent_patient_fallback":"caregiver_timing_requires_review";
+    }
+    if (start.at && end.at && Date.parse(end.at)<=Date.parse(start.at)) return blocked("invalid_caregiver_timing");
+    const reason=(!rawStartTime || !rawEndTime)?"incomplete_caregiver_timing":
+      [start.reason,end.reason].includes("invalid_caregiver_timing")?"invalid_caregiver_timing":null;
+    return result(start,end,reason);
+  }
+  let date=item.scheduleDate;
+  let scheduledStartAt=localScheduleDateTimeToUtc(date,rawStartTime);
+  if(scheduledStartAt && bounds && Date.parse(scheduledStartAt)<Date.parse(bounds.scheduledStartAt) && item.scheduleEndDate!==date){
+    const nextDate=shiftScheduleDate(date,1),next=localScheduleDateTimeToUtc(nextDate,rawStartTime);
+    if(next && Date.parse(next)>=Date.parse(bounds.scheduledStartAt) && Date.parse(next)<Date.parse(bounds.scheduledEndAt)){
+      date=nextDate;scheduledStartAt=next;
+    }
+  }
+  const endDate=shiftScheduleDate(date,normalizeMatchingScheduleTimes(rawStartTime,rawEndTime).endDayOffset);
+  const scheduledEndAt=localScheduleDateTimeToUtc(endDate,rawEndTime);
+  if(!scheduledStartAt || !scheduledEndAt || Date.parse(scheduledEndAt)<=Date.parse(scheduledStartAt)) return blocked("invalid_caregiver_timing");
+  return result({at:scheduledStartAt,reason:null},{at:scheduledEndAt,reason:null});
 }
 
 function dateOnly(value) {
@@ -251,7 +379,36 @@ function latestDueAthulyaSyncSlot(now = new Date(), { timeZone = process.env.APP
   return { key: `${local.year}-${local.month}-${local.day}T${String(hour).padStart(2, "0")}:00`, at };
 }
 
-async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchImpl = fetch }) {
+// Only reconcile absence when the response declares complete date coverage.
+function authoritativeSnapshotScope(payload, records, filters) {
+  const validDate = v => typeof v==="string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10)===v;
+  const from=filters.from_date,to=filters.to_date;
+  if(!validDate(from)||!validDate(to)||from>to) throw new Error("Snapshot sync requires valid date bounds");
+  if(!payload || String(payload.status).toLowerCase()!=="success" || !Array.isArray(payload.data)
+    || payload.total==null || !Number.isInteger(Number(payload.total)) || Number(payload.total)!==payload.data.length
+    || payload.data.length>=5000 || records.length!==payload.data.length
+    || payload.next || payload.next_page || payload.next_cursor || payload.has_more || payload.hasMore || payload.pagination || payload.links?.next
+    || !validDate(payload.date_from) || !validDate(payload.date_to) || payload.date_from>from || payload.date_to<to)
+    throw new Error("Athulya snapshot completeness or date coverage could not be verified");
+  const identities=new Set();
+  for(const item of records){
+    const raw=item.source,id=String(raw.schedule_id??"").trim(),pk=String(raw.schedule_pk??"").trim();
+    const key=JSON.stringify([id,pk,item.scheduleDate]);
+    if(!id || !validDate(item.scheduleDate) || !validDate(item.scheduleEndDate) || item.scheduleEndDate<item.scheduleDate
+      || item.scheduleDate<payload.date_from || item.scheduleDate>payload.date_to || identities.has(key)
+      || !(raw.schedule_date || raw.check_in_date || raw.checkin_date || raw.start_date || raw.schedule_start_date || raw.check_in_datetime || raw.checkInDateTime || raw.scheduled_start_at || raw.start_datetime || raw.startDateTime)
+      || (raw.caregiver_schedule_count!=null && (!Number.isInteger(Number(raw.caregiver_schedule_count)) || Number(raw.caregiver_schedule_count)!==item.caregivers.length))
+      || (raw.caregiver_schedules!=null && !Array.isArray(raw.caregiver_schedules))
+      || (Array.isArray(raw.caregiver_schedules) && raw.caregiver_schedules.length!==item.caregivers.length))
+      throw new Error("Athulya snapshot contains invalid, duplicate or incomplete schedule records");
+    if((filters.care_manager_id && String(raw.care_manager_id??"")!==String(filters.care_manager_id))
+      || (filters.client_id && String(raw.patient_id??"")!==String(filters.client_id)))
+      throw new Error("Athulya returned a schedule outside the requested identity scope");
+    identities.add(key);
+  }
+  return {fromDate:from,toDate:to,coverageFrom:payload.date_from,reconcileMissing:!filters.care_manager_id&&!filters.client_id&&!filters.branch_id};
+}
+async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchImpl = fetch, requireCompleteSnapshot = false }) {
   if (!apiKey) throw new Error("Athulya API key is not configured");
   const base = validateBaseUrl(apiBaseUrl);
   const url = new URL(`${base}/caremanager/clients`);
@@ -277,12 +434,14 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
       let payload;
       try { payload = JSON.parse(text); } catch { throw new Error("Athulya response was not valid JSON"); }
       const records = sourceRecords(payload);
+      const scope = requireCompleteSnapshot ? authoritativeSnapshotScope(payload,records,filters) : null;
       const fromDate = filters.from_date ? String(filters.from_date) : null;
       const toDate = filters.to_date ? String(filters.to_date) : null;
       // Keep only shifts that include the requested day, even when check-in starts earlier or checkout ends later.
-      return records.filter(({ scheduleDate, scheduleEndDate }) => scheduleDate && scheduleEndDate
+      const scoped = records.filter(({ scheduleDate, scheduleEndDate }) => scheduleDate && scheduleEndDate
         && (!fromDate || scheduleEndDate >= fromDate)
         && (!toDate || scheduleDate <= toDate));
+      return requireCompleteSnapshot ? {records:scoped,scope} : scoped;
     } finally { clearTimeout(timeout); }
   });
 }
@@ -324,12 +483,13 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
   return async ({ runId, organizationId, filters = {} }) => {
     try {
       const connection = await resolveAthulyaConnection(repository, organizationId);
-      const records = await fetchAthulyaSchedules({
+      const observedAt = queue.getDatabaseTime ? await queue.getDatabaseTime() : new Date();
+      const {records,scope} = await fetchAthulyaSchedules({
         apiBaseUrl: connection.apiBaseUrl,
         apiKey: connection.apiKey,
-        filters,
+        filters, requireCompleteSnapshot:true,
       });
-      const upserted = await repository.upsertAthulyaSchedules(organizationId, records);
+      const upserted = await repository.upsertAthulyaSchedules(organizationId, records,{...scope,observedAt});
       const callSettings = await repository.getOrganizationCallSettings(organizationId);
       const fromNumber = resolveAttendanceCallerId(callSettings);
       const configuredGrace = Number(callSettings.lateScheduleGraceMinutes ?? process.env.ATHULYA_LATE_SCHEDULE_GRACE_MINUTES ?? 2);
@@ -344,10 +504,8 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
         const scheduleId = String(source.schedule_id || "").trim();
         const schedulePk = String(source.schedule_pk || "").trim();
         if (!scheduleId) { skippedSchedules += 1; continue; }
-        if (["cancelled", "canceled", "completed", "complete"].includes(status)) {
-          await repository.cancelActiveAthulyaAttendanceSessions({ organizationId, scheduleId, schedulePk, sourceStatus: status });
-          continue;
-        }
+        // Terminal closure is performed atomically with the source snapshot.
+        if (["cancelled", "canceled", "completed", "complete"].includes(status)) continue;
         if (!["pending", "scheduled", "active", "confirmed", "approved", "assigned", "in_progress"].includes(status)) {
           skippedSchedules += 1;
           console.warn(`[athulya-sync] not scheduling calls for unrecognized schedule status schedule=${scheduleId} status=${status || "empty"}`);
@@ -355,13 +513,6 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
         }
         if (item.scheduleDate && item.scheduleEndDate && (item.scheduleTimesNormalized || item.scheduleDate !== item.scheduleEndDate)) {
           console.info(`[athulya-sync] resolved schedule stage dates schedule=${scheduleId} checkIn=${item.scheduleStartTime} checkInDate=${item.scheduleDate} checkOut=${item.scheduleEndTime} checkOutDate=${item.scheduleEndDate}`);
-        }
-        const scheduledStartAt = localScheduleDateTimeToUtc(item.scheduleDate, item.scheduleStartTime);
-        const scheduledEndAt = localScheduleDateTimeToUtc(item.scheduleDate, item.scheduleEndTime);
-        if (!scheduledStartAt || !scheduledEndAt || new Date(scheduledEndAt) <= new Date(scheduledStartAt)) {
-          skippedSchedules += 1;
-          console.warn(`[athulya-sync] invalid schedule date or time; calls skipped schedule=${scheduleId}`);
-          continue;
         }
         if (!fromNumber) {
           skippedSchedules += 1;
@@ -379,31 +530,37 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
           name: String(source.care_manager_name || "").trim(),
           phone: String(source.care_manager_phone || "").trim(),
         };
-        const createSessionFor = async ({ caregiverId, staff, noCaregiverAssigned = false }) => {
+        const createSessionFor = async ({ caregiverId, staff, timing, noCaregiverAssigned = false }) => {
+          const {scheduledStartAt,scheduledEndAt} = timing;
           const language = String(staff.language || patient.language || "ta").trim().toLowerCase();
           const result = await repository.createAthulyaAttendanceSession({
             organizationId, scheduleId, schedulePk, caregiverId, staff, patient, fromNumber,
-            scheduledStartAt, scheduledEndAt, language, sourceStatus: status,
+            scheduledStartAt, scheduledEndAt, language, sourceStatus: status, requireCurrentSource:true,
             metadata: {
               ...(queue.nativePublisher ? {athulyaConnectionMode:connection.mode} : {}),
               careManagerId: manager.id,
               careManagerName: manager.name,
               careManagerPhone: manager.phone,
               noCaregiverAssigned,
+              athulyaScheduleDate:item.scheduleDate,
               branch: String(source.branch || "").trim(),
               serviceName: String(source.service_name || "").trim(),
               vendorCompany: String(source.vendor_company || "ATHULYA").trim() || "ATHULYA",
             },
           });
-          if (!result.session) {
+          if (!result.session || ['cancelled','completed'].includes(result.session.sessionStatus)) {
             skippedSchedules += 1;
             console.warn(`[athulya-sync] schedule changed after calls started; manual review required schedule=${scheduleId} caregiver=${caregiverId}`);
             return { session: null };
           }
           for (const stage of ["check_in", "check_out"]) {
             const stageTask = stage === "check_in" ? result.session.checkInTask : result.session.checkOutTask;
-            if (!stageTask || stageTask.status !== "scheduled") continue;
-            const runAt = new Date(stage === "check_in" ? result.session.scheduledStartAt : result.session.scheduledEndAt);
+            const resolvedAt=stage==="check_in"?scheduledStartAt:scheduledEndAt;
+            const sessionAt=stage==="check_in"?result.session.scheduledStartAt:result.session.scheduledEndAt;
+            const stageContext=result.session.activeContext?.[stage==="check_in"?"checkIn":"checkOut"]||{};
+            const managerInitial=noCaregiverAssigned && stageTask?.status==="escalated" && stageContext.reason==="no_caregiver_assigned" && !stageContext.currentCallAttemptId && !stageContext.careManagerAttemptNumber;
+            if(!resolvedAt || !sessionAt || Date.parse(resolvedAt)!==new Date(sessionAt).getTime() || !stageTask || (stageTask.status!=="scheduled" && !managerInitial)) continue;
+            const runAt = new Date(sessionAt);
             const now = queue.getDatabaseTime ? await queue.getDatabaseTime() : new Date();
             const lateByMs = now.getTime() - runAt.getTime();
             const withinLateGrace = lateByMs > 0 && lateByMs <= lateScheduleGraceMinutes * 60_000;
@@ -422,10 +579,12 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
             }
             const queueRunAt = withinLateGrace ? now : runAt;
             const callTargetRole = noCaregiverAssigned ? "care_manager" : "employee";
+            if(noCaregiverAssigned && !managerInitial) await repository.setStageStatus(result.session.id,stage,"escalated",{reason:"no_caregiver_assigned"});
             const job = await queue.enqueue("place_call", {
               sessionId: result.session.id, taskId: stageTask?.id, stage, attemptNumber: 1, callTargetRole,
+              ...(stageTask.dispatchGeneration ? {stageGeneration:stageTask.dispatchGeneration}:{}),
             }, {
-              idempotencyKey: `call:${result.session.id}:${stage}:${callTargetRole}:1`,
+              idempotencyKey: `call:${result.session.id}:${stage}:${callTargetRole}:1${stageTask.dispatchGeneration?`:g${stageTask.dispatchGeneration}`:''}`,
               runAt: queueRunAt,
               skipIfPast: !withinLateGrace,
             });
@@ -442,31 +601,23 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
         };
         for (const caregiver of caregivers) {
           const caregiverId = String(caregiver.id || "").trim();
-          if (!caregiverId) continue;
-          const staff = await repository.getActiveStaffDirectoryRecord(organizationId, caregiverId);
-          if (!staff?.phoneNumber) continue;
-          await createSessionFor({ caregiverId, staff });
-        }
-        if (scheduledForRecord === 0) {
-          const missingCaregiverId = "__no_caregiver_assigned__";
-          const staff = {
-            id: missingCaregiverId,
-            name: "Caregiver not assigned",
-            phoneNumber: "",
-            language: String(patient.language || "ta").trim().toLowerCase(),
-          };
-          const result = await createSessionFor({
-            caregiverId: missingCaregiverId,
-            staff,
-            noCaregiverAssigned: true,
-          });
-          if (!result.session) {
+          const timing = resolveCaregiverTiming(item,caregiver);
+          if (!timing.scheduledStartAt && !timing.scheduledEndAt) {
             skippedSchedules += 1;
-            console.warn(`[athulya-sync] no-caregiver escalation session could not be created; manual review required schedule=${scheduleId}`);
+            console.info("[athulya-sync] attendance timing unavailable; calls skipped",{scheduleId,caregiverId,reason:timing.reason});
             continue;
           }
-          skippedSchedules += 1;
-          console.warn(`[athulya-sync] no active caregiver with a registered phone; care-manager escalation queued schedule=${scheduleId}`);
+          if (["completed","complete","cancelled","canceled"].includes(String(caregiver.status || "").trim().toLowerCase())) continue;
+          const staff = await repository.getActiveStaffDirectoryRecord(organizationId,caregiverId);
+          if (!staff?.phoneNumber) continue;
+          await createSessionFor({caregiverId,staff,timing});
+        }
+        if (scheduledForRecord === 0) {
+          const timing=resolveNoCaregiverTiming(item);
+          if(timing && manager.phone){
+            await createSessionFor({caregiverId:"__no_caregiver_assigned__",staff:{id:"__no_caregiver_assigned__",name:"Caregiver not assigned",phoneNumber:"",language:patient.language||"ta"},timing,noCaregiverAssigned:true});
+          }
+          if(scheduledForRecord===0) skippedSchedules += 1;
         }
       }
       await repository.finishAthulyaSyncRun(runId, { status: "succeeded", recordsReceived: records.length, recordsUpserted: upserted });
@@ -478,4 +629,4 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
   };
 }
 
-module.exports = { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAthulyaSchedules, resolveAthulyaConnection, sourceRecords, caregiverRows, normalizeMatchingScheduleTimes, localScheduleDateTimeToUtc, localDateInTimeZone, latestDueAthulyaSyncSlot, resolveAttendanceCallerId, createAthulyaScheduleSyncHandler };
+module.exports = { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAthulyaSchedules, resolveAthulyaConnection, sourceRecords, caregiverRows, resolveCaregiverTiming, resolveNoCaregiverTiming, normalizeMatchingScheduleTimes, localScheduleDateTimeToUtc, localDateInTimeZone, latestDueAthulyaSyncSlot, resolveAttendanceCallerId, createAthulyaScheduleSyncHandler };
