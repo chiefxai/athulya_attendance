@@ -107,8 +107,8 @@ test("single caregiver fallback and mixed multi-caregiver timing eligibility",()
   assert.equal(resolveCaregiverTiming(multi,multi.caregivers[1]).scheduledStartAt,"2026-12-07T14:30:00.000Z");
   assert.equal(resolveCaregiverTiming(multi,multi.caregivers[1]).scheduledEndAt,"2026-12-08T02:30:00.000Z");
 });
-test("partial invalid and ambiguous individual timing never falls back",()=>{
-  for(const [start,end,reason] of [["08:00:00",null,"incomplete_caregiver_timing"],["99:00:00","20:00:00","invalid_caregiver_timing"]]){
+test("invalid supplied timing is not replaced by fallback",()=>{
+  for(const [start,end,reason] of [["99:00:00","20:00:00","invalid_caregiver_timing"]]){
     const [item]=sourceRecords([{schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"20:00:00",caregiver_schedules:[{caregiver_id:"c1",sc_start_time:start,sc_end_time:end}]}]);
     assert.equal(resolveCaregiverTiming(item,item.caregivers[0]).reason,reason);
   }
@@ -130,15 +130,20 @@ test("nested caregiver assignment identity is preserved independently of staff i
   assert.equal(resolveCaregiverTiming(item,item.caregivers[0]).source,"patient_schedule");
 });
 
-test("partial stage timings retain only the provided valid stage, with or without other caregivers",()=>{
+test("single caregiver inherits missing stage; multiple caregivers never inherit",()=>{
   const base={schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"20:00:00"};
   for(const count of [1,2]){
     for(const [start,end] of [["08:00:00",null],[null,"20:00:00"]]){
       const [item]=sourceRecords([{...base,caregiver_schedule_count:count,caregiver_schedules:[{caregiver_id:"c1",sc_start_time:start,sc_end_time:end}]}]);
       const t=resolveCaregiverTiming(item,item.caregivers[0]);
-      assert.equal(t.source,"caregiver_schedule");
-      assert.equal(t.scheduledStartAt,start?"2026-12-07T02:30:00.000Z":null);
-      assert.equal(t.scheduledEndAt,end?"2026-12-07T14:30:00.000Z":null);
+      assert.equal(t.source,count===1?"mixed":"caregiver_schedule");
+      assert.equal(t.scheduledStartAt,start||count===1?"2026-12-07T02:30:00.000Z":null);
+      assert.equal(t.scheduledEndAt,end||count===1?"2026-12-07T14:30:00.000Z":null);
+      assert.equal(t.rawStartTime,start);assert.equal(t.rawEndTime,end);
+      if(count===1){
+        assert.equal(t.startSource,start?"caregiver_schedule":"patient_schedule");
+        assert.equal(t.endSource,end?"caregiver_schedule":"patient_schedule");
+      }
     }
   }
 });
@@ -148,4 +153,21 @@ test("clock-only multi-day individual timing is not guessed, explicit timestamps
   assert.equal(resolveCaregiverTiming(ambiguous,ambiguous.caregivers[0]).source,"unassigned");
   const [explicit]=sourceRecords([{...base,caregiver_schedules:[{caregiver_id:"c1",sc_start_time:"2026-12-07T08:00:00+05:30",sc_end_time:"2026-12-12T08:00:00+05:30"}]}]);
   assert.equal(resolveCaregiverTiming(explicit,explicit.caregivers[0]).scheduledEndAt,"2026-12-12T02:30:00.000Z");
+});
+
+ test("single caregiver fallback validates order, overnight dates and supplied values",()=>{
+  const base={schedule_date:"2026-12-07",start_time:"08:00:00",end_time:"20:00:00"};
+  const resolve=(source,start,end)=>{const [item]=sourceRecords([{...source,caregiver_schedules:[{caregiver_id:"c1",sc_start_time:start,sc_end_time:end}]}]);return resolveCaregiverTiming(item,item.caregivers[0]);};
+  const mixed=resolve(base,"09:00:00",null);
+  assert.equal(mixed.scheduledStartAt,"2026-12-07T03:30:00.000Z");
+  assert.equal(mixed.scheduledEndAt,"2026-12-07T14:30:00.000Z");
+  for(const [start,end] of [["20:00:00",null],[null,"08:00:00"],["21:00:00",null],[null,"07:00:00"],["99:00:00",null],[null,"invalid"]]){
+    const t=resolve(base,start,end);
+    assert.notEqual(t.source,"mixed");
+    assert.equal(start?t.scheduledEndAt:t.scheduledStartAt,null);
+  }
+  const overnight=resolve({...base,start_time:"20:00:00",end_time:"08:00:00"},"02:00:00",null);
+  assert.equal(overnight.scheduledStartAt,"2026-12-07T20:30:00.000Z");
+  assert.equal(overnight.scheduledEndAt,"2026-12-08T02:30:00.000Z");
+  assert.notEqual(resolve({...base,end_time:"08:00:00",check_out_date:"2026-12-12"},"09:00:00",null).source,"mixed");
 });

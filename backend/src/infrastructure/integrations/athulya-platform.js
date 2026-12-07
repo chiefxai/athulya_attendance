@@ -260,6 +260,23 @@ function resolveCaregiverTiming(item, caregiver) {
   if (!rawStartTime || !rawEndTime || multiDay || !startClock || !endClock) {
     const start=resolveIndividualStage(item,rawStartTime,bounds);
     const end=resolveIndividualStage(item,rawEndTime,bounds);
+    // A single assigned caregiver may inherit ONLY an absent stage. Never
+    // replace an invalid supplied value, or infer an ambiguous individual date.
+    if (caregiverCount(item)===1 && Boolean(rawStartTime)!==Boolean(rawEndTime)) {
+      const provided=rawStartTime?start:end;
+      const missing=rawStartTime?end:start;
+      if (bounds && provided.at && Date.parse(provided.at)>=Date.parse(bounds.scheduledStartAt)
+        && Date.parse(provided.at)<=Date.parse(bounds.scheduledEndAt)) {
+        const inherited=rawStartTime?bounds.scheduledEndAt:bounds.scheduledStartAt;
+        const ordered=rawStartTime?Date.parse(inherited)>Date.parse(provided.at):Date.parse(inherited)<Date.parse(provided.at);
+        if (ordered) {
+          missing.at=inherited;
+          missing.reason=null;
+          return {...result(start,end),source:"mixed",startSource:rawStartTime?"caregiver_schedule":"patient_schedule",endSource:rawEndTime?"caregiver_schedule":"patient_schedule"};
+        }
+      }
+      missing.reason=provided.at?"inconsistent_patient_fallback":"caregiver_timing_requires_review";
+    }
     if (start.at && end.at && Date.parse(end.at)<=Date.parse(start.at)) return blocked("invalid_caregiver_timing");
     const reason=(!rawStartTime || !rawEndTime)?"incomplete_caregiver_timing":
       [start.reason,end.reason].includes("invalid_caregiver_timing")?"invalid_caregiver_timing":null;

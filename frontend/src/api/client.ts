@@ -114,7 +114,7 @@ export interface AthulyaSchedule {
   branch: string;
   vendorCompany: string;
   scheduleEndDateInferred?: boolean;
-  caregivers: Array<{ id: string; caregiverScheduleId?: string | null; name: string; phone: string; status: string; timing?: { rawStartTime: string | null; rawEndTime: string | null; source: "caregiver_schedule" | "patient_schedule" | "unassigned"; reason: string | null; startReason?: string | null; endReason?: string | null; scheduledStartAt: string | null; scheduledEndAt: string | null } }>;
+  caregivers: Array<{ id: string; caregiverScheduleId?: string | null; name: string; phone: string; status: string; timing?: { rawStartTime: string | null; rawEndTime: string | null; source: "caregiver_schedule" | "patient_schedule" | "mixed" | "unassigned"; startSource?: "caregiver_schedule" | "patient_schedule"; endSource?: "caregiver_schedule" | "patient_schedule"; reason: string | null; startReason?: string | null; endReason?: string | null; scheduledStartAt: string | null; scheduledEndAt: string | null } }>;
   lastSyncedAt: string;
 }
 

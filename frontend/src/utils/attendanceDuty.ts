@@ -125,7 +125,7 @@ export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRec
   return "upcoming";
 }
 
-export function caregiverDutyTiming(schedule: AthulyaSchedule, caregiver: AthulyaSchedule["caregivers"][number] | null) {
+export function caregiverDutyTiming(schedule: AthulyaSchedule, caregiver: AthulyaSchedule["caregivers"][number] | null): NonNullable<AthulyaSchedule["caregivers"][number]["timing"]> {
   if (caregiver?.timing) return caregiver.timing;
   const bounds = dutyBounds(schedule);
   const eligible = Boolean(caregiver && schedule.caregivers.length === 1 && bounds.start && bounds.end);
@@ -165,3 +165,10 @@ export function caregiverMatchesAttendance(record: AttendanceRecord, caregiver: 
   return Boolean(caregiverName && employeeName && caregiverName === employeeName);
 }
 
+
+export function caregiverStageSourceLabel(timing: ReturnType<typeof caregiverDutyTiming>, stage: "check_in" | "check_out") {
+  const start=stage==="check_in";
+  if (!(start?timing.scheduledStartAt:timing.scheduledEndAt)) return "None";
+  const source=(start?timing.startSource:timing.endSource) || (timing.source==="mixed"?(start?timing.rawStartTime:timing.rawEndTime)?"caregiver_schedule":"patient_schedule":timing.source);
+  return source==="patient_schedule"?"Patient schedule (single caregiver fallback)":"Caregiver schedule";
+}
