@@ -563,8 +563,11 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       if (selectedScopeId.length > 100) return res.status(400).json({ error: "Branch and Care Manager IDs must be at most 100 characters." });
       filters.sync_scope = selectedScope;
       filters.sync_scope_id = selectedScopeId;
-      const runId = await repository.createAthulyaSyncRun(org(req), { fromDate: scheduleDate, toDate: scheduleDate, filters });
-      await queue.enqueue("sync_athulya_schedules", { runId, organizationId: org(req), filters }, { idempotencyKey: `athulya-sync:${runId}` });
+      const runId = await queue.transaction(async client => {
+        const id = await repository.createAthulyaSyncRun(org(req), { fromDate: scheduleDate, toDate: scheduleDate, filters }, client);
+        await queue.enqueue("sync_athulya_schedules", { runId: id, organizationId: org(req), filters }, { idempotencyKey: "athulya-sync:" + id, client });
+        return id;
+      });
       res.status(202).json({ runId, status: "running", scheduleDate });
     } catch (error) { fail(res, error); }
   });

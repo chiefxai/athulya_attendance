@@ -25,7 +25,31 @@ async function main() {
 
   app.post("/api/call-service/internal/tasks/run-job", createNativeTaskHttpHandler({ runtime }));
 
+  // Only the private Cloud Run IAM-authorized scheduler may reach these routes.
+  app.post("/api/call-service/internal/worker/reconcile", async (_req,res) => {
+    if (!runtime.queue.nativePublisher) return res.status(404).send();
+    try {
+      await runtime.handlers.scheduled_maintenance();
+      const woken = await runtime.queue.reconcileNativeCapacity(runtime.config.callCapacity.maxConcurrentCalls);
+      const publication = await runtime.queue.nativePublisher.reconcile();
+      return res.status(200).json({woken,...publication});
+    } catch (error) {
+      console.error("[native-tasks] reconciliation failed",{code:String(error.code || "reconcile_failed").slice(0,80)});
+      return res.status(500).send();
+    }
+  });
+  app.post("/api/call-service/internal/worker/retention", async (_req,res) => {
+    if (!runtime.queue.nativePublisher) return res.status(404).send();
+    try {
+      const deleted = await runtime.repository.purgeExpiredTranscripts(500);
+      return res.status(200).json({deleted});
+    } catch (error) {
+      console.error("[native-tasks] retention failed",{code:String(error.code || "retention_failed").slice(0,80)});
+      return res.status(500).send();
+    }
+  });
   app.post("/api/call-service/internal/worker/tick", async (req, res) => {
+    if (runtime.queue.nativePublisher) return res.status(404).send();
     const expected = Buffer.from(String(process.env.EVENTBRIDGE_SCHEDULER_TOKEN || "").replace(/[\\r\\n]+$/, ""));
     const header = String(req.get("x-eventbridge-token") || "");
     const supplied = Buffer.from(header.slice(0, 7).toLowerCase() === "bearer " ? header.slice(7).trim() : "");
@@ -59,7 +83,7 @@ async function main() {
   // expose this route through the public API gateway or grant public invoker.
   // The restricted batch never enqueues maintenance or dispatches calls.
   app.post("/api/call-service/internal/worker/import-tick", async (_req, res) => {
-    if (!["dev", "qa"].includes(process.env.ENVIRONMENT)) return res.status(404).send();
+    if (runtime.queue.nativePublisher || !["dev", "qa"].includes(process.env.ENVIRONMENT)) return res.status(404).send();
     try {
       const batch = await processDueJobs({
         queue: runtime.queue,

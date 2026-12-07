@@ -56,7 +56,7 @@ async function athulyaScheduleSync(req, res) {
       });
       if (!runId) continue;
       if (!queue.nativePublisher) await runSync({ runId, organizationId: integration.organizationId, filters });
-      results.push({ organizationId: integration.organizationId, status: "succeeded" });
+      results.push({ organizationId: integration.organizationId, status: queue.nativePublisher ? "queued" : "succeeded" });
     }
     return res.status(200).json({ synced: results.length, results });
   } catch (error) {

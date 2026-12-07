@@ -62,7 +62,7 @@ function createNativeTaskPublisher({ pool, client, env = process.env } = {}) {
   async function reconcile(limit = 100) {
     await pool.query(`INSERT INTO attendance_native_task_outbox(job_id,job_type,run_at)
       SELECT j.id,j.job_type,j.run_at FROM attendance_jobs j
-      WHERE j.status='queued' AND j.native_wait_provider IS NULL AND NOT EXISTS (SELECT 1 FROM attendance_native_task_outbox o WHERE o.job_id=j.id)
+      WHERE (j.status='queued' OR (j.status='running' AND j.lease_until<NOW())) AND j.native_wait_provider IS NULL AND NOT EXISTS (SELECT 1 FROM attendance_native_task_outbox o WHERE o.job_id=j.id)
       ORDER BY j.run_at LIMIT $1 ON CONFLICT DO NOTHING`, [limit]);
     await pool.query(`UPDATE attendance_native_task_outbox o SET generation=gen_random_uuid(),state='pending',available_at=NOW(),
       published_at=NULL,lease_until=NULL,attempts=0

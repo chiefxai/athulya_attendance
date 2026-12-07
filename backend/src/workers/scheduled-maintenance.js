@@ -3,7 +3,7 @@ const { retryCountForStage } = require("../domain/attendance/retry-policy");
 
 function createScheduledMaintenanceHandler({ repository, queue, callRetry, scheduleClient = null }) {
   return async function scheduledMaintenance() {
-    if (repository.purgeExpiredTranscripts) await repository.purgeExpiredTranscripts(500);
+    if (!queue.nativePublisher && repository.purgeExpiredTranscripts) await repository.purgeExpiredTranscripts(500);
     if (repository.releaseRejectedCallPlacementReservations) {
       const recovered = await repository.releaseRejectedCallPlacementReservations({ olderThanMinutes: 1, limit: 100 });
       if (recovered) {
@@ -27,11 +27,15 @@ function createScheduledMaintenanceHandler({ repository, queue, callRetry, sched
         });
       }
     }
-    if (repository.expireStaleSarvamCalls) {
+    if (!queue.nativePublisher && repository.expireStaleSarvamCalls) {
       const olderThanMinutes = Math.max(1, Number(process.env.CALL_STALE_NO_ANSWER_MINUTES) || 20);
       const unknown = await queue.transaction(client =>
         repository.expireStaleSarvamCalls({ olderThanMinutes, limit: 100, client }));
       if (unknown.length) console.warn("[attendance-worker] Sarvam terminal results require reconciliation", { count: unknown.length });
+    }
+    if (queue.nativePublisher && repository.listNativeCallsNeedingVerification) {
+      const missing = await repository.listNativeCallsNeedingVerification(100);
+      for (const attempt of missing) await queue.enqueue("verify_call", { callAttemptId: attempt.id, check: 0 }, { idempotencyKey: `verify-call:${attempt.id}:0` });
     }
     if (scheduleClient) {
       const pendingSchedules = await queue.claimScheduleOutbox(50);

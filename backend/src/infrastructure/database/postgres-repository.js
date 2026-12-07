@@ -365,8 +365,8 @@ class PostgresRepository {
     return run.rows[0].id;
   }
 
-  async createAthulyaSyncRun(organizationId, { fromDate, toDate, filters }) {
-    const { rows } = await this.pool.query(
+  async createAthulyaSyncRun(organizationId, { fromDate, toDate, filters }, client = this.pool) {
+    const { rows } = await client.query(
       `INSERT INTO athulya_sync_runs (organization_id,status,from_date,to_date,filters) VALUES ($1,'running',$2,$3,$4::jsonb) RETURNING id`,
       [organizationId, fromDate || null, toDate || null, JSON.stringify({ ...(filters || {}), sync_source: "manual" })],
     );

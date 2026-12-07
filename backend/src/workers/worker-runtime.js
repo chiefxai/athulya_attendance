@@ -36,7 +36,7 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
     },
   });
   const recordings = createRecordingStore();
-  const eventBridge = process.env.AWS_SCHEDULE_MANAGER_URL
+  const eventBridge = !queue.nativePublisher && process.env.AWS_SCHEDULE_MANAGER_URL
     ? createEventBridgeScheduleClient()
     : null;
   const handlers = createAttendanceHandlers({
@@ -53,7 +53,7 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
       scheduled_maintenance: createScheduledMaintenanceHandler({ repository, queue, callRetry: config.callRetry, scheduleClient: eventBridge }),
     },
   });
-  const callDispatcher = process.env.CALL_TASK_TARGET_URL ? createCloudTasksDispatcher() : null;
+  const callDispatcher = !queue.nativePublisher && process.env.CALL_TASK_TARGET_URL ? createCloudTasksDispatcher() : null;
 
   return {
     config,
