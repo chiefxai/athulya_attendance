@@ -27,11 +27,11 @@ moved {
 
 locals {
   native_task_env = local.native_tasks_enabled ? {
-    NATIVE_TASKS_ENABLED     = "true"
+    NATIVE_TASKS_ENABLED      = "true"
     NATIVE_TASK_WORKER_ORIGIN = local.worker_task_origin
-    NATIVE_TASK_CALL_QUEUE   = google_cloud_tasks_queue.sarvam_call_dispatch.name
-    NATIVE_TASK_JOB_QUEUE    = google_cloud_tasks_queue.native_background["jobs"].name
-    NATIVE_TASK_VERIFY_QUEUE = google_cloud_tasks_queue.native_background["verify"].name
+    NATIVE_TASK_CALL_QUEUE    = google_cloud_tasks_queue.sarvam_call_dispatch.name
+    NATIVE_TASK_JOB_QUEUE     = google_cloud_tasks_queue.native_background["jobs"].name
+    NATIVE_TASK_VERIFY_QUEUE  = google_cloud_tasks_queue.native_background["verify"].name
   } : {}
   native_function_env = local.native_tasks_enabled ? merge(local.native_task_env, {
     GOOGLE_CLOUD_PROJECT              = var.project_id

@@ -385,6 +385,7 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
             organizationId, scheduleId, schedulePk, caregiverId, staff, patient, fromNumber,
             scheduledStartAt, scheduledEndAt, language, sourceStatus: status,
             metadata: {
+              ...(queue.nativePublisher ? {athulyaConnectionMode:connection.mode} : {}),
               careManagerId: manager.id,
               careManagerName: manager.name,
               careManagerPhone: manager.phone,

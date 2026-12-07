@@ -313,15 +313,15 @@ variable "sarvam_webhook_min_instances" {
 locals {
   native_tasks_enabled = var.environment == "qa" && var.qa_native_tasks_enabled
   legacy_aws           = !local.native_tasks_enabled
-  postgres_private_ip = google_compute_address.postgres.address
-  api_gateway_host    = "${var.api_gateway_api_id}.apigateway.${var.project_id}.cloud.goog"
+  postgres_private_ip  = google_compute_address.postgres.address
+  api_gateway_host     = "${var.api_gateway_api_id}.apigateway.${var.project_id}.cloud.goog"
   api_runtime_secret_env = {
     for name, secret_id in var.api_secret_env : name => secret_id
-    if (var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name)) && (local.legacy_aws || !startswith(name, "EVENTBRIDGE_"))
+    if(var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name)) && (local.legacy_aws || !startswith(name, "EVENTBRIDGE_"))
   }
   worker_runtime_secret_env = {
     for name, secret_id in var.worker_secret_env : name => secret_id
-    if (var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name)) && (local.legacy_aws || !startswith(name, "EVENTBRIDGE_"))
+    if(var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name)) && (local.legacy_aws || !startswith(name, "EVENTBRIDGE_"))
   }
   api_gateway_spec = templatefile("${path.module}/openapi.yaml.template", {
     api_gateway_host    = local.api_gateway_host
@@ -378,7 +378,7 @@ resource "google_project_service" "required" {
 }
 
 resource "google_iam_workload_identity_pool" "aws_lambdas" {
-  count = local.legacy_aws ? 1 : 0
+  count                     = local.legacy_aws ? 1 : 0
   project                   = var.project_id
   workload_identity_pool_id = "attendance-${var.environment}-aws"
   display_name              = "Attendance ${var.environment} AWS"
@@ -387,7 +387,7 @@ resource "google_iam_workload_identity_pool" "aws_lambdas" {
 }
 
 resource "google_iam_workload_identity_pool_provider" "aws_lambdas" {
-  count = local.legacy_aws ? 1 : 0
+  count                              = local.legacy_aws ? 1 : 0
   project                            = var.project_id
   workload_identity_pool_id          = google_iam_workload_identity_pool.aws_lambdas[0].workload_identity_pool_id
   workload_identity_pool_provider_id = "aws-lambda"
@@ -403,7 +403,7 @@ resource "google_iam_workload_identity_pool_provider" "aws_lambdas" {
 }
 
 resource "google_secret_manager_secret" "aws_api_gateway_key" {
-  count = local.legacy_aws ? 1 : 0
+  count     = local.legacy_aws ? 1 : 0
   project   = var.project_id
   secret_id = var.aws_lambda_secret_env["API_GATEWAY_KEY"]
   replication {
@@ -413,7 +413,7 @@ resource "google_secret_manager_secret" "aws_api_gateway_key" {
 }
 
 resource "google_secret_manager_secret" "aws_schedule_manager_token" {
-  count = local.legacy_aws ? 1 : 0
+  count     = local.legacy_aws ? 1 : 0
   project   = var.project_id
   secret_id = var.aws_lambda_secret_env["EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN"]
   replication {
@@ -432,7 +432,7 @@ resource "google_secret_manager_secret_iam_member" "aws_worker_secrets" {
 }
 
 resource "google_secret_manager_secret_iam_member" "aws_schedule_manager_secret" {
-  count = local.legacy_aws ? 1 : 0
+  count      = local.legacy_aws ? 1 : 0
   project    = var.project_id
   secret_id  = google_secret_manager_secret.aws_schedule_manager_token[0].secret_id
   role       = "roles/secretmanager.secretAccessor"
@@ -1112,6 +1112,10 @@ resource "google_cloud_run_v2_service" "mock_athulya" {
       image   = var.api_image
       command = ["node", "src/mock-platform/server.js"]
       ports { container_port = 4000 }
+      env {
+        name  = "ENVIRONMENT"
+        value = var.environment
+      }
       env {
         name  = "MOCK_PLATFORM_STATE_KEY"
         value = var.default_organization_id

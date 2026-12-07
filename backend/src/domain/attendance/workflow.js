@@ -198,7 +198,10 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       });
       return;
     }
-    if (!await repository.markCallPlacing(attempt.id)) return;
+    if (!await repository.markCallPlacing(attempt.id)) {
+      if (queue.nativePublisher && reserved?.newReservation) await repository.releaseUnusedNativeSlot(attempt.id);
+      return;
+    }
     if (callTargetRole === "employee") await repository.setStageStatus(sessionId, stage, "calling", { currentCallAttemptId: attempt.id, attemptNumber });
     else await repository.setStageStatus(sessionId, stage, "escalated", { currentCallAttemptId: attempt.id, careManagerAttemptNumber: attemptNumber, nextCallAt: null });
     const stageContextForRole = session.activeContext?.[stage === "check_in" ? "checkIn" : "checkOut"] || {};
@@ -415,6 +418,9 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       });
       error.safeToRetry = false;
       throw error;
+    }
+    if (queue.nativePublisher && (process.env.CALL_PROVIDER || "sarvam") === "sarvam") {
+      await queue.enqueue("verify_call", { callAttemptId: attempt.id, check: 0 }, { idempotencyKey: `verify-call:${attempt.id}:0`, runAt: new Date(Date.now()+Math.max(1,Number(process.env.CALL_STALE_NO_ANSWER_MINUTES)||20)*60000) });
     }
     if ((process.env.CALL_PROVIDER || "sarvam") === "chiefvoice") {
       await queue.enqueue("poll_chiefvoice_call", { callAttemptId: attempt.id, pollCount: 0 }, {
@@ -1087,6 +1093,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
             type: submission.eventType,
             timing: submission.eventAt,
             idempotencyKey: submission.idempotencyKey,
+            expectedSourceMode: session.metadata?.athulyaConnectionMode,
           });
           await repository.finishAthulyaAttendanceSubmission(submission.id, {
             statusCode: result.status,

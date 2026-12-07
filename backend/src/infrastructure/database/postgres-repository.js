@@ -1925,7 +1925,7 @@ class PostgresRepository {
          SET provider_key=EXCLUDED.provider_key,expires_at=EXCLUDED.expires_at`, [callAttemptId, providerKey],
       );
       await client.query("COMMIT");
-      return { reserved: true };
+      return process.env.NATIVE_TASKS_ENABLED === "true" ? { reserved: true, newReservation: true } : { reserved: true };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   }
@@ -1943,20 +1943,58 @@ class PostgresRepository {
     );
     return { activeCalls: result.rows[0]?.active_calls || 0, activeDispatches: result.rows[0]?.active_dispatches || 0 };
   }
-  async expireStaleSarvamCalls({ olderThanMinutes = 20, limit = 100, client }) {
+  async listNativeCallsNeedingVerification(limit=100) {
+    const result=await this.pool.query(
+      `SELECT a.id FROM attendance_call_attempts a JOIN outbound_call_slots s ON s.call_attempt_id=a.id
+       WHERE a.provider='sarvam' AND a.ended_at IS NULL AND a.updated_at<NOW()-INTERVAL '20 minutes'
+         AND NOT EXISTS (SELECT 1 FROM attendance_jobs j WHERE j.job_type='verify_call' AND j.payload->>'callAttemptId'=a.id::text)
+       ORDER BY a.updated_at LIMIT $1`,[limit]);
+    return result.rows;
+  }
+  async verifyNativeCallEnd({attemptId,providerCallId,endedAt},client) {
+    // A real terminal webhook may win this race. Lock the attempt and never
+    // fabricate a post-call outcome from analytics data alone.
+    const result=await client.query(
+      `UPDATE attendance_call_attempts SET status='timeout_unknown',ended_at=$3,
+        raw_provider_event=COALESCE(raw_provider_event,'{}'::jsonb)||jsonb_build_object('analyticsEndVerified',true),
+        updated_at=NOW()
+        WHERE id=$1 AND provider='sarvam' AND provider_call_id=$2 AND ended_at IS NULL
+        RETURNING id,session_id,stage`,[attemptId,providerCallId,endedAt]);
+    if (!result.rowCount) return false;
+    await this.releaseOutboundCallSlot(attemptId,client);
+    await this.releaseProviderDispatchLease(attemptId,client);
+    const row=result.rows[0];
+    const session=await this.getAttendanceSession(row.session_id,client);
+    const context=session?.activeContext?.[row.stage==="check_in"?"checkIn":"checkOut"];
+    const stageStatus=row.stage==="check_in"?session?.checkInStatus:session?.checkOutStatus;
+    if (context?.currentCallAttemptId===attemptId && ["calling","escalated"].includes(stageStatus)) {
+      await this.setStageStatus(row.session_id,row.stage,"review",{reason:"sarvam_terminal_webhook_missing",callAttemptId:attemptId,nextCallAt:null},client);
+    }
+    return true;
+  }
+
+  async releaseUnusedNativeSlot(attemptId) {
+    // A placement that never transitioned out of scheduled cannot own a
+    // provider call. Never delete a placing/accepted/ambiguous reservation.
+    await this.pool.query(`DELETE FROM outbound_call_slots s USING attendance_call_attempts a
+      WHERE s.call_attempt_id=$1 AND a.id=s.call_attempt_id AND a.status='scheduled' AND a.provider_call_id IS NULL`,[attemptId]);
+  }
+
+  async expireStaleSarvamCalls({ olderThanMinutes = 20, limit = 100, client, callAttemptId = null }) {
     if (!client) throw new Error("A transaction is required for Sarvam timeout reconciliation");
     const result = await client.query(
       `WITH stale AS (
          SELECT id FROM attendance_call_attempts
          WHERE provider='sarvam' AND status IN ('starting','ringing') AND ended_at IS NULL
            AND updated_at<=NOW()-($1*INTERVAL '1 minute')
+           AND ($3::uuid IS NULL OR id=$3)
          ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT $2
        )
        UPDATE attendance_call_attempts a SET status='timeout_unknown',
          raw_provider_event=COALESCE(a.raw_provider_event,'{}'::jsonb)
            || jsonb_build_object('staleCallTimeout',true,'requiresReconciliation',true),updated_at=NOW()
        FROM stale WHERE a.id=stale.id
-       RETURNING a.id,a.session_id,a.stage,a.organization_id`, [olderThanMinutes, limit],
+       RETURNING a.id,a.session_id,a.stage,a.organization_id`, [olderThanMinutes, limit, callAttemptId],
     );
     for (const attempt of result.rows) {
       // Only the currently tracked attempt may change its attendance stage.

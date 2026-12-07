@@ -16,6 +16,7 @@ const {
   createAthulyaAttendanceClient,
 } = require("../index");
 const { createScheduledMaintenanceHandler } = require("./scheduled-maintenance");
+const { createNativeCallVerification } = require("./native-call-verification");
 const { decryptSecret } = require("../infrastructure/integrations/athulya-platform");
 
 function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
@@ -50,6 +51,7 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
     capacity: config.callCapacity,
     additionalHandlers: {
       sync_athulya_schedules: createAthulyaScheduleSyncHandler({ repository, queue }),
+      verify_call: createNativeCallVerification({ repository, queue, provider: chiefvoice }),
       scheduled_maintenance: createScheduledMaintenanceHandler({ repository, queue, callRetry: config.callRetry, scheduleClient: eventBridge }),
     },
   });

@@ -24,10 +24,11 @@ function createAthulyaAttendanceClient({ repository, fetchImpl = globalThis.fetc
   if (!repository?.getAthulyaIntegration) throw new Error("An Athulya integration repository is required");
   if (typeof fetchImpl !== "function") throw new Error("Fetch API implementation is required");
 
-  async function sendAttendance({ organizationId, scheduleId, type, timing, idempotencyKey }) {
+  async function sendAttendance({ organizationId, scheduleId, type, timing, idempotencyKey, expectedSourceMode }) {
     if (!organizationId || !scheduleId) throw new Error("Athulya attendance requires an organization and schedule ID");
     if (!["check_in", "check_out"].includes(type)) throw new Error("Athulya attendance type must be check_in or check_out");
     const connection = await resolveAthulyaConnection(repository, organizationId);
+    if (expectedSourceMode && expectedSourceMode !== connection.mode) throw Object.assign(new Error("Attendance source changed; reconcile the assignment before submission"), {retryable:false});
     const apiKey = connection.apiKey;
     const baseUrl = connection.apiBaseUrl;
     const endpoint = new URL("check-in-out", `${baseUrl.replace(/\/+$/, "")}/`);
