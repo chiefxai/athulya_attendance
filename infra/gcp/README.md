@@ -19,11 +19,9 @@ Dev recordings use the Cloud Storage JSON API and the Cloud Run API/worker servi
 
 Set `sarvam_gateway_origin` to the deployed HTTPS API Gateway origin (`https://<default_hostname>`, without a path). The OpenAPI `host` is the managed service name, not the public gateway endpoint. Dev workflows read the existing Terraform gateway output and the full bootstrap sets the origin on its final apply. Production plan and apply use the same environment gateway URL. An empty origin is only for initial bootstrap: call placement fails closed until it is set. Keep dispatch paused during bootstrap and recovery. Do not use a direct Cloud Function URL or a per-task URL. Context lookup is `/api/call-service/sarvam/context`; call result callbacks use `/api/call-service/webhooks/sarvam/<attempt>/<token>`.
 
-### Dev live calling recipient policy
+### Calling recipient policy
 
-The Dev deployment now explicitly selects `dev_call_recipient_mode = "live"` by default. This permits valid Indian mobile numbers belonging to the existing attendance assignment or its care manager, without the test-only phone allowlist. It does not remove phone validation, call capacity, dispatch deduplication, or application authentication. It does not change the separate Production environment. Set `dev_call_recipient_mode = "allowlist"` in the environment's Terraform inputs to restore test-only calling. At runtime, missing or unrecognized mode values retain the allowlist restriction. Both the API and worker receive the same policy.
-
-Before applying the live mode, pause the outbound queue and stop the general maintenance trigger; inspect pending Cloud Tasks, queued and running jobs, and stale or uncertain provider attempts. Do not resume historical or mock jobs indiscriminately. Use only consenting/authorized recipients in mock fixtures. Verify a controlled call before enabling normal dispatch. Mock data mode is not a simulated calling provider and can trigger real calls. This change does not enable or resume queues or schedulers itself.
+QA, Dev and Production all use validated phone numbers belonging to the attendance assignment or its care manager. There is no environment-specific phone allowlist. Phone validation, call capacity, per-recipient concurrent-call protection, dispatch deduplication and authentication remain unchanged. Remove obsolete `dev_call_recipient_mode` and `qa_call_allowed_phones` values from any external Terraform variable files before applying. Mock Athulya is not a simulated voice provider: use only consenting recipients and reconcile pending jobs before switching data sources. This change does not enable or resume queues or schedulers.
 
 ### Worker-owned outbound calls
 

@@ -7,7 +7,6 @@ const {
   chooseAttendanceAction,
   inferRequestedCallbackAt,
   chiefVoiceTemplateScenario,
-  isAllowedDevCallRecipient,
 } = require("../src/domain/attendance/workflow");
 const { createChiefVoiceClient } = require("../src/infrastructure/integrations/chiefvoice-client");
 
@@ -266,37 +265,14 @@ test("outbound attendance request stays within ChiefVoice's combined context lim
 });
 
 
-test("Dev mock-call allowlist permits only the configured Mock Caregiver and manager", (t) => {
-  const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES, mode: process.env.DEV_CALL_RECIPIENT_MODE };
+test("Placement rejects invalid caregiver phone numbers before requesting a provider call in every environment", async (t) => {
+  const previous = { environment: process.env.ENVIRONMENT, provider: process.env.CALL_PROVIDER };
   t.after(() => {
-    if (previous.mode === undefined) delete process.env.DEV_CALL_RECIPIENT_MODE;
-    else process.env.DEV_CALL_RECIPIENT_MODE = previous.mode;
-    if (previous.environment === undefined) delete process.env.ENVIRONMENT;
-    else process.env.ENVIRONMENT = previous.environment;
-    if (previous.allowed === undefined) delete process.env.DEV_CALL_ALLOWED_PHONES;
-    else process.env.DEV_CALL_ALLOWED_PHONES = previous.allowed;
-  });
-  process.env.ENVIRONMENT = "dev";
-  process.env.DEV_CALL_RECIPIENT_MODE = "allowlist";
-  process.env.DEV_CALL_ALLOWED_PHONES = "+916384670687, +919999900001";
-  assert.equal(isAllowedDevCallRecipient("+916384670687"), true);
-  assert.equal(isAllowedDevCallRecipient("+919999900001"), true);
-  assert.equal(isAllowedDevCallRecipient("+919876543210"), false);
-  assert.equal(isAllowedDevCallRecipient("+919876543210", { ENVIRONMENT: "prod" }), true);
-  assert.equal(isAllowedDevCallRecipient("+916384670687", { ENVIRONMENT: "dev" }), false);
-});
-
-test("Dev placement suppresses an unapproved caregiver before requesting a provider call", async (t) => {
-  const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES, mode: process.env.DEV_CALL_RECIPIENT_MODE, provider: process.env.CALL_PROVIDER };
-  t.after(() => {
-    for (const [name, value] of [["ENVIRONMENT", previous.environment], ["DEV_CALL_ALLOWED_PHONES", previous.allowed], ["CALL_PROVIDER", previous.provider], ["DEV_CALL_RECIPIENT_MODE", previous.mode]]) {
+    for (const [name, value] of [["ENVIRONMENT", previous.environment], ["CALL_PROVIDER", previous.provider]]) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
   });
-  process.env.ENVIRONMENT = "dev";
-  process.env.DEV_CALL_RECIPIENT_MODE = "allowlist";
-  process.env.DEV_CALL_ALLOWED_PHONES = "+916384670687,+919999900001";
   process.env.CALL_PROVIDER = "sarvam";
   const statusChanges = [];
   let providerRequests = 0;
@@ -304,7 +280,7 @@ test("Dev placement suppresses an unapproved caregiver before requesting a provi
   const session = {
     id: "session-non-mock", organizationId: "athulya", sessionStatus: "active",
     checkInStatus: "scheduled", checkInTask: { id: "task-non-mock" },
-    employee: { name: "Other Caregiver", phoneNumber: "+919876543210" },
+    employee: { name: "Other Caregiver", phoneNumber: "invalid" },
     patient: { name: "Mock Patient", address: "Chennai" }, activeContext: { checkIn: {} },
   };
   const repository = {
@@ -324,30 +300,15 @@ test("Dev placement suppresses an unapproved caregiver before requesting a provi
     backend: {},
   });
 
-  await handlers.place_call({ sessionId: session.id, taskId: "task-non-mock", stage: "check_in", attemptNumber: 1 });
-
-  assert.equal(providerRequests, 0);
-  assert.equal(placementFailure, true);
-  assert.equal(statusChanges.at(-1).status, "review");
-  assert.equal(statusChanges.at(-1).patch.reason, "dev_recipient_not_allowlisted");
-});
-
-test("QA accepts valid assignment recipients without a phone allowlist", () => {
-  const qa = { ENVIRONMENT: "qa" };
-  assert.equal(isAllowedDevCallRecipient("+919876543210", qa), true);
-  assert.equal(isAllowedDevCallRecipient("+919876543211", { ...qa, DEV_CALL_ALLOWED_PHONES: "+919876543210" }), true);
-  assert.equal(isAllowedDevCallRecipient("invalid", qa), false);
-  assert.equal(isAllowedDevCallRecipient("+15551234567", qa), false);
-});
-
-test("Dev live recipient mode accepts valid Indian mobiles outside the test allowlist", () => {
-  const env = { ENVIRONMENT: "dev", DEV_CALL_RECIPIENT_MODE: "live" };
-  assert.equal(isAllowedDevCallRecipient("+919876543210", env), true);
-  assert.equal(isAllowedDevCallRecipient("+916000000002", env), true);
-  assert.equal(isAllowedDevCallRecipient("invalid", env), false);
-  assert.equal(isAllowedDevCallRecipient("+15551234567", env), false);
-  assert.equal(isAllowedDevCallRecipient("+919876543210", { ...env, DEV_CALL_RECIPIENT_MODE: "typo" }), false);
-  assert.equal(isAllowedDevCallRecipient("+919876543210", { ENVIRONMENT: "dev" }), false);
+  for (const environment of ["qa", "dev", "prod"]) {
+    process.env.ENVIRONMENT = environment;
+    placementFailure = false;
+    await handlers.place_call({ sessionId: session.id, taskId: "task-non-mock", stage: "check_in", attemptNumber: 1 });
+    assert.equal(providerRequests, 0);
+    assert.equal(placementFailure, true);
+    assert.equal(statusChanges.at(-1).status, "review");
+    assert.equal(statusChanges.at(-1).patch.reason, "caregiver_phone_unavailable");
+  }
 });
 
 test("check-out callback_needed schedules the agreed caregiver callback", () => {

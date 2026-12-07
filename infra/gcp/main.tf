@@ -81,19 +81,6 @@ variable "aws_lambda_secret_env" {
   type        = map(string)
   description = "GCP Secret Manager secret IDs consumed by AWS Lambdas: API_GATEWAY_KEY, EVENTBRIDGE_SCHEDULER_TOKEN, EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN."
 }
-# Enable production-like recipient handling in this Dev environment while
-# retaining a reversible test-only allowlist mode.
-variable "dev_call_recipient_mode" {
-  type        = string
-  default     = "live"
-  description = "Dev recipient policy: live permits valid assignment recipients; allowlist restricts calls to test numbers."
-  validation {
-    condition     = contains(["live", "allowlist"], var.dev_call_recipient_mode)
-    error_message = "dev_call_recipient_mode must be live or allowlist."
-  }
-}
-
-
 variable "qa_enable_auto_sync" {
   type        = bool
   default     = false
@@ -1187,20 +1174,6 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "ENVIRONMENT"
         value = var.environment
       }
-      dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
-        content {
-          name  = "DEV_CALL_ALLOWED_PHONES"
-          value = "+916384670687,+919999900001"
-        }
-      }
-      dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
-        content {
-          name  = "DEV_CALL_RECIPIENT_MODE"
-          value = var.dev_call_recipient_mode
-        }
-      }
       env {
         name  = "APP_ENV"
         value = var.environment == "dev" ? "development" : "production"
@@ -1404,20 +1377,6 @@ resource "google_cloud_run_v2_service" "worker" {
       env {
         name  = "ENVIRONMENT"
         value = var.environment
-      }
-      dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
-        content {
-          name  = "DEV_CALL_ALLOWED_PHONES"
-          value = "+916384670687,+919999900001"
-        }
-      }
-      dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
-        content {
-          name  = "DEV_CALL_RECIPIENT_MODE"
-          value = var.dev_call_recipient_mode
-        }
       }
       env {
         name  = "APP_ENV"
