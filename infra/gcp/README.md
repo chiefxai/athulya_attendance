@@ -1,6 +1,6 @@
 # GCP infrastructure
 
-This Terraform root supports environment-isolated GCP deployments. Set the required `environment` input to `dev` or `prod`; names and IAM identities are suffixed accordingly. Read [environment setup, deployment commands, cost estimates, CI/CD, and operational readiness](../ENVIRONMENTS.md) before applying.
+This Terraform root supports environment-isolated GCP deployments. Set the required `environment` input to `dev`, `qa`, or `prod`; names and IAM identities are suffixed accordingly. Read [environment setup, deployment commands, cost estimates, CI/CD, and operational readiness](../ENVIRONMENTS.md) before applying.
 
 The GCP side provisions Artifact Registry, Cloud Run API/worker/frontend, Cloud Functions Gen 2 handlers for Sarvam callbacks and Athulya synchronization, API Gateway, Cloud Tasks, Cloud Scheduler, Secret Manager IAM bindings, a private VPC/NAT and a private 4 GiB PostgreSQL and Redis VM with a 30 GiB disk and daily snapshots, plus a private GCS recordings bucket. The API Gateway uses `api_gateway_region` (`asia-northeast1` by default), separate from the application region, because API Gateway is not available in `asia-south1`.
 

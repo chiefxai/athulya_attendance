@@ -3,7 +3,7 @@ name: Production migration validation
 on:
   pull_request:
   push:
-    branches: [dev, 'feature/cloud-migration-production']
+    branches: [dev, testing, 'feature/cloud-migration-production']
 
 permissions:
   contents: read

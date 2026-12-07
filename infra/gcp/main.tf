@@ -93,12 +93,29 @@ variable "dev_call_recipient_mode" {
   }
 }
 
+# QA never permits arbitrary live recipients. An empty allowlist blocks all calls.
+variable "qa_call_allowed_phones" {
+  type        = list(string)
+  default     = []
+  description = "Consenting QA test recipients only, in Indian E.164 format. Empty blocks every outbound call."
+  validation {
+    condition     = alltrue([for phone in var.qa_call_allowed_phones : can(regex("^\\+91[6-9][0-9]{9}$", phone))])
+    error_message = "QA call recipients must be valid Indian E.164 mobile numbers."
+  }
+}
+
+variable "qa_enable_auto_sync" {
+  type        = bool
+  default     = false
+  description = "Enable the QA twice-daily sync only after configuring an isolated test Athulya integration."
+}
+
 variable "environment" {
   type        = string
-  description = "Isolated deployment name; use dev or prod."
+  description = "Isolated deployment name; use dev, qa, or prod."
   validation {
-    condition     = contains(["dev", "prod"], var.environment)
-    error_message = "environment must be dev or prod."
+    condition     = contains(["dev", "qa", "prod"], var.environment)
+    error_message = "environment must be dev, qa, or prod."
   }
 }
 variable "region" {
@@ -893,7 +910,7 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
       ENVIRONMENT  = var.environment
       APP_ENV      = var.environment == "dev" ? "development" : "production"
       APP_TIMEZONE = "Asia/Kolkata"
-      }, var.environment == "dev" ? {
+    }, var.environment == "dev" ? {
       MOCK_PLATFORM_UPSTREAM_URL   = google_cloud_run_v2_service.mock_athulya[0].uri
       MOCK_PLATFORM_CLOUD_RUN_AUTH = "true"
     } : {})
@@ -901,7 +918,7 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
       for_each = merge({
         DATABASE_URL                       = var.worker_secret_env["DATABASE_URL"]
         ATHULYA_CREDENTIALS_ENCRYPTION_KEY = var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"]
-        }, var.environment == "dev" ? {
+      }, var.environment == "dev" ? {
         ATHULYA_MOCK_API_KEY = google_secret_manager_secret.mock_platform_api_key[0].secret_id
       } : {})
       content {
@@ -954,7 +971,7 @@ resource "google_cloud_scheduler_job" "athulya_schedule_sync" {
   schedule         = "0 */12 * * *"
   time_zone        = "Asia/Kolkata"
   attempt_deadline = "600s"
-  paused           = var.aws_schedule_manager_url == ""
+  paused           = var.aws_schedule_manager_url == "" || (var.environment == "qa" && !var.qa_enable_auto_sync)
   retry_config {
     retry_count          = 3
     max_retry_duration   = "3600s"
@@ -1143,7 +1160,7 @@ resource "google_cloud_run_v2_service" "api" {
   ingress  = "INGRESS_TRAFFIC_ALL"
   template {
     service_account = google_service_account.api.email
-    scaling { max_instance_count = var.environment == "dev" ? 3 : 10 }
+    scaling { max_instance_count = var.environment == "dev" ? 3 : var.environment == "qa" ? 1 : 10 }
     containers {
       image = var.api_image
       ports { container_port = 3000 }
@@ -1160,17 +1177,17 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.environment
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name  = "DEV_CALL_ALLOWED_PHONES"
-          value = "+916384670687,+919999900001"
+          value = var.environment == "qa" ? join(",", var.qa_call_allowed_phones) : "+916384670687,+919999900001"
         }
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name  = "DEV_CALL_RECIPIENT_MODE"
-          value = var.dev_call_recipient_mode
+          value = var.environment == "qa" ? "allowlist" : var.dev_call_recipient_mode
         }
       }
       env {
@@ -1350,10 +1367,10 @@ resource "google_cloud_run_v2_service" "worker" {
   ingress  = "INGRESS_TRAFFIC_ALL"
   template {
     timeout                          = "110s"
-    max_instance_request_concurrency = 1
+    max_instance_request_concurrency = var.environment == "qa" ? 4 : 1
     scaling {
       min_instance_count = 0
-      max_instance_count = var.environment == "dev" ? 2 : 5
+      max_instance_count = var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5
     }
     service_account = google_service_account.worker.email
     containers {
@@ -1373,17 +1390,17 @@ resource "google_cloud_run_v2_service" "worker" {
         value = var.environment
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name  = "DEV_CALL_ALLOWED_PHONES"
-          value = "+916384670687,+919999900001"
+          value = var.environment == "qa" ? join(",", var.qa_call_allowed_phones) : "+916384670687,+919999900001"
         }
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name  = "DEV_CALL_RECIPIENT_MODE"
-          value = var.dev_call_recipient_mode
+          value = var.environment == "qa" ? "allowlist" : var.dev_call_recipient_mode
         }
       }
       env {
@@ -1572,9 +1589,9 @@ resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker" {
   member   = "serviceAccount:${google_service_account.api_gateway.email}"
 }
 
-# Dev-only manual-import wakeup. No EventBridge dependency and no call dispatch.
+# Dev/QA manual-import wakeup. No EventBridge dependency and no call dispatch.
 resource "google_cloud_run_v2_service_iam_member" "scheduler_invokes_import_worker" {
-  count    = var.environment == "dev" ? 1 : 0
+  count    = contains(["dev", "qa"], var.environment) ? 1 : 0
   project  = var.project_id
   name     = google_cloud_run_v2_service.worker.name
   location = google_cloud_run_v2_service.worker.location
@@ -1583,7 +1600,7 @@ resource "google_cloud_run_v2_service_iam_member" "scheduler_invokes_import_work
 }
 
 resource "google_cloud_scheduler_job" "import_worker" {
-  count            = var.environment == "dev" ? 1 : 0
+  count            = contains(["dev", "qa"], var.environment) ? 1 : 0
   project          = var.project_id
   name             = "attendance-${var.environment}-import-worker"
   description      = "Drain due manual Athulya import jobs without running outbound call dispatch or maintenance."
@@ -1649,7 +1666,7 @@ resource "google_cloud_run_v2_service" "frontend" {
   ingress             = "INGRESS_TRAFFIC_ALL"
   deletion_protection = false
   template {
-    scaling { max_instance_count = var.environment == "dev" ? 3 : 10 }
+    scaling { max_instance_count = var.environment == "dev" ? 3 : var.environment == "qa" ? 1 : 10 }
     containers {
       image = var.frontend_image
       ports { container_port = 4173 }

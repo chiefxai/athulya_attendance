@@ -15,11 +15,16 @@ terraform {
 variable "aws_region" { type = string }
 variable "environment" {
   type        = string
-  description = "Isolated deployment name; use dev or prod."
+  description = "Isolated deployment name; use dev, qa, or prod."
   validation {
-    condition     = contains(["dev", "prod"], var.environment)
-    error_message = "environment must be dev or prod."
+    condition     = contains(["dev", "qa", "prod"], var.environment)
+    error_message = "environment must be dev, qa, or prod."
   }
+}
+variable "qa_enable_recovery" {
+  type        = bool
+  default     = false
+  description = "Enable the QA recovery wakeup only after QA credentials, database and gateway are verified."
 }
 variable "api_gateway_url" {
   type        = string
@@ -56,7 +61,7 @@ resource "aws_cloudwatch_event_rule" "attendance_tick" {
   name                = "attendance-${var.environment}-scheduled-maintenance"
   description         = "Wake the durable attendance job queue once per minute"
   schedule_expression = "rate(1 minute)"
-  is_enabled          = true
+  is_enabled          = var.environment != "qa" || var.qa_enable_recovery
 }
 
 resource "aws_sqs_queue" "scheduler_dlq" {

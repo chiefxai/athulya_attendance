@@ -332,6 +332,13 @@ test("Dev placement suppresses an unapproved caregiver before requesting a provi
   assert.equal(statusChanges.at(-1).patch.reason, "dev_recipient_not_allowlisted");
 });
 
+test("QA blocks every recipient by default and never bypasses the explicit allowlist", () => {
+  const qa = { ENVIRONMENT: "qa", DEV_CALL_RECIPIENT_MODE: "live" };
+  assert.equal(isAllowedDevCallRecipient("+919876543210", qa), false);
+  assert.equal(isAllowedDevCallRecipient("+919876543210", { ...qa, DEV_CALL_ALLOWED_PHONES: "+919876543210" }), true);
+  assert.equal(isAllowedDevCallRecipient("+919876543211", { ...qa, DEV_CALL_ALLOWED_PHONES: "+919876543210" }), false);
+});
+
 test("Dev live recipient mode accepts valid Indian mobiles outside the test allowlist", () => {
   const env = { ENVIRONMENT: "dev", DEV_CALL_RECIPIENT_MODE: "live" };
   assert.equal(isAllowedDevCallRecipient("+919876543210", env), true);

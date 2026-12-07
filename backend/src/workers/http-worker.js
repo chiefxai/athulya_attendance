@@ -47,7 +47,7 @@ async function main() {
   // expose this route through the public API gateway or grant public invoker.
   // The restricted batch never enqueues maintenance or dispatches calls.
   app.post("/api/call-service/internal/worker/import-tick", async (_req, res) => {
-    if (process.env.ENVIRONMENT !== "dev") return res.status(404).send();
+    if (!["dev", "qa"].includes(process.env.ENVIRONMENT)) return res.status(404).send();
     try {
       const batch = await processDueJobs({
         queue: runtime.queue,
