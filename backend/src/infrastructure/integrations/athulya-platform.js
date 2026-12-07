@@ -377,7 +377,36 @@ function latestDueAthulyaSyncSlot(now = new Date(), { timeZone = process.env.APP
   return { key: `${local.year}-${local.month}-${local.day}T${String(hour).padStart(2, "0")}:00`, at };
 }
 
-async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchImpl = fetch }) {
+// Only reconcile absence when the response declares complete date coverage.
+function authoritativeSnapshotScope(payload, records, filters) {
+  const validDate = v => typeof v==="string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10)===v;
+  const from=filters.from_date,to=filters.to_date;
+  if(!validDate(from)||!validDate(to)||from>to) throw new Error("Snapshot sync requires valid date bounds");
+  if(!payload || String(payload.status).toLowerCase()!=="success" || !Array.isArray(payload.data)
+    || payload.total==null || !Number.isInteger(Number(payload.total)) || Number(payload.total)!==payload.data.length
+    || payload.data.length>=5000 || records.length!==payload.data.length
+    || payload.next || payload.next_page || payload.next_cursor || payload.has_more || payload.hasMore || payload.pagination || payload.links?.next
+    || !validDate(payload.date_from) || !validDate(payload.date_to) || payload.date_from>from || payload.date_to<to)
+    throw new Error("Athulya snapshot completeness or date coverage could not be verified");
+  const identities=new Set();
+  for(const item of records){
+    const raw=item.source,id=String(raw.schedule_id??"").trim(),pk=String(raw.schedule_pk??"").trim();
+    const key=JSON.stringify([id,pk,item.scheduleDate]);
+    if(!id || !validDate(item.scheduleDate) || !validDate(item.scheduleEndDate) || item.scheduleEndDate<item.scheduleDate
+      || item.scheduleDate<payload.date_from || item.scheduleDate>payload.date_to || identities.has(key)
+      || !(raw.schedule_date || raw.check_in_date || raw.checkin_date || raw.start_date || raw.schedule_start_date || raw.check_in_datetime || raw.checkInDateTime || raw.scheduled_start_at || raw.start_datetime || raw.startDateTime)
+      || (raw.caregiver_schedule_count!=null && (!Number.isInteger(Number(raw.caregiver_schedule_count)) || Number(raw.caregiver_schedule_count)!==item.caregivers.length))
+      || (raw.caregiver_schedules!=null && !Array.isArray(raw.caregiver_schedules))
+      || (Array.isArray(raw.caregiver_schedules) && raw.caregiver_schedules.length!==item.caregivers.length))
+      throw new Error("Athulya snapshot contains invalid, duplicate or incomplete schedule records");
+    if((filters.care_manager_id && String(raw.care_manager_id??"")!==String(filters.care_manager_id))
+      || (filters.client_id && String(raw.patient_id??"")!==String(filters.client_id)))
+      throw new Error("Athulya returned a schedule outside the requested identity scope");
+    identities.add(key);
+  }
+  return {fromDate:from,toDate:to,coverageFrom:payload.date_from,reconcileMissing:!filters.care_manager_id&&!filters.client_id&&!filters.branch_id};
+}
+async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchImpl = fetch, requireCompleteSnapshot = false }) {
   if (!apiKey) throw new Error("Athulya API key is not configured");
   const base = validateBaseUrl(apiBaseUrl);
   const url = new URL(`${base}/caremanager/clients`);
@@ -402,12 +431,14 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
       let payload;
       try { payload = JSON.parse(text); } catch { throw new Error("Athulya response was not valid JSON"); }
       const records = sourceRecords(payload);
+      const scope = requireCompleteSnapshot ? authoritativeSnapshotScope(payload,records,filters) : null;
       const fromDate = filters.from_date ? String(filters.from_date) : null;
       const toDate = filters.to_date ? String(filters.to_date) : null;
       // Keep only shifts that include the requested day, even when check-in starts earlier or checkout ends later.
-      return records.filter(({ scheduleDate, scheduleEndDate }) => scheduleDate && scheduleEndDate
+      const scoped = records.filter(({ scheduleDate, scheduleEndDate }) => scheduleDate && scheduleEndDate
         && (!fromDate || scheduleEndDate >= fromDate)
         && (!toDate || scheduleDate <= toDate));
+      return requireCompleteSnapshot ? {records:scoped,scope} : scoped;
     } finally { clearTimeout(timeout); }
   });
 }
@@ -448,12 +479,13 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
   return async ({ runId, organizationId, filters = {} }) => {
     try {
       const connection = await resolveAthulyaConnection(repository, organizationId);
-      const records = await fetchAthulyaSchedules({
+      const observedAt = queue.getDatabaseTime ? await queue.getDatabaseTime() : new Date();
+      const {records,scope} = await fetchAthulyaSchedules({
         apiBaseUrl: connection.apiBaseUrl,
         apiKey: connection.apiKey,
-        filters,
+        filters, requireCompleteSnapshot:true,
       });
-      const upserted = await repository.upsertAthulyaSchedules(organizationId, records);
+      const upserted = await repository.upsertAthulyaSchedules(organizationId, records,{...scope,observedAt});
       const callSettings = await repository.getOrganizationCallSettings(organizationId);
       const fromNumber = resolveAttendanceCallerId(callSettings);
       const configuredGrace = Number(callSettings.lateScheduleGraceMinutes ?? process.env.ATHULYA_LATE_SCHEDULE_GRACE_MINUTES ?? 2);
@@ -468,10 +500,8 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
         const scheduleId = String(source.schedule_id || "").trim();
         const schedulePk = String(source.schedule_pk || "").trim();
         if (!scheduleId) { skippedSchedules += 1; continue; }
-        if (["cancelled", "canceled", "completed", "complete"].includes(status)) {
-          await repository.cancelActiveAthulyaAttendanceSessions({ organizationId, scheduleId, schedulePk, scheduleDate:item.scheduleDate, sourceStatus: status });
-          continue;
-        }
+        // Terminal closure is performed atomically with the source snapshot.
+        if (["cancelled", "canceled", "completed", "complete"].includes(status)) continue;
         if (!["pending", "scheduled", "active", "confirmed", "approved", "assigned", "in_progress"].includes(status)) {
           skippedSchedules += 1;
           console.warn(`[athulya-sync] not scheduling calls for unrecognized schedule status schedule=${scheduleId} status=${status || "empty"}`);
@@ -501,13 +531,13 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
           const language = String(staff.language || patient.language || "ta").trim().toLowerCase();
           const result = await repository.createAthulyaAttendanceSession({
             organizationId, scheduleId, schedulePk, caregiverId, staff, patient, fromNumber,
-            scheduledStartAt, scheduledEndAt, language, sourceStatus: status,
+            scheduledStartAt, scheduledEndAt, language, sourceStatus: status, requireCurrentSource:true,
             metadata: {
               careManagerId: manager.id,
               careManagerName: manager.name,
               careManagerPhone: manager.phone,
               noCaregiverAssigned,
-              ...(!scheduledStartAt || !scheduledEndAt || localDateInTimeZone(new Date(scheduledStartAt)) !== item.scheduleDate ? {athulyaScheduleDate:item.scheduleDate} : {}),
+              athulyaScheduleDate:item.scheduleDate,
               branch: String(source.branch || "").trim(),
               serviceName: String(source.service_name || "").trim(),
               vendorCompany: String(source.vendor_company || "ATHULYA").trim() || "ATHULYA",
