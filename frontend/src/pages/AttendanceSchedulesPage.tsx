@@ -259,7 +259,7 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
       else if (stageStatus.status === "review") displayStatus = "needs review";
       const displayTime = stageScheduledTime;
       const actualLabel = stageStatus.status === "confirmed" ? actualAttendanceLabel(recordDueAt, stageStatus.reportedAt) : null;
-      const stageHint = localStageHint([record], stage, scheduleDate, retryLimit);
+      const stageHint = !closed || ["unresolved","review","not_answered","missed"].includes(stageStatus.status) ? localStageHint([record], stage, scheduleDate, retryLimit) : null;
       const closureHint = closed ? attendanceClosureReason(record, externalStatus) : "";
       const hint = [stageHint,closureHint].filter(Boolean).join(" · ");
       const displayDayHint = scheduleDayHint(displayTime, referenceDate, true, todayInIndia(new Date(now)));

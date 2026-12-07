@@ -40,7 +40,7 @@ export function chiefVoiceDisplayText(value: string): string {
     sarvam_terminal_webhook_missing: "Call verification pending",
     sarvam_provider_capacity: "Call capacity reached",
   };
-  return labels[code] || value.replace(/sarvam/gi,"ChiefVoice").replace(/[_.-]+/g," ");
+  return labels[code] || value.replace(/sarvam/gi,"ChiefVoice").replace(/_/g," ");
 }
 /** Preserve resolved and unresolved outcomes on closure, instead of
  * presenting every non-confirmed stage as a stopped verification. */

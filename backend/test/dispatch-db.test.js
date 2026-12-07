@@ -154,4 +154,8 @@ test("confirmed check-in survives source status changes and an untouched five-da
  assert.equal(updated.status,"queued");assert.equal(new Date(updated.run_at).getTime(),later.getTime());
  const outbox=(await pool.query("SELECT run_at,status FROM attendance_schedule_outbox WHERE job_id=$1",[job.id])).rows[0];
  assert.equal(outbox.status,"pending");assert.equal(new Date(outbox.run_at).getTime(),later.getTime());
+ await pool.query("UPDATE attendance_jobs SET status=\'running\',attempts=1 WHERE id=$1",[job.id]);
+ const blocked=await repository.createAthulyaAttendanceSession({...assignment,scheduledEndAt:new Date(Date.now()+7*86400000)});
+ assert.equal(blocked.session,null);
+ assert.equal((await repository.getAttendanceSession(session.id)).checkInStatus,"confirmed");
 });

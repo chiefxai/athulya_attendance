@@ -903,7 +903,7 @@ class PostgresRepository {
       const stale = active.rows.filter((row) => row.schedule_version !== scheduleVersion);
       for (const row of stale) {
         const attempts = await client.query("SELECT COUNT(*)::int AS count FROM attendance_call_attempts WHERE session_id=$1", [row.id]);
-        if (Number(attempts.rows[0]?.count) > 0) {
+        if (Number(attempts.rows[0]?.count) > 0 || row.check_in_status === "confirmed" || row.check_out_status === "confirmed") {
           await client.query("COMMIT");
           return { session: null, skippedReason: "schedule_changed_after_call_attempt" };
         }
