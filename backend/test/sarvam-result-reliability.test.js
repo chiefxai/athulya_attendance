@@ -22,7 +22,11 @@ for (const role of ["employee", "care_manager"]) {
           assert.equal(client, tx);
           assert.equal(stage, "check_out");
           calls.push(status);
-          if (status === "review") assert.equal(patch.reason, "sarvam_result_stage_mismatch");
+          if (status === "review") {
+            assert.equal(patch.reason, "sarvam_result_stage_mismatch");
+            assert.equal(patch.expectedStage,"check_out");
+            assert.equal(patch.returnedStage,"check_in");
+          }
           if (status === "processing") assert.equal(patch.reason, "chiefvoice_post_call_completed");
         },
         async saveCallOutcome(id, outcome, client) { assert.equal(client, tx); assert.equal(id, "internal"); assert.ok(outcome); calls.push("outcome"); },

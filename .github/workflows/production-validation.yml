@@ -25,7 +25,7 @@ jobs:
         run: npm ci && npm test
       - name: Frontend build
         working-directory: frontend
-        run: npm ci && npm run build
+        run: npm ci && npm test && npm run build
 
   dispatch-database:
     runs-on: ubuntu-latest
