@@ -43,7 +43,13 @@ function overnightCheckoutMatches(session, item, caregiver) {
   const actual = Date.parse(json(session.active_context)?.checkIn?.reportedAt);
   const employee = json(session.employee) || {}, patient = json(session.patient) || {};
   const phone = normalizeIndianMobile(caregiver.phone);
-  return timing.source === "caregiver_schedule" && Number.isFinite(start) && Number.isFinite(end) &&
+  // Patient-level times are safe only when the resolver identifies one
+  // unambiguous caregiver. Unlike a caregiver-specific revision, inherited
+  // timing must match both stored stage times.
+  const eligibleTiming = timing.source === "caregiver_schedule"
+    ? Boolean(caregiver.caregiverScheduleId)
+    : timing.source === "patient_schedule" && sameTimestamp(session.scheduled_end_at,timing.scheduledEndAt);
+  return eligibleTiming && Number.isFinite(start) && Number.isFinite(end) &&
     end > start && localDateInTimeZone(new Date(start)) !== localDateInTimeZone(new Date(end)) &&
     sameTimestamp(session.scheduled_start_at, timing.scheduledStartAt) &&
     Number.isFinite(actual) && actual >= start - 2 * 60 * 60_000 && actual < end &&
@@ -583,7 +589,7 @@ class PostgresRepository {
     const protectedIds = [];
     const queue = new PostgresJobQueue(this.pool);
     for (const caregiver of item.caregivers) {
-      if (!caregiver.id || !caregiver.caregiverScheduleId) continue;
+      if (!caregiver.id) continue;
       const matches = await client.query(
         `SELECT s.* FROM attendance_sessions s WHERE organization_id=$1 AND external_assignment_id=$2
           AND assignment_metadata->>'source'='athulya_schedule_sync'
@@ -635,7 +641,7 @@ class PostgresRepository {
       ))) continue;
       await this.stopAthulyaPendingJobs([row.id],client);
       const generation=Number(task.dispatch_generation || 0)+1;
-      const marker={source:"premature_completion",caregiverScheduleId:String(caregiver.caregiverScheduleId),
+      const marker={source:"premature_completion",caregiverScheduleId:String(caregiver.caregiverScheduleId || ""),
         startAt:timing.scheduledStartAt,endAt:timing.scheduledEndAt};
       const context={status:"scheduled",reason:"overnight_checkout_recovered",nextCallAt:null};
       await client.query(
