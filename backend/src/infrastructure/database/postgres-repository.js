@@ -4,7 +4,7 @@ const crypto = require("node:crypto");
 const callAnalytics = require("./call-analytics");
 const integrationMonitoring = require("./integration-monitoring");
 const { retryCountForStage } = require("../../domain/attendance/retry-policy");
-const { sourceRecords, resolveCaregiverTiming, resolveNoCaregiverTiming, localDateInTimeZone } = require("../integrations/athulya-platform");
+const { sourceRecords, resolveCaregiverTiming, resolveNoCaregiverTiming, localDateInTimeZone, resolveAttendanceCallerId } = require("../integrations/athulya-platform");
 
 function json(value) { return typeof value === "string" ? JSON.parse(value) : value; }
 const isoOrNull = value => value == null ? null : new Date(value).toISOString();
@@ -964,7 +964,7 @@ class PostgresRepository {
   }
 
   async createAthulyaAttendanceSession({ organizationId, scheduleId, schedulePk = "", caregiverId, staff, patient,
-    fromNumber, scheduledStartAt, scheduledEndAt, language, sourceStatus = "", metadata = {}, requireCurrentSource = false }) {
+    fromNumber, scheduledStartAt, scheduledEndAt, language, sourceStatus = "", metadata = {}, requireCurrentSource = false, onlyIfNoHistory = false }) {
     if (!scheduledStartAt && !scheduledEndAt) throw new Error("Athulya attendance requires at least one configured stage");
     const operationalIdentity = {
       scheduleId, schedulePk, caregiverId, staff, patient, callProvider: process.env.CALL_PROVIDER || "sarvam", fromNumber,
@@ -995,6 +995,15 @@ class PostgresRepository {
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1), 7341)",[organizationId]);
         const current=await this.athulyaSessionTimingCurrent({organization_id:organizationId,external_assignment_id:scheduleId,assignment_metadata:assignmentMetadata,scheduled_start_at:scheduledStartAt,scheduled_end_at:scheduledEndAt},client);
         if(!current){await client.query("COMMIT");return {session:null,skippedReason:"source_snapshot_changed"};}
+      }
+      if(onlyIfNoHistory){
+        const history=await client.query(`SELECT 1 FROM attendance_sessions WHERE organization_id=$1 AND external_assignment_id=$2
+          AND assignment_metadata->>'source'='athulya_schedule_sync'
+          AND COALESCE(assignment_metadata->>'athulyaSchedulePk','')=$3
+          AND COALESCE(assignment_metadata->>'athulyaCaregiverId','')=$4
+          AND COALESCE(assignment_metadata->>'athulyaScheduleDate',(COALESCE(scheduled_start_at,scheduled_end_at) AT TIME ZONE $6)::date::text)=$5 LIMIT 1`,
+          [organizationId,scheduleId,schedulePk,caregiverId,metadata.athulyaScheduleDate,process.env.APP_TIMEZONE||"Asia/Kolkata"]);
+        if(history.rowCount){await client.query("COMMIT");return {session:null,skippedReason:"existing_attendance_history"};}
       }
       const active = await client.query(
         `SELECT * FROM attendance_sessions
@@ -1248,13 +1257,43 @@ class PostgresRepository {
     };
   }
 
+  // A source-only row has no task UUID. Resolve it from the current snapshot,
+  // never from client-supplied phone numbers or fabricated attendance timings.
+  async prepareUnqueuedAthulyaRetry(organizationId,{scheduleId,caregiverId,stage,scheduledAt}){
+    const conflict=message=>Object.assign(new Error(message),{status:409});
+    const {rows}=await this.pool.query("SELECT raw_source_data FROM athulya_schedules WHERE id=$1 AND organization_id=$2 AND source_present",[scheduleId,organizationId]);
+    if(!rows[0]) throw conflict("Schedule is no longer present in Athulya. Refresh the list.");
+    const raw=json(rows[0].raw_source_data),[item]=sourceRecords([raw]);
+    const status=String(raw.schedule_status||"").trim().toLowerCase().replace(/[\\s-]+/g,"_");
+    if(!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(status)) throw conflict("The source schedule is closed or not eligible.");
+    const caregiver=item.caregivers.find(c=>c.id===caregiverId);
+    if(!caregiver || ["completed","complete","cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())) throw conflict("Caregiver assignment is no longer eligible.");
+    const timing=resolveCaregiverTiming(item,caregiver);
+    const at=stage==="check_in"?timing.scheduledStartAt:timing.scheduledEndAt;
+    const now=new Date();
+    if(!at || !sameTimestamp(at,scheduledAt) || Date.parse(at)>now.getTime() || localDateInTimeZone(new Date(at))!==localDateInTimeZone(now)) throw conflict("Only a due, current-day source duty can be recovered. Refresh the list.");
+    const [staff,patientRecord,settings]=await Promise.all([this.getActiveStaffDirectoryRecord(organizationId,caregiverId),this.getActivePatientDirectoryRecord(organizationId,String(raw.patient_id||"").trim()),this.getOrganizationCallSettings(organizationId)]);
+    const {normalizeIndianMobile}=require("../../domain/attendance/phone-number");
+    const phone=normalizeIndianMobile(caregiver.phone);
+    if(!staff || !phone || phone!==normalizeIndianMobile(staff.phoneNumber)) throw conflict("Current caregiver phone is missing or inconsistent. Sync schedules first.");
+    const fromNumber=resolveAttendanceCallerId(settings);
+    if(!fromNumber) throw conflict("Configure a caller ID before retrying.");
+    const patient=patientRecord||{id:String(raw.patient_id||"").trim(),name:String(raw.client_name||"").trim(),phoneNumber:"",address:String(raw.patient_address||"").trim(),language:"ta",patientUhid:String(raw.patient_uhid||"").trim(),branch:String(raw.branch||"").trim()};
+    const result=await this.createAthulyaAttendanceSession({organizationId,scheduleId:String(raw.schedule_id||"").trim(),schedulePk:String(raw.schedule_pk||"").trim(),caregiverId,staff,patient,fromNumber,
+      scheduledStartAt:timing.scheduledStartAt,scheduledEndAt:timing.scheduledEndAt,language:String(staff.language||patient.language||"ta").trim().toLowerCase(),sourceStatus:status,requireCurrentSource:true,onlyIfNoHistory:true,
+      metadata:{careManagerId:String(raw.care_manager_id||"").trim(),careManagerName:String(raw.care_manager_name||"").trim(),careManagerPhone:String(raw.care_manager_phone||"").trim(),noCaregiverAssigned:false,athulyaScheduleDate:item.scheduleDate,branch:String(raw.branch||"").trim(),serviceName:String(raw.service_name||"").trim(),vendorCompany:String(raw.vendor_company||"ATHULYA").trim()||"ATHULYA"}});
+    const task=stage==="check_in"?result.session?.checkInTask:result.session?.checkOutTask;
+    if(!task?.id) throw conflict("An attendance session already exists or the source changed. Refresh or review attendance history before retrying.");
+    return task.id;
+  }
+
   async inspectAttendanceTaskRetries(organizationId, taskIds, client = this.pool) {
     const results = [];
     for (const taskId of taskIds) {
       const taskResult = await client.query(
         `SELECT t.id,t.assignment_session_id,t.stage,t.status,t.scheduled_at,
                 NULLIF(t.active_context->>'nextCallAt','')::timestamptz AS next_call_at,
-                s.session_status
+                s.session_status,s.organization_id,s.external_assignment_id,s.assignment_metadata,s.scheduled_start_at,s.scheduled_end_at,t.dispatch_generation
          FROM attendance_stage_tasks t
          JOIN attendance_sessions s ON s.id=t.assignment_session_id
          WHERE t.id=$1 AND t.organization_id=$2 AND s.organization_id=$2
@@ -1269,9 +1308,9 @@ class PostgresRepository {
 
       const [attemptsResult, pendingJobsResult] = await Promise.all([
         client.query(
-          `SELECT id,attempt_number,status,provider_call_id
+          `SELECT id,attempt_number,status,provider_call_id,call_target_role
            FROM attendance_call_attempts
-           WHERE organization_id=$1 AND session_id=$2 AND stage=$3 AND call_target_role='employee'
+           WHERE organization_id=$1 AND session_id=$2 AND stage=$3
            ORDER BY attempt_number DESC,created_at DESC`,
           [organizationId, task.assignment_session_id, task.stage],
         ),
@@ -1284,19 +1323,22 @@ class PostgresRepository {
         ),
       ]);
       const attempts = attemptsResult.rows;
-      const latest = attempts[0] || null;
+      const employeeAttempts=attempts.filter(a=>!a.call_target_role||a.call_target_role==="employee");
+      const latest = employeeAttempts[0] || null;
       const latestStatus = String(latest?.status || "").toLowerCase().replaceAll(/[_-]/g, " ");
       const taskStatus = String(task.status || "").toLowerCase().replaceAll(/[_-]/g, " ");
       const scheduledAt = new Date(task.scheduled_at).getTime();
       const nextCallAt = task.next_call_at ? new Date(task.next_call_at).getTime() : null;
       const pendingAttempt = attempts.find((attempt) =>
-        ["scheduled", "placing", "starting", "calling", "ringing", "answered", "in progress", "inprogress"].includes(
+        ["scheduled", "placing", "starting", "calling", "ringing", "answered", "in progress", "inprogress", "timeout unknown"].includes(
           String(attempt.status).toLowerCase().replaceAll(/[_-]/g, " "),
         )) || null;
       const ambiguousPlacementWithProviderId = latestStatus === "placement failed" && Boolean(latest?.provider_call_id);
       const retryableTask = task.scheduled_at != null && task.status !== 'not_assigned' && Number.isFinite(scheduledAt) && scheduledAt < Date.now()
         && !["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in progress"].includes(taskStatus);
-      const reason = !["active", "exception"].includes(String(task.session_status || "").toLowerCase())
+      const sourceCurrent = await this.athulyaSessionTimingCurrent(task,client,task.stage);
+      const managerOnly=json(task.assignment_metadata)?.noCaregiverAssigned===true;
+      const reason = !sourceCurrent || managerOnly ? "source_not_retryable" : !["active", "exception"].includes(String(task.session_status || "").toLowerCase())
         ? "session_not_retryable"
         : nextCallAt != null && Number.isFinite(nextCallAt) && nextCallAt > Date.now() ? "retry_scheduled_in_future"
           : !retryableTask ? "task_not_retryable"
@@ -1313,7 +1355,8 @@ class PostgresRepository {
         latestProviderCallId: latest?.provider_call_id || null,
         hasPendingAttempt: Boolean(pendingAttempt),
         hasPendingJob: pendingJobsResult.rowCount > 0,
-        nextAttemptNumber: attempts.reduce((max, attempt) => Math.max(max, Number(attempt.attempt_number) || 0), 0) + 1,
+        nextAttemptNumber: employeeAttempts.reduce((max, attempt) => Math.max(max, Number(attempt.attempt_number) || 0), 0) + 1,
+        dispatchGeneration:Number(task.dispatch_generation||0),
         eligible: !reason,
         reason,
       });

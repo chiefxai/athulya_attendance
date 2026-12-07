@@ -1214,12 +1214,18 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
   });
   router.post("/attendance-tasks/retry", async (req, res) => {
     if (!requireAdmin(req, res)) return;
-    const taskIds = parseAttendanceRetryTaskIds(req.body);
+    let taskIds = parseAttendanceRetryTaskIds(req.body);
     const confirmedTaskIds = parseAttendanceRetryTaskIds({ taskIds: req.body?.confirmedTaskIds });
-    if (!taskIds || !confirmedTaskIds || taskIds.join(",") !== confirmedTaskIds.join(",")) {
+    const source=req.body?.source;
+    if(source){
+      if(req.body.confirmedSource!==true || req.body.taskIds || req.body.confirmedTaskIds
+        || !parseAttendanceRetryTaskIds({taskIds:[source.scheduleId]}) || typeof source.caregiverId!=="string" || !source.caregiverId.trim() || source.caregiverId.length>100
+        || !["check_in","check_out"].includes(source.stage) || typeof source.scheduledAt!=="string" || !Number.isFinite(Date.parse(source.scheduledAt))) return res.status(400).json({error:"Confirm a valid source duty and stage."});
+    }else if (!taskIds || !confirmedTaskIds || taskIds.join(",") !== confirmedTaskIds.join(",")) {
       return res.status(400).json({ error: "confirmedTaskIds must exactly match the unique taskIds list." });
     }
     try {
+      if(source) taskIds=[await repository.prepareUnqueuedAthulyaRetry(org(req),source)];
       const result = await queue.transaction(async (client) => {
         const eligibility = await repository.inspectAttendanceTaskRetries(org(req), taskIds, client);
         if (eligibility.some((task) => !task.eligible)) return { eligibility, enqueued: [] };
@@ -1232,7 +1238,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
           const idempotencyKey = `admin-task-retry:${task.taskId}:${crypto.randomUUID()}`;
           const job = await queue.enqueue("place_call", {
             sessionId: task.sessionId, taskId: task.taskId, stage: task.stage,
-            attemptNumber: retry.attemptNumber, callTargetRole: "employee", technicalFailureRetry: true,
+            attemptNumber: retry.attemptNumber, callTargetRole: "employee", technicalFailureRetry: true, stageGeneration:task.dispatchGeneration,
           }, { idempotencyKey, client });
           enqueued.push({ taskId: task.taskId, stage: task.stage, attemptId: retry.attemptId, jobId: job?.id || null });
         }
