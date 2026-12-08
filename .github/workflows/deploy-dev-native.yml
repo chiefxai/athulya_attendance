@@ -147,7 +147,8 @@ jobs:
           native=true
           fence=true
           if [[ "$PHASE" == enable ]]; then enable=true; fi
-          if [[ "$PHASE" == fence ]]; then native=false; fi
+          # Keep the prepared native queues and IAM in desired configuration.
+          # The fence target and exact-change guard prevent runtime activation here.
           if [[ "$PHASE" == prepare ]]; then fence=false; fi
           jq --arg image "$api" --arg gateway "https://$gateway" --arg mock "$mock" --argjson enable "$enable" --argjson native "$native" --argjson fence "$fence" '
             .api_image=$image | .worker_image=$image | .sarvam_gateway_origin=$gateway |

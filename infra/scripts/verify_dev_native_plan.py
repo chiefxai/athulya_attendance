@@ -101,11 +101,23 @@ def check(plan, phase, project):
             raise ValueError("Unexpected change: " + address)
         if phase == "fence":
             before = change.get("before") or {}
+            # The Google IAM provider normalizes name to the fully-qualified
+            # service resource ID. Accept only that exact ID or the short name
+            # with explicit matching project and location.
+            full_name = f"projects/{project}/locations/asia-south1/services/attendance-dev-worker"
+            name = before.get("name")
+            full_identity = (name == full_name and before.get("project") in (None, "", project)
+                             and before.get("location") in (None, "", "asia-south1"))
+            short_identity = (name == "attendance-dev-worker" and before.get("project") == project
+                              and before.get("location") == "asia-south1")
+            expected_member = f"serviceAccount:attendance-dev-api-gateway@{project}.iam.gserviceaccount.com"
             if (address not in (FENCE, FENCE + "[0]") or actions != ["delete"] or resource.get("deposed") or
-                before.get("name") != "attendance-dev-worker" or before.get("location") != "asia-south1" or
-                before.get("project") != project or before.get("role") != "roles/run.invoker" or
-                before.get("member") != f"serviceAccount:attendance-dev-api-gateway@{project}.iam.gserviceaccount.com"):
-                raise ValueError("Only the exact Dev gateway worker invoker grant may be revoked: " + address)
+                not (full_identity or short_identity) or before.get("role") != "roles/run.invoker" or
+                before.get("member") != expected_member or before.get("condition")):
+                raise ValueError("Only the exact unconditional Dev gateway worker invoker grant may be revoked: " +
+                                 address + " (service_identity_match=" + str(full_identity or short_identity) +
+                                 ", role_match=" + str(before.get("role") == "roles/run.invoker") +
+                                 ", member_match=" + str(before.get("member") == expected_member) + ")")
             changes.append((address, actions))
             continue
         if "delete" in actions:
