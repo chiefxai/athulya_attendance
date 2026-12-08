@@ -1,0 +1,72 @@
+name: Inspect Dev legacy AWS triggers (read only)
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - ".github/workflows/inspect-dev-aws-legacy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  inventory:
+    if: github.ref == 'refs/heads/dev' && vars.DEV_NATIVE_CUTOVER == 'true'
+    environment: dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      EXPECTED_ACCOUNT: ${{ vars.AWS_DEV_ACCOUNT_ID }}
+      AWS_REGION: ${{ vars.AWS_DEV_REGION }}
+      AWS_PAGER: ""
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEV_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_DEV_REGION }}
+      - name: Verify Dev AWS identity
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_ACCOUNT" =~ ^[0-9]{12}$ ]]
+          test "$AWS_REGION" = ap-south-1
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$EXPECTED_ACCOUNT"
+          echo "Dev AWS identity verified."
+      - name: Read legacy triggers and queue counters
+        run: |
+          set -euo pipefail
+          echo "EventBridge maintenance rule:"
+          aws events describe-rule --name attendance-dev-scheduled-maintenance \
+            --query '{Name:Name,State:State,Schedule:ScheduleExpression}' --output json
+          echo "EventBridge maintenance target:"
+          aws events list-targets-by-rule --rule attendance-dev-scheduled-maintenance \
+            --query 'Targets[].{Id:Id,Arn:Arn}' --output json
+          echo "Lambda SQS event source mappings:"
+          aws lambda list-event-source-mappings --function-name attendance-dev-sqs-worker-bridge \
+            --query 'EventSourceMappings[].{UUID:UUID,State:State,EventSourceArn:EventSourceArn,BatchSize:BatchSize,MaximumConcurrency:ScalingConfig.MaximumConcurrency}' --output json
+          echo "Enabled dynamically created legacy schedules:"
+          aws scheduler list-schedules --group-name attendance-dev-call-jobs --state ENABLED \
+            --query 'length(Schedules)' --output json
+          echo "Dev queue counts (no message bodies):"
+          for name in attendance-dev-worker-wake attendance-dev-worker-dlq attendance-dev-scheduler-dlq attendance-dev-schedule-delivery-dlq; do
+            echo "$name"
+            queue="$(aws sqs get-queue-url --queue-name "$name" --queue-owner-aws-account-id "$EXPECTED_ACCOUNT" --query QueueUrl --output text)"
+            aws sqs get-queue-attributes --queue-url "$queue" \
+              --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible ApproximateNumberOfMessagesDelayed \
+              --query Attributes --output json
+          done
+      - name: Correlate Lambda failures with GCP request window
+        run: |
+          set -euo pipefail
+          start="$(date -u -d '2026-12-08T19:58:00Z' +%s)000"
+          end="$(date -u -d '2026-12-08T20:04:00Z' +%s)000"
+          # Return matching timestamps only. Never emit message payloads or tokens.
+          if aws logs filter-log-events --log-group-name /aws/lambda/attendance-dev-sqs-worker-bridge \
+            --start-time "$start" --end-time "$end" \
+            --filter-pattern '{ $.event = "sqs_worker_dispatch_failed" && $.reason = "worker_gateway_status_403" }' \
+            --query 'events[].timestamp' --output json > "$RUNNER_TEMP/dev-aws-403.json"; then
+            python -c 'import collections,datetime,json,sys; ts=json.load(open(sys.argv[1])); print("403 failures by UTC minute:",dict(sorted(collections.Counter(datetime.datetime.fromtimestamp(x/1000,datetime.timezone.utc).strftime("%Y-%m-%d %H:%M") for x in ts).items())))' "$RUNNER_TEMP/dev-aws-403.json"
+          else
+            echo "::warning::CloudWatch correlation unavailable; trigger inventory alone does not prove request origin."
+          fi
