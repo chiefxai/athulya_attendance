@@ -1,7 +1,7 @@
 {
-  "phase": "activate",
+  "phase": "fence",
   "operation": "plan",
   "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "activate-plan-source-zip-guard-48023431738"
+  "request_id": "gcp-ingress-fence-plan"
 }
