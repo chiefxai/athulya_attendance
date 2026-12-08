@@ -19,8 +19,22 @@ def aws(region, *args):
     result = subprocess.run(["aws", *args, "--region", region, "--output", "json", "--no-cli-pager"],
                             check=False, capture_output=True, text=True)
     if result.returncode != 0:
-        # Do not print schedule payloads, target input or secret values.
-        raise ValueError("AWS command failed: " + " ".join(args[:2]))
+        # Emit the service error code only, never the response message or payload.
+        match = re.search(r"An error occurred \(([A-Za-z0-9_.-]{1,80})\)", result.stderr)
+        code = match.group(1) if match else "CLIError"
+        if not match and "Unknown options:" in result.stderr:
+            code = "UnknownOptions"
+        if not match and "Unable to locate credentials" in result.stderr:
+            code = "NoCredentials"
+        hint = ""
+        if code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation"):
+            actions = {"list-schedules": "scheduler:ListSchedules",
+                       "get-schedule": "scheduler:GetSchedule",
+                       "update-schedule": "scheduler:UpdateSchedule and scoped iam:PassRole"}
+            if args[0] == "scheduler" and args[1] in actions:
+                hint = "; check Dev deploy role permission " + actions[args[1]]
+        raise ValueError("AWS command failed: " + " ".join(args[:2]) +
+                         " (" + code + ", exit=" + str(result.returncode) + ")" + hint)
     return json.loads(result.stdout or "{}")
 
 
