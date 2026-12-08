@@ -1,6 +1,8 @@
 import copy
 import json
 import unittest
+import shutil
+import subprocess
 from verify_dev_native_plan import check
 from verify_dev_listener_activation_plan import ROOT
 
@@ -27,6 +29,16 @@ class SyncEnableTests(unittest.TestCase):
             elif edit=="wrong_project": c["after"]["project"]="other"
             elif edit=="empty": p["resource_changes"]=[]
             with self.subTest(edit=edit),self.assertRaises(ValueError): check(p,"sync-enable",PROJECT)
+    @unittest.skipUnless(shutil.which("jq"), "jq is required for scheduler URL verification")
+    def test_scheduler_target_root_slash(self):
+        script=(ROOT/"infra/scripts/check_dev_sync_readiness.sh").read_text()
+        expression=script.split("target_matches:",1)[1].split(", audience_matches:",1)[0]
+        uri="https://attendance-dev-athulya-schedule-sync.example.run.app"
+        for target, expected in ((uri,True),(uri+"/",True),(uri+"/other",False),(uri+"//",False),(uri+"?test=1",False),(uri+".other.example",False)):
+            with self.subTest(target=target):
+                result=subprocess.run(["jq","--arg","uri",uri,expression],input=json.dumps({"httpTarget":{"uri":target}}),capture_output=True,text=True,check=True)
+                self.assertEqual(json.loads(result.stdout),expected)
+
     def test_persisted_desired_state_and_approval(self):
         s=json.loads((ROOT/"infra/environments/dev/native-listener-settings.json").read_text())
         self.assertTrue(s["dev_enable_native_auto_sync"])

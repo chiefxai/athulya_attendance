@@ -33,7 +33,7 @@ gcloud scheduler jobs describe attendance-dev-athulya-twice-daily-sync --project
   jq -e --arg expected "$expected" --arg uri "$uri" --arg project "$project" '
     {state_matches:(.state==$expected), cadence_matches:(.schedule=="0 */12 * * *"),
      timezone_matches:(.timeZone=="Asia/Kolkata"), method_matches:(.httpTarget.httpMethod=="POST"),
-     target_matches:(.httpTarget.uri==$uri), audience_matches:(.httpTarget.oidcToken.audience==$uri),
+     target_matches:(.httpTarget.uri==$uri or .httpTarget.uri==($uri+"/")), audience_matches:(.httpTarget.oidcToken.audience==$uri),
      account_project_matches:((.httpTarget.oidcToken.serviceAccountEmail // "")|endswith("@"+$project+".iam.gserviceaccount.com"))}' |
   jq -e '., (all(.[]; .==true))'
 echo "Sync readiness verified: three queues running, three other schedulers paused, Athulya $expected."

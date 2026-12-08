@@ -3,5 +3,5 @@
   "operation": "plan",
   "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "athulya-sync-preview-readiness-diagnostics"
+  "request_id": "athulya-sync-preview-canonical-root-url"
 }
