@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, DialogActions, DialogContent, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, DialogActions, DialogContent, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, retryClosedDutyVerification, retryUnqueuedAthulyaCall, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
@@ -13,6 +13,7 @@ import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, att
 import { appDateKey } from "../utils/dateTime";
 import { shiftCallDate, stageFallsOnDate, withinClosedDutyRetryWindow } from "../utils/scheduledCallDates";
 import { caregiverDutyTiming } from "../utils/attendanceDuty";
+import { sortScheduledCalls, scheduledCallSortColumns, type ScheduledCallSortKey } from "../utils/scheduledCallSort";
 
 const ZONE = "Asia/Kolkata";
 
@@ -96,6 +97,7 @@ type Row = {
   scheduledAt: string;
   queueStatus: string;
   callTime: string;
+  nextCallSortAt: string | null;
   attemptNumber: number | null;
   systemItem: ScheduledAthulyaCallItem | undefined;
   timingChanged: boolean;
@@ -141,6 +143,8 @@ export function ScheduledCallsPage() {
   const [selectedDate, setSelectedDate] = useState(todayInIndia);
   const [statusFilter, setStatusFilter] = useState("all");
   const [stageFilter, setStageFilter] = useState("all");
+  const [sortKey, setSortKey] = useState<ScheduledCallSortKey>("dutyTime");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
   const isMobile=useMediaQuery(theme=>theme.breakpoints.down("md"));
@@ -194,7 +198,9 @@ export function ScheduledCallsPage() {
       const timingChanged=Boolean(item && Date.parse(item.scheduledAt)!==instant.getTime());
       const actualQueueStatus = item?.activeCallStatus ? "calling" : item?.queueJobStatus==="queued" ? "queued" : item?.queueJobStatus==="running" ? "processing"
         : timingChanged ? "needs attention" : !item && systemCallsQuery.isError ? "queue unavailable" : queueStatus(item, schedule);
-      const callTime = ["call skipped", "verification stopped", "completed in Athulya", "cancelled in Athulya", "cancelled"].includes(actualQueueStatus)
+      const noFurtherCalls = ["call skipped", "verification stopped", "completed in Athulya", "cancelled in Athulya", "cancelled"].includes(actualQueueStatus);
+      const nextCallSortAt = noFurtherCalls || actualQueueStatus === "completed" || item?.activeCallStatus ? null : item?.queueRunAt || item?.nextCallAt || null;
+      const callTime = noFurtherCalls
         ? "No further calls"
         : actualQueueStatus === "completed" ? "—"
         : item?.activeCallStatus ? "Call in progress"
@@ -203,7 +209,7 @@ export function ScheduledCallsPage() {
         : "Not scheduled";
       const attemptNumber = item?.sessionStatus === "cancelled" ? item.latestAttemptNumber : item?.activeAttemptNumber || item?.queuedAttemptNumber || item?.latestAttemptNumber || null;
       result.push({ key, schedule, caregiverId, caregiverName, stage: stageKey === "check_in" ? "Check-in" : "Check-out", stageKey,
-        dutyDate, dutyTime: timeLabel(instant.toISOString()), scheduledAt:instant.toISOString(), queueStatus: actualQueueStatus, callTime, attemptNumber, systemItem: item, timingChanged });
+        dutyDate, dutyTime: timeLabel(instant.toISOString()), scheduledAt:instant.toISOString(), queueStatus: actualQueueStatus, callTime, nextCallSortAt, attemptNumber, systemItem: item, timingChanged });
     };
     for (const schedule of schedules) {
       for (const caregiver of schedule.caregivers) {
@@ -263,7 +269,13 @@ export function ScheduledCallsPage() {
     && (statusFilter === "all" || row.queueStatus === statusFilter)
     && [row.schedule.patient.name, row.schedule.patient.uhid, row.schedule.athulyaScheduleId, row.schedule.athulyaSchedulePk, row.caregiverName, row.caregiverId].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   const safePage = Math.min(page, Math.max(0, Math.ceil(filtered.length / rowsPerPage) - 1));
-  const pageRows = filtered.slice(safePage * rowsPerPage, (safePage + 1) * rowsPerPage);
+  const sortedRows = sortScheduledCalls(filtered, sortKey, sortDirection);
+  const pageRows = sortedRows.slice(safePage * rowsPerPage, (safePage + 1) * rowsPerPage);
+  const changeSort = (key: ScheduledCallSortKey) => {
+    setSortDirection(sortKey === key && sortDirection === "asc" ? "desc" : "asc");
+    setSortKey(key);
+    setPage(0);
+  };
   const dateText = dateLabel(selectedDate);
   const selectDate = (value: string) => { setSelectedDate(value); setPage(0); setSelectedRowKey(null); };
   const retryAvailable=(row:Row)=>schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !schedulesQuery.isFetching && !systemCallsQuery.isFetching && canRetryCall(row);
@@ -300,7 +312,9 @@ export function ScheduledCallsPage() {
         </>} />
       {!isMobile&&<OperationsTable sx={operationsListTableSx}>
         <Table stickyHeader size="small" sx={{ minWidth: 900 }} aria-label="Scheduled calls">
-          <TableHead><TableRow>{["Patient", "Caregiver", "Call stage", "Duty time", "Call status", "Next call", "Actions"].map(label => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>
+          <TableHead><TableRow>{scheduledCallSortColumns.map(({ key, label }) => <TableCell key={key} sortDirection={sortKey === key ? sortDirection : false}>
+            <TableSortLabel active={sortKey === key} direction={sortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
+          </TableCell>)}<TableCell>Actions</TableCell></TableRow></TableHead>
           <TableBody>
             {pageRows.map(row => <TableRow key={row.key} hover>
               <TableCell>{patientCell(row)}</TableCell><TableCell>{caregiverCell(row)}</TableCell>
