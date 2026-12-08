@@ -4,10 +4,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Card, CardContent, Chip, CircularProgress, FormControl, Grid, InputLabel, MenuItem, Select, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
+import { Alert, Button, Card, Chip, LinearProgress, FormControl, Grid, InputLabel, MenuItem, Select, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import { AxiosError } from "axios";
 import { fetchCareManagers, provisionCareManagerAccount, resetCareManagerPassword, setCareManagerActive, type CareManager } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryNameLink, DirectoryActions, DirectoryPhone, PageHeader, OperationsTable, SearchFilterBar, operationsListCardSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryNameLink, DirectoryActions, DirectoryPhone, PageHeader, OperationsTable, SearchFilterBar, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { formatAppDate, formatAppDateTime } from "../utils/dateTime";
 
 type ManagerSortKey = "name" | "phone" | "status" | "lastLogin";
@@ -109,45 +109,44 @@ export function CareManagersPage() {
     <PageHeader eyebrow="ORGANIZATION / CARE MANAGERS" title="Care Managers" description="Manage care manager accounts, integration identifiers, and access status." />
     {query.isError && <Alert severity="error">Could not load Care Managers: {errorMessage(query.error)}</Alert>}
     <Card sx={operationsListCardSx}>
-      <CardContent sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: { xs: "visible", md: "hidden" }, p: 0 }}>
-        <SearchFilterBar stickyOnMobile
-          search={search}
-          onSearchChange={(value) => { setSearch(value); setPage(0); }}
-          searchLabel="Search name, phone, or Athulya ID"
-          activeFilters={Number(statusFilter !== "all")}
-          resultCount={filteredManagers.length}
-          resultLabel="care managers"
-          onClearFilters={() => setStatusFilter("all")}
-          filters={<FormControl size="small" fullWidth><InputLabel>Account status</InputLabel><Select label="Account status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><MenuItem value="all">All accounts</MenuItem><MenuItem value="active">Active</MenuItem><MenuItem value="inactive">Inactive</MenuItem><MenuItem value="unprovisioned">Not provisioned</MenuItem></Select></FormControl>}
-        />
-        {query.isLoading ? <Stack alignItems="center" sx={{ py: 5 }}><CircularProgress /></Stack> : isMobile ? <Stack spacing={1} sx={operationsListMobileSx}>
-          {pageManagers.map((manager) => {
-            const active = manager.active && manager.accountActive === true;
-            return <DirectoryMobileCard key={manager.id}>
-              <Stack spacing={0.75}>
-                <DirectoryMobileHeader name={managerName(manager)} subtitle={`Athulya ID · ${manager.athulyaCareManagerId}`} avatar
-                  status={<Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} />}
-                  onOpen={() => setProfileId(manager.id)} actions={<DirectoryActions name={managerName(manager)} actions={actionsFor(manager)} />} />
-                <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", pt: 0.75 }}>
-                  <Grid size={6}><DirectoryMobileField label="Phone"><DirectoryPhone phone={manager.phone} /></DirectoryMobileField></Grid>
-                  <Grid size={6}><DirectoryMobileField label="Last login">{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</DirectoryMobileField></Grid>
-                </Grid>
-              </Stack>
-            </DirectoryMobileCard>;
-          })}
-          {query.isSuccess && filteredManagers.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>{managers.length === 0 ? "No Care Manager IDs have been imported yet. Sync Athulya schedules to load them." : "No Care Managers match your search or filters."}</Typography>}
-        </Stack> : <OperationsTable sx={{ flex: 1, minHeight: 0, overflow: "auto" }}><Table size="small" stickyHeader aria-label="Care manager accounts" sx={{ minWidth: 680 }}>
-          <TableHead><TableRow>{([{ key: "name", label: "Care Manager" }, { key: "phone", label: "Mobile number" }, { key: "status", label: "Account status" }, { key: "lastLogin", label: "Last login" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}><TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel></TableCell>)}<TableCell align="right">Actions</TableCell></TableRow></TableHead>
-          <TableBody>{pageManagers.map((manager) => {
-            const active = manager.active && manager.accountActive === true;
-            return <TableRow key={manager.id} hover>
-              <TableCell><DirectoryNameLink name={managerName(manager)} onOpen={() => setProfileId(manager.id)} /><Typography variant="caption" color="text.secondary">Athulya ID · {manager.athulyaCareManagerId}</Typography></TableCell><TableCell><DirectoryPhone phone={manager.phone} /></TableCell><TableCell><Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} /></TableCell><TableCell>{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</TableCell>
-              <TableCell align="right"><DirectoryActions name={managerName(manager)} actions={actionsFor(manager)} /></TableCell>
-            </TableRow>;
-          })}{query.isSuccess && filteredManagers.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 5, color: "text.secondary" }}>{managers.length === 0 ? "No Care Manager IDs have been imported yet. Sync Athulya schedules to load them." : "No Care Managers match your search or filters."}</TableCell></TableRow>}</TableBody>
-        </Table></OperationsTable>}
-        {!query.isLoading && <TablePagination component="div" count={filteredManagers.length} page={page} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Care managers per page"} sx={operationsListPaginationSx} />}
-      </CardContent>
+      <SearchFilterBar stickyOnMobile
+        search={search}
+        onSearchChange={(value) => { setSearch(value); setPage(0); }}
+        searchLabel="Search name, phone, or Athulya ID"
+        activeFilters={Number(statusFilter !== "all")}
+        resultCount={filteredManagers.length}
+        resultLabel="care managers"
+        onClearFilters={() => setStatusFilter("all")}
+        filters={<FormControl size="small" fullWidth><InputLabel>Account status</InputLabel><Select label="Account status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><MenuItem value="all">All accounts</MenuItem><MenuItem value="active">Active</MenuItem><MenuItem value="inactive">Inactive</MenuItem><MenuItem value="unprovisioned">Not provisioned</MenuItem></Select></FormControl>}
+      />
+      {query.isLoading && <LinearProgress />}
+      {isMobile ? <Stack spacing={1} sx={operationsListMobileSx}>
+        {pageManagers.map((manager) => {
+          const active = manager.active && manager.accountActive === true;
+          return <DirectoryMobileCard key={manager.id}>
+            <Stack spacing={0.75}>
+              <DirectoryMobileHeader name={managerName(manager)} subtitle={`Athulya ID · ${manager.athulyaCareManagerId}`} avatar
+                status={<Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} />}
+                onOpen={() => setProfileId(manager.id)} actions={<DirectoryActions name={managerName(manager)} actions={actionsFor(manager)} />} />
+              <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", pt: 0.75 }}>
+                <Grid size={6}><DirectoryMobileField label="Phone"><DirectoryPhone phone={manager.phone} /></DirectoryMobileField></Grid>
+                <Grid size={6}><DirectoryMobileField label="Last login">{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</DirectoryMobileField></Grid>
+              </Grid>
+            </Stack>
+          </DirectoryMobileCard>;
+        })}
+        {query.isSuccess && filteredManagers.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>{managers.length === 0 ? "No Care Manager IDs have been imported yet. Sync Athulya schedules to load them." : "No Care Managers match your search or filters."}</Typography>}
+      </Stack> : <OperationsTable sx={operationsListTableSx}><Table size="small" stickyHeader aria-label="Care manager accounts" sx={{ minWidth: 850 }}>
+        <TableHead><TableRow>{([{ key: "name", label: "Care Manager" }, { key: "phone", label: "Mobile number" }, { key: "status", label: "Account status" }, { key: "lastLogin", label: "Last login" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}><TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel></TableCell>)}<TableCell align="right">Actions</TableCell></TableRow></TableHead>
+        <TableBody>{pageManagers.map((manager) => {
+          const active = manager.active && manager.accountActive === true;
+          return <TableRow key={manager.id} hover>
+            <TableCell><DirectoryNameLink name={managerName(manager)} onOpen={() => setProfileId(manager.id)} /><Typography variant="caption" color="text.secondary" display="block">Athulya ID · {manager.athulyaCareManagerId || "—"}</Typography></TableCell><TableCell><DirectoryPhone phone={manager.phone} /></TableCell><TableCell><Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} /></TableCell><TableCell>{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</TableCell>
+            <TableCell align="right"><DirectoryActions name={managerName(manager)} actions={actionsFor(manager)} /></TableCell>
+          </TableRow>;
+        })}{query.isSuccess && filteredManagers.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 5, color: "text.secondary" }}>{managers.length === 0 ? "No Care Manager IDs have been imported yet. Sync Athulya schedules to load them." : "No Care Managers match your search or filters."}</TableCell></TableRow>}</TableBody>
+      </Table></OperationsTable>}
+      <TablePagination component="div" count={filteredManagers.length} page={page} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Care managers per page"} sx={operationsListPaginationSx} />
     </Card>
 
     <ResizableDetailsDialog open={Boolean(profile)} onClose={() => setProfileId(null)}>

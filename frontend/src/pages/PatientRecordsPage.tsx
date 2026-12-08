@@ -86,12 +86,12 @@ export function PatientRecordsPage(_props: { canEdit?: boolean } = {}) {
           </Stack>
         </DirectoryMobileCard>)}
         {query.isSuccess && filtered.length === 0 && <Typography align="center" color="text.secondary" sx={{ py: 5 }}>No patient records match these filters.</Typography>}
-      </Stack> : <OperationsTable sx={operationsListTableSx}><Table size="small" stickyHeader aria-label="Patient records" sx={{ minWidth: 820 }}>
+      </Stack> : <OperationsTable sx={operationsListTableSx}><Table size="small" stickyHeader aria-label="Patient records" sx={{ minWidth: 850 }}>
         <TableHead><TableRow>{([{ key: "name", label: "Patient" }, { key: "uhid", label: "UHID" }, { key: "branch", label: "Branch" }, { key: "category", label: "Care category" }, { key: "caregiver", label: "Assigned caregiver" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
           <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
         </TableCell>)}</TableRow></TableHead>
         <TableBody>{pageRows.map((row) => <TableRow key={`${row.id}:${row.assignedStaff}`} hover>
-          <TableCell><DirectoryNameLink name={row.name} onOpen={() => setViewPatient(row)} /><Typography variant="caption" color="text.secondary">{row.id}</Typography></TableCell>
+          <TableCell><DirectoryNameLink name={row.name} onOpen={() => setViewPatient(row)} /><Typography variant="caption" color="text.secondary" display="block">Patient ID · {row.id || "—"}</Typography></TableCell>
           <TableCell>{row.patientUhid || "—"}</TableCell><TableCell>{row.branch || "—"}</TableCell>
           <TableCell>{row.careCategory || "—"}</TableCell>
           <TableCell>{row.assignedStaff || "—"}</TableCell>

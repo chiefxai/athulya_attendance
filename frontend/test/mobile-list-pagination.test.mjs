@@ -31,5 +31,19 @@ test("mobile sticky toolbar follows measured header height without a clipping sc
  assert.ok(ui.includes('position: { xs: "sticky", md: "static" }'));
  assert.ok(ui.includes('var(--mobile-header-height, 72px)'));
  assert.ok(read("App.tsx").includes('overflowX: { xs: "clip", md: "hidden" }'));
- assert.ok(read("pages/CareManagersPage.tsx").includes('overflow: { xs: "visible", md: "hidden" }'));
+ assert.match(ui, /operationsListCardSx=\{[^\n]*overflow:\{xs:"visible",md:"hidden"\}/);
+ assert.ok(read("pages/CareManagersPage.tsx").includes("<Card sx={operationsListCardSx}>"));
+});
+
+test("directory lists share caregiver layout and stack primary name and identifier",()=>{
+ for(const page of ["PatientRecordsPage","StaffRecordsPage","CareManagersPage"]){
+  const source=read("pages/"+page+".tsx");
+  assert.ok(source.includes("<Card sx={operationsListCardSx}>"),page);
+  assert.ok(source.includes("<OperationsTable sx={operationsListTableSx}>"),page);
+  assert.ok(source.includes("sx={{ minWidth: 850 }}"),page);
+  assert.match(source, /<DirectoryNameLink[^>]+\/>\s*<Typography variant="caption" color="text.secondary" display="block">/,page);
+  assert.ok(source.includes("{query.isLoading && <LinearProgress />}"),page);
+  assert.ok(source.includes("sx={operationsListPaginationSx}"),page);
+  assert.doesNotMatch(source, /<CardContent sx=\{\{ display: "flex"/,page);
+ }
 });
