@@ -1,7 +1,7 @@
 {
-  "phase": "listener-activate",
+  "phase": "queues-resume",
   "operation": "plan",
   "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "listener-activation-protected-apply-review"
+  "request_id": "native-delivery-inventory-preview"
 }

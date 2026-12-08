@@ -63,7 +63,7 @@ def review_snapshot(now=None):
     policies = report.get("osPolicyCompliances") or []
     require(len(policies) == 1 and policies[0].get("osPolicyId") == "native-outbox-listener"
             and policies[0].get("complianceState") == "COMPLIANT"
-            and policies[0].get("osPolicyAssignment", "").endswith("@"+policy["revisionId"]), "Current listener policy is not compliant")
+            and report.get("osPolicyAssignment", "").endswith("/osPolicyAssignments/attendance-dev-outbox-listener@"+policy["revisionId"]), "Current listener policy is not compliant")
     revisions = {}
     for service in ("attendance-dev-api", "attendance-dev-worker"):
         svc = read("run", "services", "describe", service, "--region", REGION)

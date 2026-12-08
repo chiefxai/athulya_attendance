@@ -10,7 +10,7 @@ on:
       phase:
         description: "Prepare queues or listener, fence legacy ingress, activate runtime or listener, or enable schedulers"
         type: choice
-        options: [prepare, fence, activate, enable, listener-prepare, listener-activate]
+        options: [prepare, fence, activate, enable, listener-prepare, listener-activate, queues-resume]
         default: prepare
       operation:
         description: "Review only, or apply a reviewed action/state token"
@@ -59,7 +59,7 @@ jobs:
             token="$(jq -r '.review_token // ""' "$request")"
             confirmed="$(jq -r '.cutover_confirmed // false' "$request")"
           fi
-          [[ "$phase" =~ ^(prepare|fence|activate|enable|listener-prepare|listener-activate)$ ]]
+          [[ "$phase" =~ ^(prepare|fence|activate|enable|listener-prepare|listener-activate|queues-resume)$ ]]
           [[ "$operation" =~ ^(plan|apply)$ ]]
           [[ "$confirmed" =~ ^(true|false)$ ]]
           if [[ "$phase" == listener-prepare && "$operation" == apply ]]; then
@@ -73,6 +73,12 @@ jobs:
           if [[ "$phase" == listener-activate && "$operation" == apply ]]; then
             [[ "$EVENT" == workflow_dispatch && "$confirmed" == true ]] || {
               echo "Listener activation requires manual dispatch and explicit readiness confirmation." >&2
+              exit 1
+            }
+          fi
+          if [[ "$phase" == queues-resume && "$operation" == apply ]]; then
+            [[ "$EVENT" == workflow_dispatch && "$confirmed" == true ]] || {
+              echo "Queue resumption requires manual dispatch and explicit readiness confirmation." >&2
               exit 1
             }
           fi
@@ -95,9 +101,49 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$REVIEW" =~ ^[a-f0-9]{64}$ ]]
+  delivery:
+    needs: [request, approve]
+    if: always() && needs.request.result == 'success' && github.ref == 'refs/heads/dev' && vars.DEV_NATIVE_CUTOVER == 'true' && needs.request.outputs.phase == 'queues-resume' && (needs.request.outputs.operation == 'plan' || needs.approve.result == 'success')
+    environment: dev
+    runs-on: ubuntu-latest
+    concurrency:
+      group: attendance-dev-terraform-state
+      cancel-in-progress: false
+    env:
+      PROJECT: ${{ vars.GCP_DEV_PROJECT_ID }}
+      REGION: ${{ vars.GCP_DEV_REGION }}
+      OPERATION: ${{ needs.request.outputs.operation }}
+      REVIEW: ${{ needs.request.outputs.review_token }}
+      CONFIRMED: ${{ needs.request.outputs.confirmed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.GCP_DEV_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEV_DEPLOYER_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_DEV_PROJECT_ID }}
+      - name: Verify Dev ingress and review delivery inventory
+        env:
+          GCP_TFVARS: ${{ secrets.GCP_DEV_TFVARS_JSON }}
+          DEV_WORKER_FENCE_ADMIN_EVIDENCE: ${{ secrets.DEV_WORKER_FENCE_ADMIN_EVIDENCE }}
+        run: |
+          set -euo pipefail
+          test "$PROJECT" = chief-voice-515315
+          test "$REGION" = asia-south1
+          test "$(gcloud config get-value project 2>/dev/null)" = "$PROJECT"
+          gateway_region="$(jq -er --arg p "$PROJECT" --arg r "$REGION" 'select(.environment=="dev" and .project_id==$p and .region==$r)|.api_gateway_region // "asia-northeast1"' <<< "$GCP_TFVARS")"
+          gateway="$(gcloud api-gateway gateways describe attendance-dev-gateway --project "$PROJECT" --location "$gateway_region" --format='value(defaultHostname)')"
+          mode=plan
+          if [[ "$OPERATION" == apply ]]; then mode=pre-apply; fi
+          bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$gateway" "$gateway_region" "$mode"
+          python infra/scripts/resume_dev_native_queues.py
+
   cutover:
     needs: [request, approve]
-    if: always() && needs.request.result == 'success' && github.ref == 'refs/heads/dev' && vars.DEV_NATIVE_CUTOVER == 'true' && (needs.request.outputs.operation == 'plan' || needs.approve.result == 'success')
+    if: always() && needs.request.result == 'success' && github.ref == 'refs/heads/dev' && vars.DEV_NATIVE_CUTOVER == 'true' && needs.request.outputs.phase != 'queues-resume' && (needs.request.outputs.operation == 'plan' || needs.approve.result == 'success')
     environment: dev
     runs-on: ubuntu-latest
     concurrency:
