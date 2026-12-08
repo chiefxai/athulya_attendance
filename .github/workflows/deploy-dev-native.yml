@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: "Prepare queues or disabled listener, fence legacy ingress, activate runtime, or enable schedulers"
+        description: "Prepare queues or listener, fence legacy ingress, activate runtime or listener, or enable schedulers"
         type: choice
         options: [prepare, fence, activate, enable, listener-prepare, listener-activate]
         default: prepare
@@ -69,10 +69,12 @@ jobs:
               exit 1
             }
           fi
-          # Activation is preview-only until the exact live plan and guest/network readiness are reviewed.
-          if [[ "$phase" == listener-activate && "$operation" != plan ]]; then
-            echo "Listener activation is plan-only pending review of the exact VM and OS policy update." >&2
-            exit 1
+          # Activation is never authorized by a pushed request manifest.
+          if [[ "$phase" == listener-activate && "$operation" == apply ]]; then
+            [[ "$EVENT" == workflow_dispatch && "$confirmed" == true ]] || {
+              echo "Listener activation requires manual dispatch and explicit readiness confirmation." >&2
+              exit 1
+            }
           fi
           # Do not activate delivery while event-driven recovery is incomplete.
           if [[ "$phase" == enable && "$operation" == apply ]]; then
@@ -181,9 +183,9 @@ jobs:
             mv "$RUNNER_TEMP/dev-native-normalized.json" "$RUNNER_TEMP/dev-native.json"
           elif [[ "$PHASE" == listener-activate ]]; then
             release=infra/environments/dev/native-listener-release.json
-            jq -e '.dev_outbox_listener_managed==true and .dev_outbox_listener_enabled==false and .dev_outbox_listener_image==""' infra/environments/dev/native-listener-settings.json >/dev/null
             expected_tag="$(jq -er .image_tag "$release")"
             expected_digest="$(jq -er .image_digest "$release")"
+            jq -e --arg image "$expected_digest" '.dev_outbox_listener_managed==true and .dev_outbox_listener_enabled==true and .dev_outbox_listener_image==$image' infra/environments/dev/native-listener-settings.json >/dev/null
             test "$api" = "$expected_tag"
             [[ "$expected_digest" =~ ^asia-south1-docker\.pkg\.dev/chief-voice-515315/attendance-dev-images/attendance-api@sha256:[a-f0-9]{64}$ ]]
             digest="$(gcloud artifacts docker images describe "$api" --project "$PROJECT" --format='value(image_summary.digest)')"
@@ -194,7 +196,7 @@ jobs:
             done
             jq --arg image "$expected_digest" '.dev_outbox_listener_enabled=true | .dev_outbox_listener_image=$image' "$RUNNER_TEMP/dev-native.json" > "$RUNNER_TEMP/dev-native-normalized.json"
             mv "$RUNNER_TEMP/dev-native-normalized.json" "$RUNNER_TEMP/dev-native.json"
-            echo "Reviewed backend release digest verified; activation is plan-only."
+            echo "Reviewed backend release digest verified; live activation requires manual approval and matching plan token."
           fi
       - name: Create and review guarded GCP plan
         run: |
@@ -270,15 +272,20 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [[ "$PHASE" == listener-prepare ]]; then
+          if [[ "$PHASE" == listener-prepare || "$PHASE" == listener-activate ]]; then
             # Recheck after the review-token and IAM checks, immediately before apply.
             bash infra/scripts/check_dev_listener_prerequisites.sh "$PROJECT" "$REGION"
+          fi
+          if [[ "$PHASE" == listener-activate ]]; then
+            # The prepared policy must have completed its rollout before updating it.
+            gcloud compute os-config os-policy-assignments describe attendance-dev-outbox-listener --project "$PROJECT" --location "$REGION-a" --format=json |
+              jq -e '.rolloutState=="SUCCEEDED" and .deleted!=true' >/dev/null
           fi
           terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-current.json"
           test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-current.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-after.json")"
           if ! terraform -chdir=infra/gcp apply -json -input=false -lock-timeout=10m "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-apply.log" 2>&1; then
             python infra/scripts/report_dev_native_tf_failure.py "$RUNNER_TEMP/dev-native-apply.log"
-            if [[ "$PHASE" == listener-prepare ]]; then
+            if [[ "$PHASE" == listener-prepare || "$PHASE" == listener-activate ]]; then
               if terraform -chdir=infra/gcp state list > "$RUNNER_TEMP/dev-native-failed-addresses.txt" 2>/dev/null; then
                 python infra/scripts/report_dev_native_tf_failure.py --state-list "$RUNNER_TEMP/dev-native-failed-addresses.txt"
               else
@@ -305,6 +312,14 @@ jobs:
           grep -Fxq 'google_project_iam_custom_role.dev_outbox_delivery_reader[0]' "$RUNNER_TEMP/dev-native-addresses.txt"
           gcloud compute instances describe attendance-dev-postgres --project "$PROJECT" --zone "$REGION-a" --format='json(labels,status,deletionProtection)' | jq -e '.status=="RUNNING" and .deletionProtection==true and .labels["attendance-outbox"]=="dev-postgres"' >/dev/null
           echo "Disabled listener infrastructure applied. VM guest policy compliance and stopped service must still be verified. All queues and schedulers remain paused."
+      - name: Verify listener policy rollout without resuming delivery
+        if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase == 'listener-activate'
+        run: |
+          set -euo pipefail
+          bash infra/scripts/check_dev_listener_prerequisites.sh "$PROJECT" "$REGION"
+          gcloud compute os-config os-policy-assignments describe attendance-dev-outbox-listener --project "$PROJECT" --location "$REGION-a" --format=json |
+            jq -e '.rolloutState=="SUCCEEDED" and .deleted!=true and (.revisionId|type=="string" and length>0)' >/dev/null
+          echo "Listener activation infrastructure applied. Guest policy revision, database connectivity, container health and recovery behavior require separate verification. Delivery remains paused."
       - name: Verify activation and readiness
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase == 'activate'
         run: |

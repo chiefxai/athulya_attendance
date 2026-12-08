@@ -1,5 +1,5 @@
 {
   "dev_outbox_listener_managed": true,
-  "dev_outbox_listener_enabled": false,
-  "dev_outbox_listener_image": ""
+  "dev_outbox_listener_enabled": true,
+  "dev_outbox_listener_image": "asia-south1-docker.pkg.dev/chief-voice-515315/attendance-dev-images/attendance-api@sha256:9e827cc3813b5a15b51b766c5a4361662ad132cb3bd553c09236cf3d2411d89b"
 }

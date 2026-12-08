@@ -60,9 +60,19 @@ class ListenerActivationTests(unittest.TestCase):
             elif edit=="policy_script": policy["after"]["os_policies"][0]["resource_groups"][0]["resources"][1]["exec"][0]["enforce"][0]["script"]="unreviewed"
             with self.subTest(edit=edit),self.assertRaises(ValueError):
                 check_listener_activation_plan(p,PROJECT,IMAGE)
-    def test_activation_remains_plan_only(self):
+    def test_activation_requires_manual_review(self):
         workflow=(ROOT/".github/workflows/deploy-dev-native.yml").read_text()
-        self.assertIn('if [[ "$phase" == listener-activate && "$operation" != plan ]]',workflow)
+        self.assertIn('if [[ "$phase" == listener-activate && "$operation" == apply ]]',workflow)
+        self.assertIn('[[ "$EVENT" == workflow_dispatch && "$confirmed" == true ]]',workflow)
+        self.assertIn("environment: dev-approval",workflow)
+        self.assertIn('test "$token" = "$REVIEW"',workflow)
+        self.assertIn("Verify listener policy rollout without resuming delivery",workflow)
+        self.assertIn('if [[ "$PHASE" == listener-prepare || "$PHASE" == listener-activate ]]',workflow)
         self.assertIn('test "$api" = "$expected_tag"',workflow)
         settings=json.loads((ROOT/"infra/environments/dev/native-listener-settings.json").read_text())
-        self.assertFalse(settings["dev_outbox_listener_enabled"])
+        release=json.loads((ROOT/"infra/environments/dev/native-listener-release.json").read_text())
+        self.assertTrue(settings["dev_outbox_listener_enabled"])
+        self.assertEqual(settings["dev_outbox_listener_image"],release["image_digest"])
+        request=json.loads((ROOT/"infra/environments/dev/native-cutover-request.json").read_text())
+        self.assertEqual(request["operation"],"plan")
+        self.assertFalse(request["cutover_confirmed"])

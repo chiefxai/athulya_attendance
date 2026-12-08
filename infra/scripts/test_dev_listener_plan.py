@@ -61,7 +61,10 @@ class DevListenerPlanTests(unittest.TestCase):
     def test_settings_and_manual_apply_guard(self):
         settings=json.loads((ROOT/"infra/environments/dev/native-listener-settings.json").read_text())
         self.assertTrue(settings["dev_outbox_listener_managed"])
-        self.assertFalse(settings["dev_outbox_listener_enabled"])
+        # The shared desired state advances to enabled only for the protected
+        # activation release. The prepare phase still requires disabled inputs.
+        release=json.loads((ROOT/"infra/environments/dev/native-listener-release.json").read_text())
+        self.assertEqual(settings["dev_outbox_listener_image"],release["image_digest"])
         workflow=(ROOT/".github/workflows/deploy-dev-native.yml").read_text()
         self.assertIn('if [[ "$phase" == listener-prepare && "$operation" == apply ]]',workflow)
         self.assertIn('[[ "$EVENT" == workflow_dispatch && "$confirmed" == true ]]',workflow)
