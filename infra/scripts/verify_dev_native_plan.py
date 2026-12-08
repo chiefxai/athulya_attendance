@@ -39,6 +39,7 @@ ENABLE = {
     "google_cloud_scheduler_job.native_maintenance",
 }
 
+IMPORT_WORKER = "google_cloud_scheduler_job.import_worker"
 SOURCE_ADDRESS = "google_storage_bucket_object.sarvam_webhook_source"
 FUNCTION_ADDRESSES = (
     "google_cloudfunctions2_function.sarvam_webhook",
@@ -127,6 +128,14 @@ def check(plan, phase, project):
                 raise ValueError("Deletion not permitted: " + address +
                                  " (actions=" + ",".join(actions) +
                                  ", deposed=" + str(bool(resource.get("deposed"))) + ")")
+        if phase == "activate" and root == IMPORT_WORKER:
+            before, after = change.get("before") or {}, change.get("after") or {}
+            volatile = {"state", "last_attempt_time", "schedule_time", "user_update_time", "status"}
+            if (actions != ["update"] or before.get("paused") is not True or after.get("paused") is not True or
+                before.get("schedule") != "* * * * *" or after.get("schedule") != "*/15 * * * *" or
+                any(before.get(k) != after.get(k) for k in before.keys() | after.keys()
+                    if k not in volatile | {"paused", "schedule"})):
+                raise ValueError("Native activation may only slow the paused import-worker scheduler to the 15-minute fallback cadence")
         for values in (change.get("before") or {}, change.get("after") or {}):
             if values.get("project") and values["project"] != project:
                 raise ValueError("Unexpected project: " + address)
