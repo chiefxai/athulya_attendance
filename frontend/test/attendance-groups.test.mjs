@@ -121,3 +121,15 @@ test("continuation date retains verified attendance only for the exact duty",asy
  const recurring={...schedule,caregivers:[{id:"c1",timing:{source:"patient_schedule",scheduledStartAt:"2026-12-08T02:30:00.000Z",scheduledEndAt:"2026-12-09T02:30:00.000Z"}}]};
  assert.deepEqual(matchingAttendance(recurring,[verified]),[]);
 });
+
+test("patient schedule times appear only in details; mobile close stays below scrollable content",()=>{
+ const source=readFileSync(new URL("../src/pages/AttendanceSchedulesPage.tsx",import.meta.url),"utf8");
+ const [list,detail]=source.split("<ResizableDetailsDialog open={Boolean(selectedSchedule)}");
+ assert.ok(!list.includes("<PatientScheduleTime"));
+ assert.ok(list.includes('stage="checkIn"') && list.includes('stage="checkOut"'));
+ assert.ok(detail.includes('label="Patient scheduled start (IST)"'));
+ assert.ok(detail.includes('label="Patient scheduled end (IST)"'));
+ assert.match(detail,/aria-label="Close attendance details"[^>]+display: \{ xs: "none", md: "inline-flex" \}/);
+ assert.match(detail,/<\/DialogContent>\s*<DialogActions sx=\{\{ display: \{ xs: "flex", md: "none" \}, flexShrink: 0/);
+ assert.match(detail,/onClick=\{closeDetails\} disabled=\{reviewDecision.isPending\} aria-label="Close attendance details on mobile"/);
+});
