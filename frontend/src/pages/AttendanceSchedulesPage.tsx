@@ -17,7 +17,7 @@ import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchAthulyaSyncRuns, fetchCallingSettings, fetchServerClock, fetchSessionArtifacts, serverNow, startAthulyaSync, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule } from "../api/client";
-import { HeaderDateControls, PageHeader, StatusChip, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileHeader, attendanceClosureLabel, attendanceClosureReason, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { HeaderDateControls, PageHeader, StatusChip, OperationsTable, SearchFilterBar, DirectoryNameLink, DirectoryMobileCard, DirectoryMobileHeader, attendanceClosureLabel, attendanceClosureReason, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
 import { attendanceStageReviewChip, isAttendanceUnreachable, actualAttendanceLabel, chiefVoiceDisplayText, closedAttendanceStageStatus } from "../utils/attendanceStagePresentation";
 import { caregiverDutyTiming, caregiverStageSourceLabel, dutyBounds, dutySpanLabel, scheduledInstant, matchingAttendance, unifiedAttendanceStatus, caregiverMatchesAttendance, type AttendanceStatus } from "../utils/attendanceDuty";
@@ -582,7 +582,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           return <DirectoryMobileCard key={group.key}>
             <Stack spacing={0.75} sx={{ p: 0 }}>
               {multiDuty ? <Box>
-                <Typography variant="body2" fontWeight={750}>{first.patient.name || "Patient"}</Typography>
+                <DirectoryNameLink name={first.patient.name || "Patient"} accessibleLabel={"View first duty for " + (first.patient.name || "Patient")} onOpen={() => openDetails(first)} />
                 <Typography variant="caption" color="text.secondary" display="block">Patient ID · {first.patient.uhid || first.patient.id || "—"}</Typography>
                 <Typography variant="caption" color="text.secondary" display="block">Duty date · {scheduleDateLabel(first.date, selectedDate)}</Typography>
               </Box> : <DirectoryMobileHeader name={first.patient.name || "Patient"}
@@ -634,7 +634,6 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
             {([{ key: "patient", label: "Patient" }, { key: "caregivers", label: "Caregiver" }, { key: "service", label: "Service & Schedule" }, { key: "check_in", label: "Check-in" }, { key: "check_out", label: "Check-out" }, { key: "status", label: "Duty status" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? activeSortDirection : false}>
               <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? activeSortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
             </TableCell>)}
-            <TableCell>Actions</TableCell>
           </TableRow></TableHead>
           <TableBody>
             {pageGroups.map(group => {
@@ -680,7 +679,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       onBlur={leavePatientGroup}
                       sx={{ minWidth: 190, verticalAlign: "middle", ...(count > 1 ? { borderLeft: "3px solid", borderLeftColor: "primary.main" } : {}), ...patientHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
                     >
-                      <Typography variant="body2" fontWeight={700}>{schedule.patient.name || "—"}</Typography>
+                      <DirectoryNameLink name={schedule.patient.name || "Patient"} accessibleLabel={"View duty details for " + (schedule.patient.name || "Patient")} onOpen={() => openDetails(schedule)} />
                       <Typography variant="caption" color="text.secondary" display="block">Care Manager · {schedule.careManager.name || schedule.careManager.id || "Unassigned"}</Typography>
                       <Typography variant="caption" color="text.secondary" display="block">Duty date · {scheduleDateLabel(schedule.date, selectedDate)}</Typography>
                       {count > 1 && <Chip icon={<GroupsRoundedIcon />} size="small" label={count + " Caregivers" + (group.caregiverCount !== count ? " · " + group.caregiverCount + " shown" : "")} sx={{ mt: 0.5, bgcolor: "primary.light", color: "primary.dark", fontWeight: 700, borderRadius: 1, "& .MuiChip-icon": { color: "inherit" } }}/>}
@@ -709,7 +708,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                       onFocus={enterScheduleGroup}
                       onBlur={leaveScheduleGroup}
                       sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}
-                    ><Typography variant="body2">{schedule.service || "—"}</Typography><PatientScheduleTime schedule={schedule} /></TableCell>}
+                    ><Typography variant="body2">{schedule.service || "—"}</Typography>{group.duties.length > 1 && <DirectoryNameLink name={"Schedule " + (schedule.athulyaScheduleId || schedule.athulyaSchedulePk || "details")} onOpen={() => openDetails(schedule)} />}<PatientScheduleTime schedule={schedule} /></TableCell>}
                   <TableCell tabIndex={0} onMouseEnter={enterCaregiverRow} onMouseLeave={leaveCaregiverRow} onFocus={enterCaregiverRow} onBlur={leaveCaregiverRow} sx={{ minWidth: 165, ...rowHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}>
                     <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact externalStatus={schedule.status} stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={caregiverDutyTiming(schedule,caregiverRow.caregiver).scheduledStartAt} timingUnavailable={Boolean(caregiverRow.caregiver && !caregiverDutyTiming(schedule,caregiverRow.caregiver).scheduledStartAt)} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                   </TableCell>
@@ -717,11 +716,10 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     <AttendanceStage records={caregiverRow.records} caregivers={caregiverRow.caregiver ? [caregiverRow.caregiver] : []} compact externalStatus={schedule.status} stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={caregiverDutyTiming(schedule,caregiverRow.caregiver).scheduledEndAt} timingUnavailable={Boolean(caregiverRow.caregiver && !caregiverDutyTiming(schedule,caregiverRow.caregiver).scheduledEndAt)} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                   </TableCell>
                   {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><Stack spacing={0.5} alignItems="flex-start"><StatusChip compact status={status} />{schedule.caregivers.some(c => caregiverDutyTiming(schedule,c).source === "unassigned") && <Typography variant="caption" color="warning.dark">Time not assigned · {schedule.caregivers.filter(c => caregiverDutyTiming(schedule,c).source === "unassigned").length} caregiver(s)</Typography>}{schedule.caregivers.some(c=>isPartial(schedule,c)) && <Typography variant="caption" color="warning.dark">Partially assigned · {schedule.caregivers.filter(c=>isPartial(schedule,c)).length} caregiver(s)</Typography>}{dutySpanLabel(schedule) && <Typography variant="caption" color="text.secondary">{dutySpanLabel(schedule)}</Typography>}</Stack></TableCell>}
-                  {caregiverIndex === 0 && <TableCell rowSpan={caregiverRows.length} tabIndex={0} onMouseEnter={enterScheduleGroup} onMouseLeave={leaveScheduleGroup} onFocus={enterScheduleGroup} onBlur={leaveScheduleGroup} sx={{ verticalAlign: "middle", ...cellHighlightSx, "&:focus-visible": { outline: "2px solid #6c757d", outlineOffset: -2 } }}><DirectoryActions name={schedule.patient.name || "Duty"} actions={[{label:"View details",onClick:()=>openDetails(schedule)}]} /></TableCell>}
                 </TableRow>;})}
               </Fragment>;
             })}</Fragment>;})}
-            {schedules.isSuccess && sortedSchedules.length === 0 && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}>{schedulesData.length ? "No duties match the selected filters." : "No schedules found for " + dateLabel + "."}</TableCell></TableRow>}
+            {schedules.isSuccess && sortedSchedules.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>{schedulesData.length ? "No duties match the selected filters." : "No schedules found for " + dateLabel + "."}</TableCell></TableRow>}
           </TableBody>
         </Table>
       </OperationsTable>

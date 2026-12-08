@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Card, CardContent, Chip, CircularProgress, FormControl, Grid, InputLabel, MenuItem, Select, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
 import { AxiosError } from "axios";
 import { fetchCareManagers, provisionCareManagerAccount, resetCareManagerPassword, setCareManagerActive, type CareManager } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryActions, DirectoryPhone, PageHeader, OperationsTable, SearchFilterBar, operationsListCardSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryNameLink, DirectoryActions, DirectoryPhone, PageHeader, OperationsTable, SearchFilterBar, operationsListCardSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { formatAppDate, formatAppDateTime } from "../utils/dateTime";
 
 type ManagerSortKey = "name" | "phone" | "status" | "lastLogin";
@@ -99,11 +99,10 @@ export function CareManagersPage() {
   const actionsFor = (manager: CareManager) => {
     const active = manager.active && manager.accountActive === true;
     const provisioned = Boolean(manager.userId);
-    return [{ label: "View details", onClick: () => setProfileId(manager.id) },
-      ...(!provisioned ? [{ label: "Provide account", disabled: !manager.phone || provision.isPending, onClick: () => { setError(""); setAccountPassword(""); setAccountTarget(manager); } }] : [
+    return !provisioned ? [{ label: "Provide account", disabled: !manager.phone || provision.isPending, onClick: () => { setError(""); setAccountPassword(""); setAccountTarget(manager); } }] : [
         { label: "Reset password", onClick: () => { setError(""); setNewPassword(""); setPasswordTarget(manager); } },
         { label: active ? "Deactivate account" : "Activate account", danger: active, disabled: toggle.isPending, onClick: () => { if (window.confirm(active ? "Deactivate this account?" : "Activate this account?")) toggle.mutate({ id: manager.id, active: !active }); } },
-      ])];
+      ];
   };
 
   return <Stack spacing={{xs:1,md:1.75}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:320}, pb:0 }}>
@@ -142,7 +141,7 @@ export function CareManagersPage() {
           <TableBody>{pageManagers.map((manager) => {
             const active = manager.active && manager.accountActive === true;
             return <TableRow key={manager.id} hover>
-              <TableCell><Typography fontWeight={650}>{managerName(manager)}</Typography><Typography variant="caption" color="text.secondary">Athulya ID · {manager.athulyaCareManagerId}</Typography></TableCell><TableCell><DirectoryPhone phone={manager.phone} /></TableCell><TableCell><Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} /></TableCell><TableCell>{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</TableCell>
+              <TableCell><DirectoryNameLink name={managerName(manager)} onOpen={() => setProfileId(manager.id)} /><Typography variant="caption" color="text.secondary">Athulya ID · {manager.athulyaCareManagerId}</Typography></TableCell><TableCell><DirectoryPhone phone={manager.phone} /></TableCell><TableCell><Chip size="small" color={active ? "success" : "default"} label={managerStatus(manager)} /></TableCell><TableCell>{manager.lastLogin ? formatAppDateTime(manager.lastLogin) : "Never"}</TableCell>
               <TableCell align="right"><DirectoryActions name={managerName(manager)} actions={actionsFor(manager)} /></TableCell>
             </TableRow>;
           })}{query.isSuccess && filteredManagers.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 5, color: "text.secondary" }}>{managers.length === 0 ? "No Care Manager IDs have been imported yet. Sync Athulya schedules to load them." : "No Care Managers match your search or filters."}</TableCell></TableRow>}</TableBody>

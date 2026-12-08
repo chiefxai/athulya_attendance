@@ -8,7 +8,7 @@ import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, retryClosedDutyVerification, retryUnqueuedAthulyaCall, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
-import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
+import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryNameLink, DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 
 import { appDateKey } from "../utils/dateTime";
 import { shiftCallDate, stageFallsOnDate, withinClosedDutyRetryWindow } from "../utils/scheduledCallDates";
@@ -286,13 +286,9 @@ export function ScheduledCallsPage() {
       : "Retry this "+row.stage.toLowerCase()+" call for "+row.caregiverName+" now?";
     if(window.confirm(warning)) retryMutation.mutate(row);
   };
-  const actionMenu = (row: Row) => <Stack direction="row" alignItems="center" spacing={0.5}>
-    {retryAvailable(row) && <Button size="small" variant="outlined" disabled={retryMutation.isPending} onClick={()=>requestRetry(row)}>Retry</Button>}
-    <DirectoryActions name={row.caregiverName + " " + row.stage} actions={[
-      { label: "View details", onClick: () => { setSelectedRowKey(row.key); setDetailsTab(0); } },
-    ]} />
-  </Stack>;
-  const patientCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.schedule.patient.name || "—"}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk || "—"}</Typography></>;
+  const openDetails = (row: Row) => { setSelectedRowKey(row.key); setDetailsTab(0); };
+  const retryAction = (row: Row) => retryAvailable(row) ? <Button size="small" variant="outlined" disabled={retryMutation.isPending} onClick={() => requestRetry(row)}>Retry</Button> : null;
+  const patientCell = (row: Row) => <><DirectoryNameLink name={row.schedule.patient.name || "Patient"} onOpen={() => openDetails(row)} /><Typography variant="caption" color="text.secondary" display="block">{row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk || "—"}</Typography></>;
   const caregiverCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.caregiverName}</Typography><Typography variant="caption" color="text.secondary" display="block">{row.caregiverId ? "Staff ID · " + row.caregiverId : "—"}</Typography></>;
   const dutyCell = (row: Row) => <><Typography variant="body2" fontWeight={650}>{row.dutyTime}</Typography><Typography variant="caption" color="text.secondary" display="block">{dutyDateLabel(row.dutyDate)}</Typography></>;
   const statusCell = (row: Row, showChip = true) => <>{showChip && <StatusChip status={row.queueStatus} />}{row.timingChanged && <Typography variant="caption" color="warning.dark" display="block">Timing changed · history {fullDateTime(row.systemItem?.scheduledAt)}</Typography>}{row.systemItem?.sessionStatus === "cancelled" && row.queueStatus !== "completed" && <Typography variant="caption" color="text.secondary" display="block" sx={{ textTransform: "capitalize" }}>{attendanceClosureLabel(row.systemItem, row.schedule.status)}</Typography>}{row.attemptNumber ? <Typography variant="caption" color="text.secondary" display="block">Attempt {row.attemptNumber}{row.queueStatus === "needs attention" && row.systemItem?.latestAttemptStatus ? " · " + row.systemItem.latestAttemptStatus.replaceAll(/[_-]/g, " ") : ""}</Typography> : null}</>;
@@ -319,7 +315,7 @@ export function ScheduledCallsPage() {
             {pageRows.map(row => <TableRow key={row.key} hover>
               <TableCell>{patientCell(row)}</TableCell><TableCell>{caregiverCell(row)}</TableCell>
               <TableCell>{row.stage}</TableCell><TableCell>{dutyCell(row)}</TableCell><TableCell>{statusCell(row)}</TableCell>
-              <TableCell>{nextCell(row)}</TableCell><TableCell>{actionMenu(row)}</TableCell>
+              <TableCell>{nextCell(row)}</TableCell><TableCell>{retryAction(row)}</TableCell>
             </TableRow>)}
             {schedulesQuery.isSuccess && systemCallsQuery.isSuccess && !filtered.length && <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}>{emptyMessage}</TableCell></TableRow>}
           </TableBody>
@@ -330,7 +326,7 @@ export function ScheduledCallsPage() {
           <Stack spacing={0.75}>
             <DirectoryMobileHeader name={row.schedule.patient.name || "Patient"}
               subtitle={`Schedule ${row.schedule.athulyaScheduleId || row.schedule.athulyaSchedulePk || "—"}`}
-              status={<StatusChip compact status={row.queueStatus} />} onOpen={() => { setSelectedRowKey(row.key); setDetailsTab(0); }} actions={actionMenu(row)} />
+              status={<StatusChip compact status={row.queueStatus} />} onOpen={() => openDetails(row)} actions={retryAction(row)} />
             <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>{caregiverCell(row)}</Box>
             <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", pt: 0.75 }}>
               <Grid size={6}><DirectoryMobileField label="Call stage">{row.stage}</DirectoryMobileField></Grid>

@@ -2,19 +2,15 @@ import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
 import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
-import { AxiosError } from "axios";
-import { fetchAttendance, fetchStaff, updateStaff, type AttendanceRecord, type CreateStaffPayload, type StaffRecord } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryActions, DirectoryPhone, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
-import { INDIAN_MOBILE_ERROR, normalizeIndianMobile } from "../utils/phone";
-import { AddressFields } from "../components/AddressFields";
+import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, Card, DialogActions, DialogContent, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
+import { fetchAttendance, fetchStaff, type AttendanceRecord, type StaffRecord } from "../api/client";
+import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryNameLink, DirectoryPhone, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
 
 type StaffSortKey = "name" | "id" | "company" | "branch" | "phone" | "language";
 type StaffSort = `${StaffSortKey}_${"ascending" | "descending"}`;
 
-function errorMessage(error: unknown) { return error instanceof AxiosError ? error.response?.data?.error || error.message : error instanceof Error ? error.message : "Request failed"; }
 function displayCompanyName(value?: string | null) {
   const name = value?.trim();
   return !name || /^n\/a$/i.test(name) ? "ATHULYA" : name;
@@ -32,7 +28,7 @@ function formatDutyInterval(start: string | null, end: string | null) {
   return `${start ? formatDutyDateTime(start) : "Time not assigned"} – ${end ? formatDutyDateTime(end) : "Time not assigned"}`;
 }
 
-export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
+export function StaffRecordsPage(_props: { canEdit?: boolean } = {}) {
   const [search, setSearch] = useState("");
   const [branch, setBranch] = useState("all");
   const [language, setLanguage] = useState("all");
@@ -40,10 +36,6 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
   const [selected, setSelected] = useState<StaffRecord | null>(null);
-  const [editOpen, setEditOpen] = useState(false);
-  const [staffForm, setStaffForm] = useState<CreateStaffPayload>({ id: "", name: "", companyName: "ATHULYA", phoneNumber: "", address: "", language: "ta" });
-  const [phoneError, setPhoneError] = useState("");
-  const queryClient = useQueryClient();
   const isMobile = useMediaQuery((theme) => theme.breakpoints.down("md"));
   useEffect(() => { setRowsPerPage(isMobile ? 5 : 25); setPage(0); }, [isMobile]);
   const query = useQuery({ queryKey: ["staff"], queryFn: () => fetchStaff({ limit: 500 }), refetchInterval: 30_000 });
@@ -51,14 +43,6 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     queryKey: ["staff-upcoming-tasks", selected?.id],
     queryFn: () => fetchAttendance({ limit: 500 }),
     enabled: Boolean(selected),
-  });
-  const updateMutation = useMutation({
-    mutationFn: ({ payload, id }: { payload: CreateStaffPayload; id: string }) => updateStaff(id, payload),
-    onSuccess: async () => {
-      setEditOpen(false);
-      setPhoneError("");
-      await queryClient.invalidateQueries({ queryKey: ["staff"] });
-    },
   });
   const records = query.data || [];
   const filtered = records.filter((row) => (!search || `${row.name} ${displayCompanyName(row.companyName)} ${row.id} ${row.phoneNumber || ""} ${row.patientName} ${row.address}`.toLowerCase().includes(search.toLowerCase()))
@@ -88,26 +72,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       && new Date(task.scheduledEndAt || task.scheduledStartAt || "").getTime() >= Date.now()
       && !["completed", "cancelled"].includes(task.sessionStatus.toLowerCase()))
     .sort((a, b) => new Date(a.scheduledStartAt || a.scheduledEndAt || "").getTime() - new Date(b.scheduledStartAt || b.scheduledEndAt || "").getTime());
-  const saveStaff = () => {
-    if (!canEdit) return;
-    const phoneNumber = normalizeIndianMobile(staffForm.phoneNumber);
-    if (!phoneNumber) { setPhoneError(INDIAN_MOBILE_ERROR); return; }
-    setPhoneError("");
-    const payload = { ...staffForm, id: staffForm.id.trim(), name: staffForm.name.trim(), companyName: displayCompanyName(staffForm.companyName), phoneNumber, address: staffForm.address.trim() };
-    updateMutation.mutate({ payload, id: payload.id });
-  };
   const activeFilters = Number(branch !== "all") + Number(language !== "all");
-  const openEdit = (record: StaffRecord) => {
-    if (!canEdit) return;
-    setStaffForm({ id: record.id, name: record.name, companyName: displayCompanyName(record.companyName), phoneNumber: record.phoneNumber || "", address: record.address || "", language: record.language || "en" });
-    setPhoneError("");
-    setEditOpen(true);
-  };
-  const closeEditDialog = () => {
-    if (updateMutation.isPending) return;
-    setEditOpen(false);
-  };
-
   return <Stack spacing={{xs:1,md:1.75}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:320}, pb:0 }}>
     <PageHeader eyebrow="WORKFORCE / ATTENDANCE ASSIGNMENTS" title="Care Givers" description="Manage care giver profiles and review their attendance assignments." />
     {query.isError && <Alert severity="error">Could not load care giver records from the backend.</Alert>}
@@ -129,8 +94,7 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       {isMobile ? <Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map((row) => <DirectoryMobileCard key={`${row.id}:${row.assignmentId}`}>
           <Stack spacing={0.75}>
-            <DirectoryMobileHeader name={row.name} subtitle={`Staff ID · ${row.id}`} avatar onOpen={() => setSelected(row)}
-              actions={<DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setSelected(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} />} />
+            <DirectoryMobileHeader name={row.name} subtitle={`Staff ID · ${row.id}`} avatar onOpen={() => setSelected(row)} />
             <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", pt: 0.75 }}>
               <Grid size={6}><DirectoryMobileField label="Company">{displayCompanyName(row.companyName)}</DirectoryMobileField></Grid>
               <Grid size={6}><DirectoryMobileField label="Branch">{row.branch}</DirectoryMobileField></Grid>
@@ -143,34 +107,16 @@ export function StaffRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       </Stack> : <OperationsTable sx={operationsListTableSx}><Table size="small" stickyHeader aria-label="Care giver directory" sx={{ minWidth: 850 }}>
         <TableHead><TableRow>{([{ key: "name", label: "Caregiver" }, { key: "phone", label: "Mobile number" }, { key: "company", label: "Company / Vendor" }, { key: "branch", label: "Branch" }, { key: "language", label: "Language" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
           <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
-        </TableCell>)}<TableCell>Actions</TableCell></TableRow></TableHead>
+        </TableCell>)}</TableRow></TableHead>
         <TableBody>{pageRows.map((row) => <TableRow key={`${row.id}:${row.assignmentId}`} hover>
-          <TableCell><Typography variant="body2" fontWeight={700}>{row.name}</Typography><Typography variant="caption" color="text.secondary" display="block">Staff ID · {row.id || "—"}</Typography></TableCell>
+          <TableCell><DirectoryNameLink name={row.name} onOpen={() => setSelected(row)} /><Typography variant="caption" color="text.secondary" display="block">Staff ID · {row.id || "—"}</Typography></TableCell>
           <TableCell><DirectoryPhone phone={row.phoneNumber} masked={row.phoneMasked} /></TableCell>
           <TableCell>{displayCompanyName(row.companyName)}</TableCell><TableCell>{row.branch || "—"}</TableCell>
           <TableCell>{({ ta: "Tamil", en: "English", ml: "Malayalam", te: "Telugu" } as Record<string, string>)[row.language.toLowerCase()] || row.language.toUpperCase()}</TableCell>
-          <TableCell><DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setSelected(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} /></TableCell>
-        </TableRow>)}{query.isSuccess && filtered.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No caregivers match these filters.</TableCell></TableRow>}</TableBody>
+        </TableRow>)}{query.isSuccess && filtered.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 5 }}>No caregivers match these filters.</TableCell></TableRow>}</TableBody>
       </Table></OperationsTable>}
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Caregivers per page"} sx={operationsListPaginationSx} />
     </Card>
-    <Dialog open={canEdit && editOpen} onClose={closeEditDialog} fullWidth maxWidth="sm">
-      <DialogTitle>Edit caregiver record</DialogTitle>
-      <DialogContent>
-        <Stack spacing={{xs:1,sm:2}} sx={{ pt: 1 }}>
-          {updateMutation.isError && <Alert severity="error">{errorMessage(updateMutation.error)}</Alert>}
-          <Grid container spacing={{xs:1,sm:1.5}}>
-            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required label="Staff ID" value={staffForm.id} InputProps={{ readOnly: true }} /></Grid>
-            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required label="Full name" value={staffForm.name} onChange={(event) => setStaffForm((current) => ({ ...current, name: event.target.value }))} /></Grid>
-            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth label="Company / vendor name" value={staffForm.companyName || "ATHULYA"} onChange={(event) => setStaffForm((current) => ({ ...current, companyName: event.target.value }))} helperText="N/A is treated as ATHULYA." /></Grid>
-            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required type="tel" label="Indian mobile number" placeholder="9876543210 or +919876543210" error={Boolean(phoneError)} helperText={phoneError || "Enter 10 digits; 91 or +91 country code is optional."} value={staffForm.phoneNumber} onChange={(event) => { setPhoneError(""); setStaffForm((current) => ({ ...current, phoneNumber: event.target.value })); }} onBlur={() => { const normalized = normalizeIndianMobile(staffForm.phoneNumber); if (!staffForm.phoneNumber.trim()) return; if (!normalized) setPhoneError(INDIAN_MOBILE_ERROR); else { setPhoneError(""); setStaffForm((current) => ({ ...current, phoneNumber: normalized })); } }} /></Grid>
-            <Grid size={{ xs: 12, sm: 6 }}><FormControl fullWidth size="small"><InputLabel>Calling language</InputLabel><Select label="Calling language" value={staffForm.language} onChange={(event) => setStaffForm((current) => ({ ...current, language: event.target.value }))}><MenuItem value="ta">Tamil</MenuItem><MenuItem value="en">English</MenuItem><MenuItem value="ml">Malayalam</MenuItem><MenuItem value="te">Telugu</MenuItem></Select></FormControl></Grid>
-            <Grid size={12}><AddressFields required value={staffForm.address} onChange={(address) => setStaffForm((current) => ({ ...current, address }))} /></Grid>
-          </Grid>
-        </Stack>
-      </DialogContent>
-      <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={closeEditDialog} disabled={updateMutation.isPending}>Cancel</Button><Button variant="contained" onClick={saveStaff} disabled={updateMutation.isPending || !staffForm.id.trim() || !staffForm.name.trim() || !staffForm.phoneNumber.trim() || !staffForm.address.trim()}>Update staff</Button></DialogActions>
-    </Dialog>
     <ResizableDetailsDialog open={Boolean(selected)} onClose={() => setSelected(null)}>{selected && <><DirectoryProfileTitle onClose={() => setSelected(null)}>Caregiver profile · {selected.name}</DirectoryProfileTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
       <Grid container spacing={{xs:1,sm:1.5}}>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Staff ID</Typography><Typography>{selected.id}</Typography></Grid>
