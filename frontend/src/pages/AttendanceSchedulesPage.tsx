@@ -19,6 +19,7 @@ import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import { fetchAttendance, fetchAthulyaAttendanceSubmissions, fetchAthulyaSchedules, fetchAthulyaSyncRuns, fetchCallingSettings, fetchServerClock, fetchSessionArtifacts, serverNow, startAthulyaSync, submitAttendanceReviewDecision, type AttendanceRecord, type AthulyaAttendanceSubmission, type AthulyaSchedule, type SessionCallAttempt, type SessionTranscript } from "../api/client";
 import { HeaderDateControls, PageHeader, StatusChip, OperationsTable, SearchFilterBar, DirectoryNameLink, DirectoryMobileCard, DirectoryMobileHeader, attendanceClosureLabel, attendanceClosureReason, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { CallRecording } from "../components/CallRecording";
+import { ResponsiveCallHistory } from "../components/ResponsiveCallHistory";
 import { buildCallTimeline, callOutcomeLabel, nextCallLabel, type CallRecipientFilter } from "../utils/attendanceCallTimeline";
 import { attendanceStageReviewChip, isAttendanceUnreachable, actualAttendanceLabel, chiefVoiceDisplayText, closedAttendanceStageStatus } from "../utils/attendanceStagePresentation";
 import { caregiverDutyTiming, caregiverStageSourceLabel, dutyBounds, dutySpanLabel, scheduledInstant, matchingAttendance, unifiedAttendanceStatus, caregiverMatchesAttendance, type AttendanceStatus } from "../utils/attendanceDuty";
@@ -941,26 +942,16 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 <Stack direction="row" spacing={1}>
                   {(["all","employee","care_manager"] as const).map(role=><DetailMetric key={role} label={role==="all"?"All attempts":role==="employee"?"Caregiver":"Manager"} value={String(buildCallTimeline(detailArtifacts.callAttempts,callStage,role).length)}/>)}
                 </Stack>
-                <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="subtitle1" fontWeight={750}>Call timeline</Typography><Typography variant="caption" color="text.secondary">Oldest first · IST</Typography></Stack>
-                <TextField select size="small" fullWidth label="Call recipient" value={recipientFilter} onChange={event=>{setRecipientFilter(event.target.value as CallRecipientFilter);setSelectedCallId("");setTranscriptOpen(false);}}>
+                <ResponsiveCallHistory
+                  key={JSON.stringify([detailRecord?.sessionId,callStage,recipientFilter])}
+                  timeline={timeline}
+                  selectedId={selectedCall?.attempt.id}
+                  onSelect={id=>{setSelectedCallId(id);setTranscriptOpen(false);}}
+                  filterControl={<TextField select size="small" fullWidth label="Call recipient" value={recipientFilter} onChange={event=>{setRecipientFilter(event.target.value as CallRecipientFilter);setSelectedCallId("");setTranscriptOpen(false);}}>
                   <MenuItem value="all">All recipients</MenuItem><MenuItem value="employee">Caregiver</MenuItem><MenuItem value="care_manager">Care Manager</MenuItem><MenuItem value="patient">Patient</MenuItem>
-                </TextField>
-                {!timeline.length && <Alert severity="info">No recorded attempts for this stage and recipient.</Alert>}
-                <Stack spacing={0.75}>
-                  {timeline.map(item => <Fragment key={item.attempt.id}>
-                    {item.escalation && <Typography variant="caption" color="warning.main" fontWeight={700}>Care Manager escalation</Typography>}
-                    <Card variant="outlined" component="button" type="button" onClick={()=>{setSelectedCallId(item.attempt.id);setTranscriptOpen(false);}} aria-pressed={selectedCall?.attempt.id===item.attempt.id} sx={{ textAlign:"left",fontFamily:"inherit",cursor:"pointer",p:1.25,bgcolor:selectedCall?.attempt.id===item.attempt.id?"action.selected":"background.paper",borderColor:selectedCall?.attempt.id===item.attempt.id?"primary.main":"divider","&:focus-visible":{outline:"2px solid",outlineColor:"primary.main"} }}>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <Box sx={{ width:28,flexShrink:0,color:"text.secondary" }}><PhoneRoundedIcon fontSize="small"/></Box>
-                        <Box sx={{ flex:1,minWidth:0 }}><Typography variant="body2" fontWeight={700}>{item.label}</Typography><Typography variant="caption" display="block" color="text.secondary">{item.role} · {dateTimeLabel(item.attempt.scheduledAt)}</Typography>{callOutcomeLabel(item.attempt) && <Typography variant="caption" color="text.secondary">{callOutcomeLabel(item.attempt)}</Typography>}</Box>
-                        <Stack alignItems="flex-end" spacing={0.25}><StatusChip compact status={item.attempt.status}/>{item.attempt.durationSeconds!=null && <Typography variant="caption">{item.attempt.durationSeconds}s</Typography>}</Stack>
-                      </Stack>
-                    </Card>
-                  </Fragment>)}
-                </Stack>
-                {selectedCall && detailRecord && <DetailSection title="Selected call details" subtitle={selectedCall.label + " · " + selectedCall.role}>
-                  <CallEvidence key={selectedCall.attempt.id} attempt={selectedCall.attempt} sessionId={detailRecord.sessionId} transcript={detailArtifacts.transcripts.find(t=>t.callAttemptId===selectedCall.attempt.id)} transcriptOpen={transcriptOpen} onToggleTranscript={()=>setTranscriptOpen(value=>!value)}/>
-                </DetailSection>}
+                </TextField>}
+                  evidence={selectedCall && detailRecord ? <CallEvidence key={selectedCall.attempt.id} attempt={selectedCall.attempt} sessionId={detailRecord.sessionId} transcript={detailArtifacts.transcripts.find(t=>t.callAttemptId===selectedCall.attempt.id)} transcriptOpen={transcriptOpen} onToggleTranscript={()=>setTranscriptOpen(value=>!value)}/> : null}
+                />
               </>}
             </>}
             {detailsTab === "sync" && <>
