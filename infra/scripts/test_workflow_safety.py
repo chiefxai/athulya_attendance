@@ -192,6 +192,18 @@ class WorkflowSafetyTests(unittest.TestCase):
         terraform = (ROOT / "infra/aws/eventbridge.tf").read_text()
         self.assertEqual(terraform.count('var.environment != "dev" || var.aws_legacy_scheduling_enabled'), 2)
 
+    def test_native_queue_preparation_does_not_activate_runtime(self):
+        native = (ROOT / "infra/gcp/native-tasks.tf").read_text()
+        workflow = (ROOT / ".github/workflows/deploy-dev-native.yml").read_text()
+        self.assertIn('local.native_tasks_enabled || (var.environment == "dev" && var.dev_native_queues_prepared)', native)
+        self.assertIn('native_task_env = local.native_tasks_enabled ?', native)
+        self.assertIn('native_queue_names = local.native_queues_prepared ?', native)
+        self.assertIn('for_each = local.native_queues_prepared ? toset(["jobs", "verify"])', native)
+        self.assertIn('for_each = local.native_queues_prepared ?', native)
+        self.assertIn('for_each           = local.native_queues_prepared ? toset(["api", "sync", "webhook"])', native)
+        self.assertIn('if [[ "$PHASE" == fence || "$PHASE" == prepare ]]; then native=false; fi', workflow)
+        self.assertIn('.dev_native_queues_prepared=true | .dev_native_tasks_enabled=$native', workflow)
+
     def test_native_fence_only_revokes_exact_dev_worker_gateway_grant(self):
         from verify_dev_native_plan import check, FENCE
         project = "chief-voice-515315"
