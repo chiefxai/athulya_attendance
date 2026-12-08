@@ -29,3 +29,11 @@ test("attendance and scheduled calls retain responsive single-attempt evidence",
  assert.match(attendance,/!isAdmin \? <Alert/);
  assert.match(attendance,/nextCallLabel\(record\?\.stageReasons\[key\]\)/);
 });
+
+test("call recipient filters offer only all recipients, caregiver and care manager",()=>{
+ for(const page of ["AttendanceSchedulesPage","ScheduledCallsPage"]){
+  const source=read("pages/"+page+".tsx");
+  const filter=source.slice(source.indexOf('label="Call recipient"')).split("</TextField>")[0];
+  assert.deepEqual([...filter.matchAll(/<MenuItem value="([^"]+)"/g)].map(match=>match[1]),["all","employee","care_manager"]);
+ }
+});

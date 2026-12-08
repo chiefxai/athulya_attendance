@@ -940,7 +940,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   selectedId={selectedCall?.attempt.id}
                   onSelect={id=>{setSelectedCallId(id);setTranscriptOpen(false);}}
                   filterControl={<TextField select size="small" fullWidth label="Call recipient" value={recipientFilter} onChange={event=>{setRecipientFilter(event.target.value as CallRecipientFilter);setSelectedCallId("");setTranscriptOpen(false);}}>
-                  <MenuItem value="all">All recipients</MenuItem><MenuItem value="employee">Caregiver</MenuItem><MenuItem value="care_manager">Care Manager</MenuItem><MenuItem value="patient">Patient</MenuItem>
+                  <MenuItem value="all">All recipients</MenuItem><MenuItem value="employee">Caregiver</MenuItem><MenuItem value="care_manager">Care Manager</MenuItem>
                 </TextField>}
                   evidence={selectedCall && detailRecord ? <CallEvidence key={selectedCall.attempt.id} attempt={selectedCall.attempt} sessionId={detailRecord.sessionId} transcript={detailArtifacts.transcripts.find(t=>t.callAttemptId===selectedCall.attempt.id)} transcriptOpen={transcriptOpen} onToggleTranscript={()=>setTranscriptOpen(value=>!value)}/> : null}
                 />

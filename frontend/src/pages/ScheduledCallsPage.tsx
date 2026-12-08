@@ -407,7 +407,7 @@ function ScheduledCallHistory({sessionId,artifacts,stage}:{sessionId:string;arti
   const summary=[attempt?.outcome?.transcript_summary,attempt?.outcome?.transcriptSummary,attempt?.outcome?.summary].find((value):value is string=>typeof value==="string"&&Boolean(value.trim()));
   return <ResponsiveCallHistory key={filter} timeline={timeline} selectedId={attempt?.id} onSelect={id=>{setSelectedId(id);setTranscriptOpen(false);}}
     filterControl={<TextField select size="small" fullWidth label="Call recipient" value={filter} onChange={event=>{setFilter(event.target.value as CallRecipientFilter);setSelectedId("");setTranscriptOpen(false);}}>
-      <MenuItem value="all">All recipients</MenuItem><MenuItem value="employee">Caregiver</MenuItem><MenuItem value="care_manager">Care Manager</MenuItem><MenuItem value="patient">Patient</MenuItem>
+      <MenuItem value="all">All recipients</MenuItem><MenuItem value="employee">Caregiver</MenuItem><MenuItem value="care_manager">Care Manager</MenuItem>
     </TextField>}
     evidence={attempt?<Stack spacing={1.5} key={attempt.id}>
       <Stack direction="row" alignItems="center" justifyContent="space-between"><StatusChip status={attempt.status}/><Typography variant="caption">{attempt.durationSeconds==null?"Duration unavailable":attempt.durationSeconds+"s"}</Typography></Stack>
