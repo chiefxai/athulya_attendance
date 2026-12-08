@@ -38,7 +38,7 @@ def gcloud(*args):
         diagnostic = exc.stderr or ""
         # Never dump raw stderr: it may contain a service response or credentials.
         permissions = sorted(set(re.findall(
-            r"\\b(?:osconfig|cloudtasks|cloudscheduler|compute|run|cloudfunctions)\\.[A-Za-z0-9_]+\\.[A-Za-z0-9_]+\\b",
+            r"\b(?:osconfig|cloudtasks|cloudscheduler|compute|run|cloudfunctions)\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+\b",
             diagnostic)))
         if re.search(r"permission.denied|PERMISSION_DENIED|not have permission|forbidden|403", diagnostic, re.I):
             reason = "permission denied"
