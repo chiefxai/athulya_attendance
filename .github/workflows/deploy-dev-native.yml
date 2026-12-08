@@ -92,8 +92,6 @@ jobs:
       OPERATION: ${{ needs.request.outputs.operation }}
       REVIEW: ${{ needs.request.outputs.review_token }}
       CONFIRMED: ${{ needs.request.outputs.confirmed }}
-      AWS_REGION: ${{ vars.AWS_DEV_REGION }}
-      AWS_ACCOUNT: ${{ vars.AWS_DEV_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: google-github-actions/auth@v2
@@ -119,9 +117,8 @@ jobs:
           test "$STATE_BUCKET" = chief-voice-515315-attendance-dev-tfstate
           test "$(gcloud config get-value project 2>/dev/null)" = "$PROJECT"
           printf '%s' "$GCP_TFVARS" > "$RUNNER_TEMP/dev-native-input.json"
-          jq -e --arg p "$PROJECT" --arg r "$REGION" --arg aws "$AWS_ACCOUNT" '
+          jq -e --arg p "$PROJECT" --arg r "$REGION" '
             .environment=="dev" and .project_id==$p and .region==$r and
-            .aws_account_id==$aws and
             .database_name=="attendance_calls_dev" and .database_user=="attendance_dev" and
             .artifact_registry_repository_id=="attendance-dev-images" and
             .api_gateway_api_id=="attendance-dev-call-api" and
