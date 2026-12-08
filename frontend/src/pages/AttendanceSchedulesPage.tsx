@@ -1,11 +1,11 @@
-import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter } from "../components/ResizableDetailsDialog";
 import { useToast } from "../components/ToastProvider";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { buildAttendanceGroups, buildCaregiverRows, attendanceHighlightForRow, clearAttendanceHighlight, type AttendanceHighlight, type CaregiverAssignmentFilter } from "../utils/attendanceGroups";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Divider, Alert, Box, Button, Card, Chip, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip, Typography } from "@mui/material";
+import { Divider, Alert, Box, Button, Card, Chip, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip, Typography } from "@mui/material";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
 import EventAvailableRoundedIcon from "@mui/icons-material/EventAvailableRounded";
@@ -988,9 +988,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
             </DetailSection>}
           </Stack>
         </DialogContent>
-        <DialogActions sx={{ display: { xs: "flex", md: "none" }, flexShrink: 0, px: 1.5, pt: 1, pb: "calc(12px + env(safe-area-inset-bottom, 0px))", bgcolor: "background.paper", borderTop: "1px solid", borderColor: "divider" }}>
-          <Button fullWidth variant="contained" size="large" onClick={closeDetails} disabled={reviewDecision.isPending} aria-label="Close attendance details on mobile">Close</Button>
-        </DialogActions>
+        <DetailsFooter mobileOnly onClose={closeDetails} disabled={reviewDecision.isPending} />
       </>}
     </ResizableDetailsDialog>
   </Stack>;

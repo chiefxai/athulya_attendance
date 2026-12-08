@@ -130,6 +130,5 @@ test("patient schedule times appear only in details; mobile close stays below sc
  assert.ok(detail.includes('label="Patient scheduled start (IST)"'));
  assert.ok(detail.includes('label="Patient scheduled end (IST)"'));
  assert.match(detail,/aria-label="Close attendance details"[^>]+display: \{ xs: "none", md: "inline-flex" \}/);
- assert.match(detail,/<\/DialogContent>\s*<DialogActions sx=\{\{ display: \{ xs: "flex", md: "none" \}, flexShrink: 0/);
- assert.match(detail,/onClick=\{closeDetails\} disabled=\{reviewDecision.isPending\} aria-label="Close attendance details on mobile"/);
+ assert.match(detail,/<\/DialogContent>\s*<DetailsFooter mobileOnly onClose=\{closeDetails\} disabled=\{reviewDecision.isPending\}/);
 });

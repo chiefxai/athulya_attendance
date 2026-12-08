@@ -1,10 +1,10 @@
-import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter } from "../components/ResizableDetailsDialog";
 import { useToast } from "../components/ToastProvider";
 import { useEffect, useMemo, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, DialogActions, DialogContent, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, DialogContent, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
 import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, retryClosedDutyVerification, retryUnqueuedAthulyaCall, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
@@ -346,7 +346,7 @@ export function ScheduledCallsPage() {
 
     <ResizableDetailsDialog open={Boolean(selectedRow)} onClose={() => setSelectedRowKey(null)}>
       {selectedRow && <>
-        <DirectoryProfileTitle onClose={() => setSelectedRowKey(null)}>Scheduled Call Details<Typography variant="body2" color="text.secondary">{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk} · {selectedRow.stage}</Typography></DirectoryProfileTitle>
+        <DirectoryProfileTitle bottomClose onClose={() => setSelectedRowKey(null)}>Scheduled Call Details<Typography variant="body2" color="text.secondary">{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk} · {selectedRow.stage}</Typography></DirectoryProfileTitle>
         <Tabs value={detailsTab} onChange={(_, value) => setDetailsTab(value)} sx={{ px: 2 }}><Tab label="Overview" /><Tab label="Call History" /></Tabs>
         <DialogContent dividers>
           <Stack spacing={{xs:1,sm:2}}>
@@ -429,7 +429,7 @@ export function ScheduledCallsPage() {
 
           </Stack>
         </DialogContent>
-        <DialogActions><Button onClick={() => setSelectedRowKey(null)}>Close</Button></DialogActions>
+        <DetailsFooter onClose={() => setSelectedRowKey(null)} />
       </>}
     </ResizableDetailsDialog>
   </Stack>;
