@@ -1,7 +1,7 @@
 {
   "phase": "fence",
-  "operation": "plan",
-  "review_token": "",
-  "cutover_confirmed": false,
-  "request_id": "fence-separate-queue-runtime-flags-48036001383"
+  "operation": "apply",
+  "review_token": "f281eb108be0ba5c07d8faabcca9c3b43e01bad3f51f293b997ec333e7e901d0",
+  "cutover_confirmed": true,
+  "request_id": "fence-apply-reviewed-48036962390"
 }
