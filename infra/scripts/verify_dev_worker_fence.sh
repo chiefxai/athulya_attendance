@@ -26,11 +26,21 @@ jq -e '.state=="ACTIVE"' <<< "$config_json" >/dev/null || fail "API config is no
 # Both Google API representations are documented. If both exist, check both.
 accounts="$(jq -er '[.gatewayServiceAccount, .gatewayConfig.backendConfig.googleServiceAccount] | map(select(type=="string" and length>0)) | unique | if length>0 then .[] else error("backend service account missing") end' <<< "$config_json")" || fail "missing backend service account"
 while IFS= read -r account; do
-  if [[ "$account" == "$principal" ]]; then continue; fi
-  if [[ "$account" =~ ^projects/(chief-voice-515315|10968317962)/accounts/([0-9]+)$ ]]; then
+  # Google's actual gateway describe example also uses the IAM resource
+  # format projects/-/serviceAccounts/EMAIL. Accept exact identities only.
+  case "$account" in
+    "$principal"|"projects/-/serviceAccounts/$principal"|"projects/$project/serviceAccounts/$principal"|"projects/10968317962/serviceAccounts/$principal") continue ;;
+  esac
+  if [[ "$account" =~ ^projects/(chief-voice-515315|10968317962)/accounts/([0-9]+)$ || "$account" =~ ^projects/(-|chief-voice-515315|10968317962)/serviceAccounts/([0-9]+)$ ]]; then
+    observed_id="${BASH_REMATCH[2]}"
     expected_id="$(gcloud iam service-accounts describe "$principal" --project "$project" --format='value(uniqueId)')"
-    [[ -n "$expected_id" && "${BASH_REMATCH[2]}" == "$expected_id" ]] || fail "backend service account ID does not match"
+    [[ -n "$expected_id" && "$observed_id" == "$expected_id" ]] || fail "backend service account ID does not match"
   else
+    # Identity is a public resource identifier, not a credential. Print only
+    # syntactically valid service account resource names for troubleshooting.
+    if [[ "$account" =~ ^(projects/[-a-zA-Z0-9]+/(accounts|serviceAccounts)/)?[-a-zA-Z0-9@._]+$ ]]; then
+      echo "Observed gateway backend account: $account" >&2
+    fi
     fail "backend service account does not match expected principal"
   fi
 done <<< "$accounts"
