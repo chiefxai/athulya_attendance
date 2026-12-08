@@ -143,7 +143,7 @@ test("native jobs park six of ten due calls and wake one per confirmed slot rele
     const owner="dispatch-"+n;
     assert.equal((await queue.claim(worker,{jobId:job.id,generation})).id,job.id);
     assert.equal(await queue.beginCallDispatch(job.id,worker),"dispatch");
-    assert.equal((await queue.claimCallDispatch(job.id,owner)).state,"claimed");
+    assert.equal((await queue.claimCallDispatch(job.id,owner,worker)).state,"claimed");
     const slot=await repository.reserveOutboundCallSlot({callAttemptId:attempt.id,organizationId:org,maxConcurrentCalls:4,maxConcurrentDispatches:10,maxCallsPerSecond:0,providerKey});
     if (slot===false) {
       assert.equal(await queue.deferNativeCall(job,worker,owner,{waitForCapacity:true,maxConcurrentCalls:4,providerKey}),true);
@@ -551,4 +551,45 @@ test("native followup repair creates a single fenced intent and skips existing o
   await repository.setStageStatus(session.id,"check_in","confirmed",{});
   await handler(repair.payload);
   assert.equal((await jobs()).rowCount,1);
+});
+
+test("native dispatch fences expired owners and quarantines ambiguous placement", {skip: !url}, async (t) => {
+  assert.equal(new URL(url).pathname,"/attendance_dispatch_test");
+  const pool=new Pool({connectionString:url,max:4});
+  t.after(()=>pool.end());
+  const queue=new PostgresJobQueue(pool);
+  queue.nativePublisher={flush:async()=>({})};
+  const {createNativeLeaseRecovery}=require("../src/infrastructure/queue/native-lease-recovery");
+  const recovery=createNativeLeaseRecovery({pool,env:{ENVIRONMENT:"dev",NATIVE_TASKS_ENABLED:"true",
+    DEV_OUTBOX_LISTENER_ENABLED:"true",GOOGLE_CLOUD_PROJECT:"chief-voice-515315",MAX_CONCURRENT_CALLS:"4"},
+    logger:{error:()=>{}}});
+  async function makeJob() {
+    const job=await queue.enqueue("place_call",{sessionId:randomUUID(),stage:"check_in",attemptNumber:1},{idempotencyKey:randomUUID()});
+    const {generation}=(await pool.query("SELECT generation FROM attendance_native_task_outbox WHERE job_id=$1",[job.id])).rows[0];
+    return {job,generation};
+  }
+  const {job,generation}=await makeJob();
+  assert.ok(await queue.claim("old-worker",{jobId:job.id,generation}));
+  assert.equal(await queue.beginCallDispatch(job.id,"old-worker"),"dispatch");
+  await pool.query("UPDATE attendance_jobs SET lease_until=NOW()-INTERVAL '1 second' WHERE id=$1",[job.id]);
+  assert.equal((await queue.claimCallDispatch(job.id,"stale-dispatch","old-worker")).state,"unavailable");
+  const fresh=await queue.claim("new-worker",{jobId:job.id,generation});
+  assert.ok(fresh);
+  assert.equal((await queue.claimCallDispatch(job.id,"stale-dispatch","old-worker")).state,"unavailable");
+  assert.equal((await queue.claimCallDispatch(job.id,"fresh-dispatch","new-worker")).state,"claimed");
+  await pool.query("UPDATE attendance_jobs SET lease_until=NOW()-INTERVAL '1 second',dispatch_lease_until=NOW()-INTERVAL '1 second' WHERE id=$1",[job.id]);
+  assert.equal(await queue.claim("duplicate",{jobId:job.id,generation}),null);
+  assert.equal((await queue.claimCallDispatch(job.id,"duplicate-dispatch","new-worker")).state,"unavailable");
+  await recovery.recover();
+  const recovered=(await pool.query("SELECT status,dispatch_state,dispatch_owner,last_error FROM attendance_jobs WHERE id=$1",[job.id])).rows[0];
+  assert.deepEqual(recovered,{status:"dead",dispatch_state:"legacy_unverified",dispatch_owner:null,last_error:"native_dispatch_reconciliation_required"});
+  assert.equal(await queue.nativeDeliveryState(job.id,generation),null);
+  const failed=await makeJob();
+  const active=await queue.claim("error-worker",{jobId:failed.job.id,generation:failed.generation});
+  assert.equal(await queue.beginCallDispatch(active.id,"error-worker"),"dispatch");
+  assert.equal((await queue.claimCallDispatch(active.id,"error-dispatch","error-worker")).state,"claimed");
+  await queue.fail(active,"error-worker",Error("unknown external placement outcome"));
+  const state=(await pool.query("SELECT status,dispatch_state,last_error FROM attendance_jobs WHERE id=$1",[active.id])).rows[0];
+  assert.deepEqual(state,{status:"dead",dispatch_state:"legacy_unverified",last_error:"native_dispatch_reconciliation_required"});
+  assert.equal(await queue.nativeDeliveryState(active.id,failed.generation),null);
 });

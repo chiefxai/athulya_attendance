@@ -33,6 +33,9 @@ function createNativeLeaseRecovery({pool, env=process.env, logger=console}) {
     try {
       await client.query("BEGIN");
       await client.query("SET LOCAL attendance.native_tasks = 'on'");
+      // Capacity deferral and release acquire this lock before updating jobs.
+      // Use the same ordering; do not hold job locks while waiting for it.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["attendance-native-capacity:sarvam"]);
       result=await client.query(`
         WITH candidates AS (
           SELECT j.id,
@@ -74,7 +77,6 @@ function createNativeLeaseRecovery({pool, env=process.env, logger=console}) {
         ON CONFLICT DO NOTHING RETURNING job_id`,[limit]);
       // Reuse the same lock and slot count as parking and release. Do not
       // release a slot here: TTL expiry is not evidence of a terminal call.
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["attendance-native-capacity:sarvam"]);
       woken=await client.query(`
         UPDATE attendance_jobs j SET native_wait_provider=NULL,run_at=NOW(),updated_at=NOW()
         WHERE j.id IN (

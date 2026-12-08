@@ -27,7 +27,7 @@ test("no expired execution candidates means no timer",async()=>{
 test("expired jobs are fenced and ambiguous dispatch is quarantined",async()=>{
  const f=fixture();
  assert.deepEqual(await f.recovery.recover(),{recovered:2,missing:1,woken:1});
- const sql=f.queries[2].sql;
+ const sql=f.queries[3].sql;
  assert.match(sql,/j\.lease_until IS NOT NULL/);
  assert.match(sql,/j\.dispatch_lease_until/);
  assert.match(sql,/FOR UPDATE OF j SKIP LOCKED/);
@@ -36,9 +36,9 @@ test("expired jobs are fenced and ambiguous dispatch is quarantined",async()=>{
  assert.match(sql,/lease_owner=NULL/);
  assert.equal(f.warnings.length,1);
  assert.equal(f.queries[1].sql,"SET LOCAL attendance.native_tasks = 'on'");
- assert.match(f.queries[3].sql,/NOT EXISTS/);
- assert.match(f.queries[3].sql,/ON CONFLICT DO NOTHING/);
- assert.deepEqual(f.queries[4].args,["attendance-native-capacity:sarvam"]);
+ assert.deepEqual(f.queries[2].args,["attendance-native-capacity:sarvam"]);
+ assert.match(f.queries[4].sql,/NOT EXISTS/);
+ assert.match(f.queries[4].sql,/ON CONFLICT DO NOTHING/);
  assert.deepEqual(f.queries[5].args,[4]);
  assert.match(f.queries[5].sql,/COUNT\(\*\)::int FROM outbound_call_slots/);
  assert.doesNotMatch(f.queries.map(q=>q.sql).join("\n"),/DELETE FROM outbound_call_slots/);

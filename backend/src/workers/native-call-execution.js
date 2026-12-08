@@ -5,7 +5,7 @@ async function runNativeCall({queue,job,workerId,placeCallHandler}) {
   if (action === "deferred") return "deferred";
   if (action === "skip") return "complete";
   const owner = crypto.randomUUID();
-  const claim = await queue.claimCallDispatch(job.id,owner);
+  const claim = await queue.claimCallDispatch(job.id,owner,workerId);
   if (["consumed","cancelled"].includes(claim.state)) return "complete";
   if (claim.state !== "claimed") throw new Error("Native dispatch lease unavailable");
   try {

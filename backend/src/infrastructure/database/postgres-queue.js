@@ -171,6 +171,10 @@ class PostgresJobQueue {
              AND ($3::text[] IS NULL OR job_type = ANY($3::text[]))
              AND ($4::uuid IS NULL OR id=$4)
              AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM attendance_native_task_outbox o WHERE o.job_id=attendance_jobs.id AND o.generation=$5))
+             -- Native deliveries must not reclaim an ambiguous provider dispatch.
+             -- The recovery listener quarantines it without initiating another call.
+             AND ($5::uuid IS NULL OR (attempts<max_attempts AND
+               (job_type<>'place_call' OR (dispatch_owner IS NULL AND dispatch_state IS DISTINCT FROM 'legacy_unverified'))))
            ORDER BY run_at, created_at
            FOR UPDATE SKIP LOCKED LIMIT 1
          )
@@ -236,12 +240,16 @@ class PostgresJobQueue {
     });
   }
 
-  async claimCallDispatch(jobId, owner) {
+  // Native execution must carry the exact current job lease owner. Legacy
+  // EventBridge delivery still supports dispatch of an already-completed job.
+  async claimCallDispatch(jobId, owner, workerId = null) {
     const result = await this.pool.query(
       `WITH candidate AS (
          SELECT j.id,j.dispatch_owner IS NOT NULL AS reclaimed
          FROM attendance_jobs j WHERE j.id=$1 AND j.job_type='place_call' AND j.dispatch_state='pending'
-           AND (j.dispatch_owner IS NULL OR j.dispatch_lease_until<=NOW())
+           AND (($3::text IS NULL AND (j.dispatch_owner IS NULL OR j.dispatch_lease_until<=NOW()))
+             OR ($3::text IS NOT NULL AND j.status='running' AND j.lease_owner=$3
+                 AND j.lease_until>NOW() AND j.dispatch_owner IS NULL))
            AND NOT EXISTS (
              SELECT 1 FROM attendance_jobs old WHERE old.id<>j.id AND old.job_type='place_call'
                AND old.payload->>'sessionId'=j.payload->>'sessionId' AND old.payload->>'stage'=j.payload->>'stage'
@@ -251,7 +259,7 @@ class PostgresJobQueue {
        )
        UPDATE attendance_jobs j SET dispatch_owner=$2,
          dispatch_lease_until=NOW()+INTERVAL '5 minutes',updated_at=NOW()
-       FROM candidate c WHERE j.id=c.id RETURNING j.payload,c.reclaimed`, [jobId, owner],
+       FROM candidate c WHERE j.id=c.id RETURNING j.payload,c.reclaimed`, [jobId, owner, workerId],
     );
     if (result.rowCount) return { state: "claimed", payload: result.rows[0].payload, reclaimed: result.rows[0].reclaimed === true };
     const existing = await this.pool.query(
@@ -293,11 +301,18 @@ class PostgresJobQueue {
     const delayMs = backoffMilliseconds(job.attempts, this.retry);
     await this.transaction(async (client) => {
       const result = await client.query(
-        `UPDATE attendance_jobs SET status=$3,
-         run_at=CASE WHEN $3='queued' THEN NOW() + ($4 * INTERVAL '1 millisecond') ELSE run_at END,
-         lease_owner=NULL, lease_until=NULL, last_error=$5, updated_at=NOW()
+        `UPDATE attendance_jobs SET
+         status=CASE WHEN $6::boolean AND job_type='place_call' AND dispatch_state='pending' AND dispatch_owner IS NOT NULL THEN 'dead' ELSE $3 END,
+         run_at=CASE WHEN $3='queued' AND NOT ($6::boolean AND job_type='place_call' AND dispatch_state IS NOT DISTINCT FROM 'pending' AND dispatch_owner IS NOT NULL)
+            THEN NOW() + ($4 * INTERVAL '1 millisecond') ELSE run_at END,
+         dispatch_state=CASE WHEN $6::boolean AND job_type='place_call' AND dispatch_state='pending' AND dispatch_owner IS NOT NULL THEN 'legacy_unverified' ELSE dispatch_state END,
+         dispatch_owner=CASE WHEN $6::boolean AND job_type='place_call' AND dispatch_state='pending' AND dispatch_owner IS NOT NULL THEN NULL ELSE dispatch_owner END,
+         dispatch_lease_until=CASE WHEN $6::boolean AND job_type='place_call' AND dispatch_state='pending' AND dispatch_owner IS NOT NULL THEN NULL ELSE dispatch_lease_until END,
+         lease_owner=NULL, lease_until=NULL,
+         last_error=CASE WHEN $6::boolean AND job_type='place_call' AND dispatch_state='pending' AND dispatch_owner IS NOT NULL THEN 'native_dispatch_reconciliation_required' ELSE $5 END,
+         updated_at=NOW()
          WHERE id=$1 AND status='running' AND lease_owner=$2 RETURNING id,run_at,status`,
-        [job.id, workerId, dead ? "dead" : "queued", delayMs, message],
+        [job.id, workerId, dead ? "dead" : "queued", delayMs, message, Boolean(this.nativePublisher)],
       );
       if (!result.rowCount) throw new Error(`Job ${job.id} is no longer leased by ${workerId}`);
       const updated = result.rows[0];
