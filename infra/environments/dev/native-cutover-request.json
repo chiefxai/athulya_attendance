@@ -1,0 +1,7 @@
+{
+  "phase": "prepare",
+  "operation": "plan",
+  "review_token": "",
+  "cutover_confirmed": false,
+  "request_id": "initial-plan"
+}

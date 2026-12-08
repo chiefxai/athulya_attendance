@@ -82,6 +82,56 @@ class WorkflowSafetyTests(unittest.TestCase):
                      "034_native_task_outbox", "035_native_capacity_wait"):
             self.assertTrue((migrations / (name + ".sql")).exists())
 
+    def test_native_cutover_guard_rejects_database_and_secret_changes(self):
+        from verify_dev_native_plan import check
+        for address in ("google_compute_instance.postgres", "google_compute_disk.postgres",
+                        "google_secret_manager_secret.aws_api_gateway_key[0]",
+                        "google_cloud_run_v2_service.frontend[0]", "aws_cloudwatch_event_rule.attendance_tick"):
+            with self.subTest(address=address):
+                resource = {"address": address, "type": address.split(".")[0],
+                            "change": {"actions": ["delete"], "before": {}, "after": None}}
+                with self.assertRaises(ValueError):
+                    check({"resource_changes": [resource]}, "activate", "dev-project")
+
+    def test_native_cutover_guard_accepts_queue_create_only_in_prepare(self):
+        from verify_dev_native_plan import check
+        resource = {"address": 'google_cloud_tasks_queue.native_background["jobs"]',
+                    "type": "google_cloud_tasks_queue",
+                    "change": {"actions": ["create"], "before": None,
+                               "after": {"name": "attendance-dev-native-jobs", "project": "dev-project"}}}
+        self.assertEqual(len(check({"resource_changes": [resource]}, "prepare", "dev-project")), 1)
+        with self.assertRaises(ValueError):
+            check({"resource_changes": [resource]}, "enable", "dev-project")
+        resource["change"]["actions"] = ["delete"]
+        with self.assertRaises(ValueError):
+            check({"resource_changes": [resource]}, "prepare", "dev-project")
+
+    def test_native_cutover_guard_only_unpauses_existing_schedulers(self):
+        from verify_dev_native_plan import check
+        resource = {"address": "google_cloud_scheduler_job.athulya_schedule_sync",
+                    "type": "google_cloud_scheduler_job",
+                    "change": {"actions": ["update"], "before": {"paused": True, "schedule": "0 */12 * * *"},
+                               "after": {"paused": False, "schedule": "0 */12 * * *"}}}
+        self.assertEqual(len(check({"resource_changes": [resource]}, "enable", "dev-project")), 1)
+        resource["change"]["after"]["schedule"] = "* * * * *"
+        with self.assertRaises(ValueError):
+            check({"resource_changes": [resource]}, "enable", "dev-project")
+
+    def test_dev_native_workflow_requires_review_and_starts_plan_only(self):
+        import json
+        workflow = (ROOT / ".github/workflows/deploy-dev-native.yml").read_text()
+        request = json.loads((ROOT / "infra/environments/dev/native-cutover-request.json").read_text())
+        self.assertIn(request["operation"], ("plan", "apply"))
+        self.assertIn(request["phase"], ("prepare", "activate", "enable"))
+        self.assertIn("default: plan", workflow)
+        if request["operation"] == "apply":
+            self.assertRegex(request["review_token"], r"^[a-f0-9]{64}$")
+        self.assertIn("environment: dev-approval", workflow)
+        self.assertIn("group: attendance-dev-terraform-state", workflow)
+        self.assertIn('test "$token" = "$REVIEW"', workflow)
+        self.assertIn("aws scheduler list-schedules", workflow)
+        self.assertNotIn("terraform -chdir=infra/aws apply", workflow)
+
     def test_qa_worker_request_concurrency_preserves_scale_to_zero(self):
         infra = (ROOT / "infra/gcp/main.tf").read_text()
         worker = infra.split('resource "google_cloud_run_v2_service" "worker" {', 1)[1].split('resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker"', 1)[0]
