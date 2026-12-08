@@ -231,7 +231,7 @@ jobs:
               | jq -e '(.status.latestReadyRevisionName==.status.latestCreatedRevisionName) and any(.spec.template.spec.containers[0].env[]; .name=="NATIVE_TASKS_ENABLED" and .value=="true")' >/dev/null
           done
           gcloud run services describe attendance-dev-worker --project "$PROJECT" --region "$REGION" --format=json \
-            | jq -e '.spec.template.spec.containerConcurrency==12 and .spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"]=="5" and .spec.template.metadata.annotations["run.googleapis.com/cpu-throttling"]=="true"' >/dev/null
+            | jq -e '.spec.template.spec.containerConcurrency==10 and .spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"]=="5" and .spec.template.metadata.annotations["run.googleapis.com/cpu-throttling"]=="true"' >/dev/null
           expected="$(sha256sum infra/gcp/.terraform/sarvam-webhook-source.zip | cut -d ' ' -f 1)"
           for fn in attendance-dev-sarvam-webhook attendance-dev-athulya-schedule-sync; do
             gcloud functions describe "$fn" --gen2 --project "$PROJECT" --region "$REGION" --format=json \
