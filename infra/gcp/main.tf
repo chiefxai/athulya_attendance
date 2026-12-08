@@ -83,6 +83,16 @@ variable "aws_lambda_secret_env" {
   default     = {}
   description = "GCP Secret Manager secret IDs consumed by legacy AWS Lambdas."
 }
+variable "dev_mock_athulya_origin" {
+  type        = string
+  default     = ""
+  description = "Existing Dev mock service HTTPS URI, read before planning to avoid unknown function environment maps."
+  validation {
+    condition     = var.dev_mock_athulya_origin == "" || can(regex("^https://attendance-dev-mock-athulya-[a-z0-9.-]+[.]run[.]app$", var.dev_mock_athulya_origin))
+    error_message = "Use the live attendance-dev-mock-athulya Cloud Run HTTPS URI."
+  }
+}
+
 variable "dev_native_tasks_enabled" {
   type        = bool
   default     = false
@@ -909,6 +919,8 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
     }
   }
   depends_on = [
+    google_cloud_tasks_queue_iam_member.native_publishers,
+    google_service_account_iam_member.native_publishers_attach_worker_identity,
     google_project_service.required,
     google_storage_bucket_iam_member.function_build_source_reader,
     google_artifact_registry_repository_iam_member.function_build_image_writer,
@@ -957,7 +969,7 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
       APP_TIMEZONE          = "Asia/Kolkata"
       BACKEND_SOURCE_SHA256 = data.archive_file.sarvam_webhook.output_sha256
       }, contains(["dev", "qa"], var.environment) ? {
-      MOCK_PLATFORM_UPSTREAM_URL   = google_cloud_run_v2_service.mock_athulya[0].uri
+      MOCK_PLATFORM_UPSTREAM_URL   = var.environment == "dev" && var.dev_mock_athulya_origin != "" ? var.dev_mock_athulya_origin : google_cloud_run_v2_service.mock_athulya[0].uri
       MOCK_PLATFORM_CLOUD_RUN_AUTH = "true"
     } : {})
     dynamic "secret_environment_variables" {
@@ -982,6 +994,8 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     direct_vpc_egress = "VPC_EGRESS_PRIVATE_RANGES_ONLY"
   }
   depends_on = [
+    google_cloud_tasks_queue_iam_member.native_publishers,
+    google_service_account_iam_member.native_publishers_attach_worker_identity,
     google_project_service.required,
     google_storage_bucket_iam_member.function_build_source_reader,
     google_artifact_registry_repository_iam_member.function_build_image_writer,
@@ -1404,6 +1418,8 @@ resource "google_cloud_run_v2_service" "api" {
     }
   }
   depends_on = [
+    google_cloud_tasks_queue_iam_member.native_publishers,
+    google_service_account_iam_member.native_publishers_attach_worker_identity,
     google_project_service.required,
     google_compute_instance.postgres,
     google_storage_bucket_iam_member.recordings_gcs_runtime,
@@ -1623,6 +1639,8 @@ resource "google_cloud_run_v2_service" "worker" {
     }
   }
   depends_on = [
+    google_cloud_tasks_queue_iam_member.native_publishers,
+    google_service_account_iam_member.native_publishers_attach_worker_identity,
     google_project_service.required,
     google_compute_instance.postgres,
     google_storage_bucket_iam_member.recordings_gcs_runtime,

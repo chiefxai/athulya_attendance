@@ -1,0 +1,201 @@
+name: Dev native GCP cutover
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "Prepare queues, activate runtime, or enable schedulers"
+        type: choice
+        options: [prepare, activate, enable]
+        default: prepare
+      operation:
+        description: "Review only, or apply a reviewed action/state token"
+        type: choice
+        options: [plan, apply]
+        default: plan
+      review_token:
+        description: "Token printed by the plan run for this commit and phase (apply only)"
+        type: string
+        required: false
+      cutover_confirmed:
+        description: "Fresh backup, zero running jobs/slots, imports blocked and legacy triggers paused"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  approve:
+    if: github.ref == 'refs/heads/dev' && vars.DEV_NATIVE_CUTOVER == 'true' && inputs.operation == 'apply'
+    runs-on: ubuntu-latest
+    environment: dev-approval
+    steps:
+      - name: Confirm review token supplied
+        env:
+          REVIEW: ${{ inputs.review_token }}
+        run: |
+          set -euo pipefail
+          [[ "$REVIEW" =~ ^[a-f0-9]{64}$ ]]
+  cutover:
+    needs: approve
+    if: always() && github.ref == 'refs/heads/dev' && vars.DEV_NATIVE_CUTOVER == 'true' && (inputs.operation == 'plan' || needs.approve.result == 'success')
+    environment: dev
+    runs-on: ubuntu-latest
+    concurrency:
+      group: attendance-dev-terraform-state
+      cancel-in-progress: false
+    env:
+      PROJECT: ${{ vars.GCP_DEV_PROJECT_ID }}
+      REGION: ${{ vars.GCP_DEV_REGION }}
+      STATE_BUCKET: ${{ vars.GCP_DEV_TF_STATE_BUCKET }}
+      PHASE: ${{ inputs.phase }}
+      OPERATION: ${{ inputs.operation }}
+      REVIEW: ${{ inputs.review_token }}
+      CONFIRMED: ${{ inputs.cutover_confirmed }}
+      AWS_REGION: ${{ vars.AWS_DEV_REGION }}
+      AWS_ACCOUNT: ${{ vars.AWS_DEV_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.GCP_DEV_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEV_DEPLOYER_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_DEV_PROJECT_ID }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+      - name: Verify Dev identity and prepare inputs using current deployed images
+        env:
+          GCP_TFVARS: ${{ secrets.GCP_DEV_TFVARS_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$PROJECT" = chief-voice-515315
+          test "$REGION" = asia-south1
+          test "$STATE_BUCKET" = chief-voice-515315-attendance-dev-tfstate
+          test "$(gcloud config get-value project 2>/dev/null)" = "$PROJECT"
+          printf '%s' "$GCP_TFVARS" > "$RUNNER_TEMP/dev-native-input.json"
+          jq -e --arg p "$PROJECT" --arg r "$REGION" --arg aws "$AWS_ACCOUNT" '
+            .environment=="dev" and .project_id==$p and .region==$r and
+            .aws_account_id==$aws and
+            .database_name=="attendance_calls_dev" and .database_user=="attendance_dev" and
+            .artifact_registry_repository_id=="attendance-dev-images" and
+            .api_gateway_api_id=="attendance-dev-call-api" and
+            .frontend_domain=="dev.calls.elvoryx.in" and
+            (.bucket_name|startswith("attendance-dev-")) and
+            ([.api_secret_env[],.worker_secret_env[],.aws_lambda_secret_env[]]|all(startswith("attendance-dev-"))) and
+            (.api_secret_env.CALL_TASK_SHARED_SECRET|type=="string") and
+            .api_secret_env.CALL_TASK_SHARED_SECRET==.worker_secret_env.CALL_TASK_SHARED_SECRET
+          ' "$RUNNER_TEMP/dev-native-input.json" >/dev/null
+          printf 'bucket = "%s"\nprefix = "attendance/dev/gcp"\n' "$STATE_BUCKET" > "$RUNNER_TEMP/dev-native.backend.hcl"
+          terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/dev-native.backend.hcl"
+          gateway="$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+          test -n "$gateway"
+          api="$(gcloud run services describe attendance-dev-api --project "$PROJECT" --region "$REGION" --format='value(spec.template.spec.containers[0].image)')"
+          worker="$(gcloud run services describe attendance-dev-worker --project "$PROJECT" --region "$REGION" --format='value(spec.template.spec.containers[0].image)')"
+          mock="$(gcloud run services describe attendance-dev-mock-athulya --project "$PROJECT" --region "$REGION" --format='value(status.url)')"
+          test -n "$api" && test "$api" = "$worker"
+          [[ "$api" == "$REGION-docker.pkg.dev/$PROJECT/attendance-dev-images/attendance-api:"* || "$api" == "$REGION-docker.pkg.dev/$PROJECT/attendance-dev-images/attendance-api@"* ]]
+          [[ "$mock" == https://attendance-dev-mock-athulya-*.run.app ]]
+          migrate="$(gcloud run jobs describe attendance-dev-migrate --project "$PROJECT" --region "$REGION" --format='value(spec.template.spec.template.spec.containers[0].image)')"
+          test "$migrate" = "$api"
+          enable=false
+          if [[ "$PHASE" == enable ]]; then enable=true; fi
+          jq --arg image "$api" --arg gateway "https://$gateway" --arg mock "$mock" --argjson enable "$enable" '
+            .api_image=$image | .worker_image=$image | .sarvam_gateway_origin=$gateway |
+            .dev_mock_athulya_origin=$mock | .object_storage_mode="gcs" | .frontend_removal_stage=false |
+            .dev_native_tasks_enabled=true | .dev_enable_native_maintenance=$enable |
+            .dev_enable_native_auto_sync=$enable | .sarvam_max_active_calls=4 |
+            .sarvam_provider_max_concurrent_calls=4 | .sarvam_provider_max_calls_per_second=0.333333 |
+            .call_tasks_max_dispatches_per_second=0.25 | .call_tasks_max_concurrent_dispatches=4
+          ' "$RUNNER_TEMP/dev-native-input.json" > "$RUNNER_TEMP/dev-native.json"
+      - name: Create and review guarded GCP plan
+        run: |
+          set -euo pipefail
+          umask 077
+          extra=()
+          if [[ "$PHASE" == prepare ]]; then
+            extra=(-target=google_cloud_tasks_queue.native_background -target=google_cloud_tasks_queue_iam_member.native_publishers -target=google_service_account_iam_member.native_publishers_attach_worker_identity)
+          elif [[ "$PHASE" == enable ]]; then
+            extra=(-target=google_cloud_scheduler_job.athulya_schedule_sync -target=google_cloud_scheduler_job.native_maintenance)
+          fi
+          terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-before.json"
+          terraform -chdir=infra/gcp plan -input=false -lock-timeout=10m -var-file="$RUNNER_TEMP/dev-native.json" -out="$RUNNER_TEMP/dev-native.tfplan" "${extra[@]}" > "$RUNNER_TEMP/dev-native-plan.log" 2>&1 || { echo "Terraform plan failed. Inspect privately; do not publish unredacted plan."; exit 1; }
+          terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-plan.json"
+          terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-after.json"
+          test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-before.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-after.json")"
+          token="$(python infra/scripts/verify_dev_native_plan.py --plan "$RUNNER_TEMP/dev-native-plan.json" --state "$RUNNER_TEMP/dev-native-after.json" --phase "$PHASE" --project "$PROJECT" --commit "$GITHUB_SHA")"
+          echo "Review token: $token"
+          echo "Review token: $token" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$OPERATION" == apply ]]; then test "$token" = "$REVIEW"; fi
+      - name: Read AWS identity for activation safety checks only
+        if: inputs.operation == 'apply' && inputs.phase != 'prepare'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEV_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_DEV_REGION }}
+      - name: Verify legacy delivery stopped and cutover prerequisites
+        if: inputs.operation == 'apply' && inputs.phase != 'prepare'
+        run: |
+          set -euo pipefail
+          test "$CONFIRMED" = true
+          test "$AWS_REGION" = ap-south-1
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$AWS_ACCOUNT"
+          test "$(aws events describe-rule --name attendance-dev-scheduled-maintenance --query State --output text)" = DISABLED
+          aws lambda list-event-source-mappings --function-name attendance-dev-sqs-worker-bridge --output json \
+            | jq -e '(.EventSourceMappings|length)>0 and all(.EventSourceMappings[]; .State=="Disabled")' >/dev/null
+          aws scheduler list-schedules --group-name attendance-dev-call-jobs --state ENABLED --output json \
+            | jq -e '(.Schedules|length)==0' >/dev/null
+          for name in attendance-dev-import-worker attendance-dev-athulya-twice-daily-sync; do
+            test "$(gcloud scheduler jobs describe "$name" --project "$PROJECT" --location "$REGION" --format='value(state)')" = PAUSED
+          done
+          if [[ "$PHASE" == activate ]]; then
+            for q in attendance-dev-sarvam-call-dispatch attendance-dev-native-jobs attendance-dev-native-verify; do
+              test "$(gcloud tasks queues describe "$q" --project "$PROJECT" --location "$REGION" --format='value(state)')" = PAUSED
+            done
+            test "$(gcloud tasks list --queue=attendance-dev-sarvam-call-dispatch --project "$PROJECT" --location "$REGION" --format='json(name)' | jq length)" = 0
+            gcloud run jobs execute attendance-dev-migrate --project "$PROJECT" --region "$REGION" --wait
+          else
+            for svc in attendance-dev-api attendance-dev-worker; do
+              gcloud run services describe "$svc" --project "$PROJECT" --region "$REGION" --format=json \
+                | jq -e 'any(.spec.template.spec.containers[0].env[]; .name=="NATIVE_TASKS_ENABLED" and .value=="true")' >/dev/null
+            done
+            for fn in attendance-dev-sarvam-webhook attendance-dev-athulya-schedule-sync; do
+              gcloud functions describe "$fn" --gen2 --project "$PROJECT" --region "$REGION" --format=json \
+                | jq -e '.state=="ACTIVE" and .serviceConfig.environmentVariables.NATIVE_TASKS_ENABLED=="true"' >/dev/null
+            done
+          fi
+      - name: Apply only the guarded saved plan
+        if: inputs.operation == 'apply'
+        run: |
+          set -euo pipefail
+          umask 077
+          terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-current.json"
+          test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-current.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-after.json")"
+          terraform -chdir=infra/gcp apply -input=false -lock-timeout=10m "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-apply.log" 2>&1 || { echo "Apply failed; inspect actual state and revisions before retrying. Do not publish unredacted logs."; exit 1; }
+      - name: Verify activation and readiness
+        if: inputs.operation == 'apply' && inputs.phase == 'activate'
+        run: |
+          set -euo pipefail
+          for svc in attendance-dev-api attendance-dev-worker; do
+            gcloud run services describe "$svc" --project "$PROJECT" --region "$REGION" --format=json \
+              | jq -e '(.status.latestReadyRevisionName==.status.latestCreatedRevisionName) and any(.spec.template.spec.containers[0].env[]; .name=="NATIVE_TASKS_ENABLED" and .value=="true")' >/dev/null
+          done
+          gcloud run services describe attendance-dev-worker --project "$PROJECT" --region "$REGION" --format=json \
+            | jq -e '.spec.template.spec.containerConcurrency==12 and .spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"]=="5" and .spec.template.metadata.annotations["run.googleapis.com/cpu-throttling"]=="true"' >/dev/null
+          expected="$(sha256sum infra/gcp/.terraform/sarvam-webhook-source.zip | cut -d ' ' -f 1)"
+          for fn in attendance-dev-sarvam-webhook attendance-dev-athulya-schedule-sync; do
+            gcloud functions describe "$fn" --gen2 --project "$PROJECT" --region "$REGION" --format=json \
+              | jq -e --arg expected "$expected" '.state=="ACTIVE" and .serviceConfig.allTrafficOnLatestRevision==true and .serviceConfig.environmentVariables.NATIVE_TASKS_ENABLED=="true" and .serviceConfig.environmentVariables.BACKEND_SOURCE_SHA256==$expected' >/dev/null
+          done
+          curl --fail --silent --show-error --retry 5 --retry-all-errors "https://$(terraform -chdir=infra/gcp output -raw api_gateway_url)/health-check" >/dev/null
+          echo "Native runtime ready. Queues and schedules remain paused pending controlled validation."
+      - name: Remove sensitive Terraform data
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/dev-native*
