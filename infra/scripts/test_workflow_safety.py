@@ -192,6 +192,27 @@ class WorkflowSafetyTests(unittest.TestCase):
         terraform = (ROOT / "infra/aws/eventbridge.tf").read_text()
         self.assertEqual(terraform.count('var.environment != "dev" || var.aws_legacy_scheduling_enabled'), 2)
 
+    def test_native_fence_only_revokes_exact_dev_worker_gateway_grant(self):
+        from verify_dev_native_plan import check, FENCE
+        project = "chief-voice-515315"
+        before = {"project": project, "location": "asia-south1", "name": "attendance-dev-worker",
+                  "role": "roles/run.invoker",
+                  "member": f"serviceAccount:attendance-dev-api-gateway@{project}.iam.gserviceaccount.com"}
+        resource = {"address": FENCE + "[0]", "type": "google_cloud_run_v2_service_iam_member",
+                    "change": {"actions": ["delete"], "before": before, "after": None}}
+        plan = {"resource_changes": [resource]}
+        self.assertEqual(len(check(plan, "fence", project)), 1)
+        for phase in ("prepare", "activate", "enable"):
+            with self.assertRaises(ValueError):
+                check(plan, phase, project)
+        before["name"] = "attendance-dev-api"
+        with self.assertRaises(ValueError):
+            check(plan, "fence", project)
+        before["name"] = "attendance-dev-worker"
+        before["member"] = "allUsers"
+        with self.assertRaises(ValueError):
+            check(plan, "fence", project)
+
     def test_native_cutover_guard_only_unpauses_existing_schedulers(self):
         from verify_dev_native_plan import check
         resource = {"address": "google_cloud_scheduler_job.athulya_schedule_sync",
@@ -208,14 +229,16 @@ class WorkflowSafetyTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/deploy-dev-native.yml").read_text()
         request = json.loads((ROOT / "infra/environments/dev/native-cutover-request.json").read_text())
         self.assertIn(request["operation"], ("plan", "apply"))
-        self.assertIn(request["phase"], ("prepare", "activate", "enable"))
+        self.assertIn(request["phase"], ("prepare", "fence", "activate", "enable"))
         self.assertIn("default: plan", workflow)
         if request["operation"] == "apply":
             self.assertRegex(request["review_token"], r"^[a-f0-9]{64}$")
         self.assertIn("environment: dev-approval", workflow)
         self.assertIn("group: attendance-dev-terraform-state", workflow)
         self.assertIn('test "$token" = "$REVIEW"', workflow)
-        self.assertIn("aws scheduler list-schedules", workflow)
+        self.assertIn("verify_dev_worker_fence.sh", workflow)
+        self.assertNotIn("aws scheduler list-schedules", workflow)
+        self.assertNotIn("aws-actions/configure-aws-credentials", workflow)
         self.assertNotIn("terraform -chdir=infra/aws apply", workflow)
 
     def test_qa_worker_request_concurrency_preserves_scale_to_zero(self):

@@ -99,6 +99,12 @@ variable "dev_native_tasks_enabled" {
   description = "Opt in to native scheduling in Dev only after the reviewed cutover."
 }
 
+variable "dev_legacy_worker_gateway_fenced" {
+  type        = bool
+  default     = false
+  description = "Revoke only the Dev gateway's worker invoker grant before native cutover."
+}
+
 variable "dev_enable_native_maintenance" {
   type        = bool
   default     = false
@@ -1656,7 +1662,13 @@ resource "google_cloud_run_v2_service" "worker" {
   ]
 }
 
+moved {
+  from = google_cloud_run_v2_service_iam_member.gateway_invokes_worker
+  to   = google_cloud_run_v2_service_iam_member.gateway_invokes_worker[0]
+}
+
 resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker" {
+  count    = var.environment == "dev" && (var.dev_legacy_worker_gateway_fenced || local.native_tasks_enabled) ? 0 : 1
   name     = google_cloud_run_v2_service.worker.name
   location = google_cloud_run_v2_service.worker.location
   role     = "roles/run.invoker"

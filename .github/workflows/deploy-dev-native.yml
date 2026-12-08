@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: "Prepare queues, activate runtime, or enable schedulers"
+        description: "Prepare queues, fence legacy worker ingress, activate runtime, or enable schedulers"
         type: choice
-        options: [prepare, activate, enable]
+        options: [prepare, fence, activate, enable]
         default: prepare
       operation:
         description: "Review only, or apply a reviewed action/state token"
@@ -22,7 +22,7 @@ on:
         type: string
         required: false
       cutover_confirmed:
-        description: "Fresh backup, zero running jobs/slots, imports blocked and legacy triggers paused"
+        description: "Fresh backup, zero running jobs/slots, imports blocked and required ingress fence verified"
         type: boolean
         default: false
 
@@ -59,7 +59,7 @@ jobs:
             token="$(jq -r '.review_token // ""' "$request")"
             confirmed="$(jq -r '.cutover_confirmed // false' "$request")"
           fi
-          [[ "$phase" =~ ^(prepare|activate|enable)$ ]]
+          [[ "$phase" =~ ^(prepare|fence|activate|enable)$ ]]
           [[ "$operation" =~ ^(plan|apply)$ ]]
           [[ "$confirmed" =~ ^(true|false)$ ]]
           if [[ "$operation" == apply ]]; then [[ "$token" =~ ^[a-f0-9]{64}$ ]]; else token=""; fi
@@ -144,11 +144,15 @@ jobs:
           migrate="$(gcloud run jobs describe attendance-dev-migrate --project "$PROJECT" --region "$REGION" --format='value(spec.template.spec.template.spec.containers[0].image)')"
           test "$migrate" = "$api"
           enable=false
+          native=true
+          fence=true
           if [[ "$PHASE" == enable ]]; then enable=true; fi
-          jq --arg image "$api" --arg gateway "https://$gateway" --arg mock "$mock" --argjson enable "$enable" '
+          if [[ "$PHASE" == fence ]]; then native=false; fi
+          if [[ "$PHASE" == prepare ]]; then fence=false; fi
+          jq --arg image "$api" --arg gateway "https://$gateway" --arg mock "$mock" --argjson enable "$enable" --argjson native "$native" --argjson fence "$fence" '
             .api_image=$image | .worker_image=$image | .sarvam_gateway_origin=$gateway |
             .dev_mock_athulya_origin=$mock | .object_storage_mode="gcs" | .frontend_removal_stage=false |
-            .dev_native_tasks_enabled=true | .dev_enable_native_maintenance=$enable |
+            .dev_native_tasks_enabled=$native | .dev_legacy_worker_gateway_fenced=$fence | .dev_enable_native_maintenance=$enable |
             .dev_enable_native_auto_sync=$enable | .sarvam_max_active_calls=4 |
             .sarvam_provider_max_concurrent_calls=4 | .sarvam_provider_max_calls_per_second=0.333333 |
             .call_tasks_max_dispatches_per_second=0.25 | .call_tasks_max_concurrent_dispatches=4
@@ -160,6 +164,8 @@ jobs:
           extra=()
           if [[ "$PHASE" == prepare ]]; then
             extra=(-target=google_cloud_tasks_queue.native_background -target=google_cloud_tasks_queue_iam_member.native_publishers -target=google_service_account_iam_member.native_publishers_attach_worker_identity)
+          elif [[ "$PHASE" == fence ]]; then
+            extra=(-target=google_cloud_run_v2_service_iam_member.gateway_invokes_worker)
           elif [[ "$PHASE" == enable ]]; then
             extra=(-target=google_cloud_scheduler_job.athulya_schedule_sync -target=google_cloud_scheduler_job.native_maintenance)
           fi
@@ -177,33 +183,25 @@ jobs:
           if [[ "$OPERATION" == apply ]]; then
             test "$token" = "$REVIEW" || { echo "Review token mismatch: run a fresh plan before applying."; exit 1; }
           fi
-      - name: Read AWS identity for activation safety checks only
-        if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase != 'prepare'
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_DEV_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_DEV_REGION }}
-      - name: Verify legacy delivery stopped and cutover prerequisites
+      - name: Verify GCP ingress isolation and cutover prerequisites
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase != 'prepare'
         run: |
           set -euo pipefail
           test "$CONFIRMED" = true
-          test "$AWS_REGION" = ap-south-1
-          test "$(aws sts get-caller-identity --query Account --output text)" = "$AWS_ACCOUNT"
-          test "$(aws events describe-rule --name attendance-dev-scheduled-maintenance --query State --output text)" = DISABLED
-          aws lambda list-event-source-mappings --function-name attendance-dev-sqs-worker-bridge --output json \
-            | jq -e '(.EventSourceMappings|length)>0 and all(.EventSourceMappings[]; .State=="Disabled")' >/dev/null
-          aws scheduler list-schedules --group-name attendance-dev-call-jobs --state ENABLED --output json \
-            | jq -e '(.Schedules|length)==0' >/dev/null
+          if [[ "$PHASE" != fence ]]; then
+            bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+          fi
           for name in attendance-dev-import-worker attendance-dev-athulya-twice-daily-sync; do
             test "$(gcloud scheduler jobs describe "$name" --project "$PROJECT" --location "$REGION" --format='value(state)')" = PAUSED
           done
-          if [[ "$PHASE" == activate ]]; then
+          if [[ "$PHASE" == activate || "$PHASE" == fence ]]; then
             for q in attendance-dev-sarvam-call-dispatch attendance-dev-native-jobs attendance-dev-native-verify; do
               test "$(gcloud tasks queues describe "$q" --project "$PROJECT" --location "$REGION" --format='value(state)')" = PAUSED
+              test "$(gcloud tasks list --queue="$q" --project "$PROJECT" --location "$REGION" --format='json(name)' | jq length)" = 0
             done
-            test "$(gcloud tasks list --queue=attendance-dev-sarvam-call-dispatch --project "$PROJECT" --location "$REGION" --format='json(name)' | jq length)" = 0
-            gcloud run jobs execute attendance-dev-migrate --project "$PROJECT" --region "$REGION" --wait
+            if [[ "$PHASE" == activate ]]; then
+              gcloud run jobs execute attendance-dev-migrate --project "$PROJECT" --region "$REGION" --wait
+            fi
           else
             for svc in attendance-dev-api attendance-dev-worker; do
               gcloud run services describe "$svc" --project "$PROJECT" --region "$REGION" --format=json \
@@ -222,6 +220,11 @@ jobs:
           terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-current.json"
           test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-current.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-after.json")"
           terraform -chdir=infra/gcp apply -input=false -lock-timeout=10m "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-apply.log" 2>&1 || { echo "Apply failed; inspect actual state and revisions before retrying. Do not publish unredacted logs."; exit 1; }
+      - name: Verify applied GCP ingress fence
+        if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase != 'prepare'
+        run: |
+          set -euo pipefail
+          bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
       - name: Verify activation and readiness
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase == 'activate'
         run: |

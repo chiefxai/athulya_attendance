@@ -13,6 +13,7 @@ PREPARE = {
     "google_cloud_tasks_queue_iam_member.native_publishers",
     "google_service_account_iam_member.native_publishers_attach_worker_identity",
 }
+FENCE = "google_cloud_run_v2_service_iam_member.gateway_invokes_worker"
 RUNTIME = PREPARE | {
     "google_cloud_run_v2_service.api",
     "google_cloud_run_v2_service.worker",
@@ -85,7 +86,7 @@ def obsolete_source_zip(plan, resource, project):
 
 def check(plan, phase, project):
     validate(plan, "gcp", "dev")
-    allowed = PREPARE if phase == "prepare" else ENABLE if phase == "enable" else RUNTIME
+    allowed = PREPARE if phase == "prepare" else {FENCE} if phase == "fence" else ENABLE if phase == "enable" else RUNTIME
     changes = []
     for resource in plan.get("resource_changes", []):
         if resource.get("mode", "managed") != "managed":
@@ -98,6 +99,15 @@ def check(plan, phase, project):
         root = address.split("[", 1)[0]
         if root not in allowed:
             raise ValueError("Unexpected change: " + address)
+        if phase == "fence":
+            before = change.get("before") or {}
+            if (address not in (FENCE, FENCE + "[0]") or actions != ["delete"] or resource.get("deposed") or
+                before.get("name") != "attendance-dev-worker" or before.get("location") != "asia-south1" or
+                before.get("project") != project or before.get("role") != "roles/run.invoker" or
+                before.get("member") != f"serviceAccount:attendance-dev-api-gateway@{project}.iam.gserviceaccount.com"):
+                raise ValueError("Only the exact Dev gateway worker invoker grant may be revoked: " + address)
+            changes.append((address, actions))
+            continue
         if "delete" in actions:
             replacement = phase == "activate" and root in REPLACE and "create" in actions
             obsolete_zip = phase == "activate" and obsolete_source_zip(plan, resource, project)
@@ -124,7 +134,7 @@ def main():
     p.add_argument("--plan", required=True)
     p.add_argument("--state", required=True)
     p.add_argument("--inputs", required=True)
-    p.add_argument("--phase", choices=["prepare", "activate", "enable"], required=True)
+    p.add_argument("--phase", choices=["prepare", "fence", "activate", "enable"], required=True)
     p.add_argument("--project", required=True)
     p.add_argument("--commit", required=True)
     args = p.parse_args()
