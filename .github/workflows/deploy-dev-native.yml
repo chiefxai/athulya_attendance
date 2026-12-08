@@ -166,6 +166,8 @@ jobs:
           terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-before.json"
           terraform -chdir=infra/gcp plan -input=false -lock-timeout=10m -var-file="$RUNNER_TEMP/dev-native.json" -out="$RUNNER_TEMP/dev-native.tfplan" "${extra[@]}" > "$RUNNER_TEMP/dev-native-plan.log" 2>&1 || { echo "Terraform plan failed. Inspect privately; do not publish unredacted plan."; exit 1; }
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-plan.json"
+          # Print only addresses, action names and deposed status; never values.
+          jq -r ' .resource_changes[] | select(.mode=="managed" and .change.actions!=["no-op"]) | "\(.address) : \(.change.actions|join(",")) (deposed=\(has("deposed")))" ' "$RUNNER_TEMP/dev-native-plan.json"
           terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-after.json"
           test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-before.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-after.json")"
           source_digest="$(git rev-parse HEAD:infra/gcp HEAD:backend HEAD:infra/scripts HEAD:.github/workflows | sha256sum | cut -d ' ' -f 1)"
@@ -229,7 +231,7 @@ jobs:
               | jq -e '(.status.latestReadyRevisionName==.status.latestCreatedRevisionName) and any(.spec.template.spec.containers[0].env[]; .name=="NATIVE_TASKS_ENABLED" and .value=="true")' >/dev/null
           done
           gcloud run services describe attendance-dev-worker --project "$PROJECT" --region "$REGION" --format=json \
-            | jq -e '.spec.template.spec.containerConcurrency==12 and .spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"]=="5" and .spec.template.metadata.annotations["run.googleapis.com/cpu-throttling"]=="true"' >/dev/null
+            | jq -e '.spec.template.spec.containerConcurrency==10 and .spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"]=="5" and .spec.template.metadata.annotations["run.googleapis.com/cpu-throttling"]=="true"' >/dev/null
           expected="$(sha256sum infra/gcp/.terraform/sarvam-webhook-source.zip | cut -d ' ' -f 1)"
           for fn in attendance-dev-sarvam-webhook attendance-dev-athulya-schedule-sync; do
             gcloud functions describe "$fn" --gen2 --project "$PROJECT" --region "$REGION" --format=json \

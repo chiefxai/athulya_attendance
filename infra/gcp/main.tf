@@ -741,6 +741,7 @@ resource "google_storage_bucket_object" "sarvam_webhook_source" {
   name   = "functions/sarvam-webhook-${data.archive_file.sarvam_webhook.output_sha256}.zip"
   bucket = google_storage_bucket.function_source.name
   source = data.archive_file.sarvam_webhook.output_path
+  lifecycle { create_before_destroy = true }
 }
 
 resource "google_service_account_iam_member" "cloud_tasks_token_creator" {
@@ -1441,7 +1442,7 @@ resource "google_cloud_run_v2_service" "worker" {
   custom_audiences = local.worker_executes_calls ? [local.worker_task_origin] : []
   template {
     timeout                          = local.native_tasks_enabled ? "540s" : "110s"
-    max_instance_request_concurrency = local.native_tasks_enabled ? 12 : 1
+    max_instance_request_concurrency = local.native_tasks_enabled ? (var.environment == "dev" ? 10 : 12) : 1
     scaling {
       min_instance_count = 0
       max_instance_count = local.native_tasks_enabled ? 5 : var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5

@@ -106,6 +106,37 @@ class WorkflowSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check({"resource_changes": [resource]}, "prepare", "dev-project")
 
+    def test_native_cutover_guard_only_cleans_obsolete_deposed_function_archive(self):
+        from verify_dev_native_plan import check, SOURCE_ADDRESS, FUNCTION_ADDRESSES
+        project = "dev-project"
+        bucket = project + "-attendance-dev-function-source"
+        old = "functions/sarvam-webhook-" + "a" * 64 + ".zip"
+        new = "functions/sarvam-webhook-" + "b" * 64 + ".zip"
+        resource = {"address": SOURCE_ADDRESS, "type": "google_storage_bucket_object",
+                    "deposed": "deadbeef",
+                    "change": {"actions": ["delete"], "before": {"bucket": bucket, "name": old}, "after": None}}
+        current = {"address": SOURCE_ADDRESS, "values": {"bucket": bucket, "name": new}}
+        functions = [
+            {"address": address, "values": {"build_config": [{"source": [{"storage_source": [{"bucket": bucket, "object": new}]}]}]}}
+            for address in FUNCTION_ADDRESSES
+        ]
+        plan = {"resource_changes": [resource], "planned_values": {"root_module": {"resources": [current] + functions}}}
+        self.assertEqual(len(check(plan, "activate", project)), 1)
+        for phase in ("prepare", "enable"):
+            with self.assertRaises(ValueError):
+                check(plan, phase, project)
+        del resource["deposed"]
+        with self.assertRaises(ValueError):
+            check(plan, "activate", project)
+        resource["deposed"] = "deadbeef"
+        functions[0]["values"]["build_config"][0]["source"][0]["storage_source"][0]["object"] = old
+        with self.assertRaises(ValueError):
+            check(plan, "activate", project)
+        functions[0]["values"]["build_config"][0]["source"][0]["storage_source"][0]["object"] = new
+        resource["change"]["before"]["bucket"] = "attendance-dev-recordings"
+        with self.assertRaises(ValueError):
+            check(plan, "activate", project)
+
     def test_native_cutover_guard_only_unpauses_existing_schedulers(self):
         from verify_dev_native_plan import check
         resource = {"address": "google_cloud_scheduler_job.athulya_schedule_sync",
@@ -135,7 +166,7 @@ class WorkflowSafetyTests(unittest.TestCase):
     def test_qa_worker_request_concurrency_preserves_scale_to_zero(self):
         infra = (ROOT / "infra/gcp/main.tf").read_text()
         worker = infra.split('resource "google_cloud_run_v2_service" "worker" {', 1)[1].split('resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker"', 1)[0]
-        self.assertIn('max_instance_request_concurrency = local.native_tasks_enabled ? 12 : 1', worker)
+        self.assertIn('max_instance_request_concurrency = local.native_tasks_enabled ? (var.environment == "dev" ? 10 : 12) : 1', worker)
         self.assertIn("min_instance_count = 0", worker)
         self.assertIn('max_instance_count = local.native_tasks_enabled ? 5 : var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5', worker)
         self.assertIn('limits   = { cpu = "1", memory = "1Gi" }', worker)

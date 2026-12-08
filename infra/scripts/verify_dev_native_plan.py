@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from verify_plan_resources import validate
@@ -37,6 +38,51 @@ ENABLE = {
     "google_cloud_scheduler_job.native_maintenance",
 }
 
+SOURCE_ADDRESS = "google_storage_bucket_object.sarvam_webhook_source"
+FUNCTION_ADDRESSES = (
+    "google_cloudfunctions2_function.sarvam_webhook",
+    "google_cloudfunctions2_function.athulya_schedule_sync",
+)
+
+
+def obsolete_source_zip(plan, resource, project):
+    """Permit only deposed source ZIP cleanup, never the current object or bucket."""
+    if resource["address"] != SOURCE_ADDRESS or not resource.get("deposed"):
+        return False
+    change = resource["change"]
+    if change["actions"] != ["delete"]:
+        return False
+    before = change.get("before") or {}
+    expected_bucket = f"{project}-attendance-dev-function-source"
+
+    def source_key(values):
+        bucket, name = values.get("bucket"), values.get("name")
+        if bucket == expected_bucket and isinstance(name, str) and re.fullmatch(r"functions/sarvam-webhook-[a-f0-9]{64}\.zip", name):
+            return bucket, name
+        return None
+
+    old = source_key(before)
+    if old is None:
+        return False
+    # Read the surviving object's planned values, not the deposed change.
+    resources = {
+        item["address"]: item.get("values") or {}
+        for item in plan.get("planned_values", {}).get("root_module", {}).get("resources", [])
+    }
+    current = source_key(resources.get(SOURCE_ADDRESS, {}))
+    if current is None or current == old:
+        return False
+    # Both functions must reference the surviving archive in the planned configuration.
+    for address in FUNCTION_ADDRESSES:
+        try:
+            storage = resources[address]["build_config"][0]["source"][0]["storage_source"][0]
+        except (KeyError, IndexError, TypeError):
+            return False
+        if (storage.get("bucket"), storage.get("object")) != current:
+            return False
+    return True
+
+
 def check(plan, phase, project):
     validate(plan, "gcp", "dev")
     allowed = PREPARE if phase == "prepare" else ENABLE if phase == "enable" else RUNTIME
@@ -52,8 +98,13 @@ def check(plan, phase, project):
         root = address.split("[", 1)[0]
         if root not in allowed:
             raise ValueError("Unexpected change: " + address)
-        if "delete" in actions and not (phase == "activate" and root in REPLACE and "create" in actions):
-            raise ValueError("Deletion not permitted: " + address)
+        if "delete" in actions:
+            replacement = phase == "activate" and root in REPLACE and "create" in actions
+            obsolete_zip = phase == "activate" and obsolete_source_zip(plan, resource, project)
+            if not (replacement or obsolete_zip):
+                raise ValueError("Deletion not permitted: " + address +
+                                 " (actions=" + ",".join(actions) +
+                                 ", deposed=" + str(bool(resource.get("deposed"))) + ")")
         for values in (change.get("before") or {}, change.get("after") or {}):
             if values.get("project") and values["project"] != project:
                 raise ValueError("Unexpected project: " + address)
@@ -65,7 +116,7 @@ def check(plan, phase, project):
                 raise ValueError("Only unpausing schedulers is allowed: " + address)
             if any(before.get(k) != after.get(k) for k in before.keys() | after.keys() if k not in {"paused", "state", "last_attempt_time", "schedule_time", "user_update_time", "status"}):
                 raise ValueError("Unexpected scheduler attribute change: " + address)
-        changes.append((address, actions))
+        changes.append((address + (" [deposed]" if resource.get("deposed") else ""), actions))
     return sorted(changes)
 
 def main():
