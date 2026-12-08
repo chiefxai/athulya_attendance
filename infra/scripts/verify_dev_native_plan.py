@@ -171,7 +171,17 @@ def main():
         # This is an action/state review token, not a hash of all plan values.
         # A fresh saved plan is guarded and applied in the same approved job.
         inputs = json.loads(Path(args.inputs).read_text())
-        token = hashlib.sha256(json.dumps([args.commit, args.phase, state["lineage"], state["serial"], inputs, changes], sort_keys=True).encode()).hexdigest()
+        reviewed = [args.commit, args.phase, state["lineage"], state["serial"], inputs, changes]
+        if args.phase == "listener-prepare":
+            # Bind the exact known planned values and unknown-value shape of every
+            # changed managed resource to the token, not only its address/actions.
+            # These values are hashed locally and never emitted to logs.
+            reviewed.append(sorted([(r["address"], r["change"].get("before"), r["change"].get("after"),
+                                     r["change"].get("after_unknown"))
+                                    for r in plan.get("resource_changes", [])
+                                    if r.get("mode", "managed") == "managed" and r["change"]["actions"] not in (["no-op"], ["read"])],
+                                   key=lambda r: r[0]))
+        token = hashlib.sha256(json.dumps(reviewed, sort_keys=True).encode()).hexdigest()
         for address, actions in changes:
             print(address + ": " + ", ".join(actions), file=sys.stderr)
         print(token)

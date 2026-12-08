@@ -38,12 +38,18 @@ class DevListenerPlanTests(unittest.TestCase):
         self.assertEqual(len(check_listener_plan({"resource_changes":[resource(address,None,after,["create"])]},PROJECT)),1)
         with self.assertRaises(ValueError):
             check_listener_plan({"resource_changes":[resource(address,None,{**after,"role":"roles/cloudtasks.admin"},["create"])]},PROJECT)
-    def test_settings_and_plan_only_guard(self):
+    def test_settings_and_manual_apply_guard(self):
         settings=json.loads((ROOT/"infra/environments/dev/native-listener-settings.json").read_text())
-        self.assertFalse(settings["dev_outbox_listener_managed"])
+        self.assertTrue(settings["dev_outbox_listener_managed"])
         self.assertFalse(settings["dev_outbox_listener_enabled"])
         workflow=(ROOT/".github/workflows/deploy-dev-native.yml").read_text()
-        self.assertIn('if [[ "$phase" == listener-prepare && "$operation" != plan ]]',workflow)
+        self.assertIn('if [[ "$phase" == listener-prepare && "$operation" == apply ]]',workflow)
+        self.assertIn('[[ "$EVENT" == workflow_dispatch && "$confirmed" == true ]]',workflow)
+        self.assertIn('environment: dev-approval',workflow)
+        self.assertIn('test "$token" = "$REVIEW"',workflow)
+        self.assertIn('Verify disabled listener preparation without activating delivery',workflow)
+        request=json.loads((ROOT/"infra/environments/dev/native-cutover-request.json").read_text())
+        self.assertEqual(request["operation"],"plan")
         backend=(ROOT/".github/workflows/deploy-dev-backend.yml").read_text()
         self.assertIn('native-listener-settings.json',backend)
         self.assertIn('google_compute_instance.postgres',backend)

@@ -19,7 +19,7 @@ periodic OS compliance check does not query attendance jobs or invoke Cloud Run.
   Review only the exact VM label/metadata update, OS Config API/assignment,
   repository reader, two secret accessors, three queue enqueuer grants and
   worker service account attachment. No database restart or queue activation.
-  The existing cutover plan guard intentionally does not allow this scope.
+  Use the dedicated listener-prepare plan guard.
 - Inspect compliance of the disabled policy. Build/test an immutable Dev
   backend image from the reviewed commit. A separate plan can set
   `dev_outbox_listener_enabled=true` and the exact digest in
@@ -47,15 +47,22 @@ The repository now tracks the three listener settings in `native-listener-settin
 Ordinary Dev backend deployments and the native cutover workflow read that file.
 The `listener-prepare` phase constructs a prospective managed-but-disabled configuration;
 it checks paused queues/schedulers and the exact existing VM, and allows only scoped
-metadata, OS policy and IAM changes. It is deliberately plan-only. The plan token
-is not authorization to start the listener. No secret changes or queue activation.
+metadata, OS policy and IAM changes. The push-triggered request remains plan-only. Manual apply requires explicit readiness confirmation, a fresh matching review token, and the protected Dev approval environment. The plan token is not authorization to start the listener. No secret changes or queue activation.
 
 Before implementing a protected apply: inspect the actual plan, verify OS Config
 agent and API, database/VM capacity, backup, migration 040 and fresh IAM evidence;
-confirm job/task identities again (past snapshots are insufficient). Keep flags false
-until that review. Test the listener against a disposable PostgreSQL and Cloud Tasks
+confirm job/task identities again (past snapshots are insufficient). The managed flag now records the intended disabled configuration in Git; the enabled flag remains false. Routine backend plans that would modify the database VM are blocked until preparation has been applied. Test the listener against a disposable PostgreSQL and Cloud Tasks
 fixture, including expired running delivery races, ambiguous call reservation handling,
 notification loss, and shutdown/reconnect. Existing active dispatch can race lease
 recovery; do not enable queues until the native claim path and listener use a consistent
 fence. Confirm slot release for definitively rejected placement, and operator handling
 of ambiguous placement. The scheduler enable hold remains in force.
+
+## Protected disabled preparation apply
+
+1. Review the new `listener-prepare` plan from the current code. Old plan tokens are invalid after workflow, code, input or state changes.
+2. Confirm fresh database backup, no running jobs or slots, no ambiguous active calls, paused queues and schedulers, VM readiness, and effective ingress isolation. This is operator evidence, not inferred from passing CI.
+3. Manually dispatch `Dev native GCP cutover` on `dev`, phase `listener-prepare`, operation `apply`, supply the fresh review token and set `cutover_confirmed=true` only if the prerequisites are actually met. Approve the protected `dev-approval` environment. The workflow rechecks state, paused queues and the guarded plan and applies only the saved plan. Nonempty paused call queues are allowed; no tasks are purged.
+4. Confirm VM Manager policy compliance and that the service is stopped/disabled on the host. No Docker package installation or listener startup is intended by this phase. A separate activation phase remains required.
+
+If the workflow fails after applying, inspect actual Terraform state and guest policy before retrying. Do not roll back by deleting the OS policy or VM. Do not resume delivery merely because preparation succeeded. If a call deadline approaches before activation is validated, separately review restoring the previously working delivery mode with the listener still disabled.

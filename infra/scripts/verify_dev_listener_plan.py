@@ -1,6 +1,6 @@
 """Strict allowlist for the first, disabled Dev listener infrastructure plan.
 
-This phase is plan-only. Never print metadata, script bodies or Terraform inputs.
+Only the disabled configuration can be approved. Never print metadata, scripts or inputs.
 """
 import base64
 import binascii
@@ -132,7 +132,7 @@ def check_listener_plan(plan, project):
                         and after.get("role") == "roles/artifactregistry.reader", "Unexpected registry IAM grant")
             elif root == "google_secret_manager_secret_iam_member.dev_outbox_secrets":
                 require(after.get("role") == "roles/secretmanager.secretAccessor"
-                        and str(after.get("secret_id", "")).startswith("attendance-dev-"), "Unexpected secret IAM grant")
+                        and after.get("secret_id") in {"attendance-dev-call-task-secret", "attendance-dev-database-url"}, "Unexpected secret IAM grant")
             elif root == "google_service_account_iam_member.dev_outbox_attach_worker":
                 require(after.get("role") == "roles/iam.serviceAccountUser" and
                         after.get("service_account_id") == f"projects/{PROJECT}/serviceAccounts/attendance-dev-worker@{PROJECT}.iam.gserviceaccount.com",

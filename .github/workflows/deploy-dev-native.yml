@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: "Prepare queues, fence legacy worker ingress, activate runtime, or enable schedulers"
+        description: "Prepare queues or disabled listener, fence legacy ingress, activate runtime, or enable schedulers"
         type: choice
         options: [prepare, fence, activate, enable, listener-prepare]
         default: prepare
@@ -62,9 +62,12 @@ jobs:
           [[ "$phase" =~ ^(prepare|fence|activate|enable|listener-prepare)$ ]]
           [[ "$operation" =~ ^(plan|apply)$ ]]
           [[ "$confirmed" =~ ^(true|false)$ ]]
-          if [[ "$phase" == listener-prepare && "$operation" != plan ]]; then
-            echo "Listener preparation is plan-only until live readiness is verified." >&2
-            exit 1
+          if [[ "$phase" == listener-prepare && "$operation" == apply ]]; then
+            # Never apply this infrastructure merely by pushing a request file.
+            [[ "$EVENT" == workflow_dispatch && "$confirmed" == true ]] || {
+              echo "Listener preparation apply requires manual dispatch and explicit readiness confirmation." >&2
+              exit 1
+            }
           fi
           # Do not activate delivery while event-driven recovery is incomplete.
           if [[ "$phase" == enable && "$operation" == apply ]]; then
@@ -167,6 +170,8 @@ jobs:
           jq -s '.[0] * .[1]' "$RUNNER_TEMP/dev-native.json" infra/environments/dev/native-listener-settings.json > "$RUNNER_TEMP/dev-native-normalized.json"
           mv "$RUNNER_TEMP/dev-native-normalized.json" "$RUNNER_TEMP/dev-native.json"
           if [[ "$PHASE" == listener-prepare ]]; then
+            # Persist the desired disabled state in version control before any apply.
+            jq -e '.dev_outbox_listener_managed==true and .dev_outbox_listener_enabled==false and .dev_outbox_listener_image==""' infra/environments/dev/native-listener-settings.json >/dev/null
             jq '.dev_outbox_listener_managed=true | .dev_outbox_listener_enabled=false | .dev_outbox_listener_image=""' "$RUNNER_TEMP/dev-native.json" > "$RUNNER_TEMP/dev-native-normalized.json"
             mv "$RUNNER_TEMP/dev-native-normalized.json" "$RUNNER_TEMP/dev-native.json"
           fi
@@ -240,6 +245,10 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          if [[ "$PHASE" == listener-prepare ]]; then
+            # Recheck after the review-token and IAM checks, immediately before apply.
+            bash infra/scripts/check_dev_listener_prerequisites.sh "$PROJECT" "$REGION"
+          fi
           terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-current.json"
           test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-current.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-after.json")"
           terraform -chdir=infra/gcp apply -input=false -lock-timeout=10m "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-apply.log" 2>&1 || { echo "Apply failed; inspect actual state and revisions before retrying. Do not publish unredacted logs."; exit 1; }
@@ -250,6 +259,16 @@ jobs:
         run: |
           set -euo pipefail
           bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")" post-apply
+      - name: Verify disabled listener preparation without activating delivery
+        if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase == 'listener-prepare'
+        run: |
+          set -euo pipefail
+          bash infra/scripts/check_dev_listener_prerequisites.sh "$PROJECT" "$REGION"
+          terraform -chdir=infra/gcp state list > "$RUNNER_TEMP/dev-native-addresses.txt"
+          grep -Fxq 'google_os_config_os_policy_assignment.dev_outbox_listener[0]' "$RUNNER_TEMP/dev-native-addresses.txt"
+          grep -Fxq 'google_project_iam_custom_role.dev_outbox_delivery_reader[0]' "$RUNNER_TEMP/dev-native-addresses.txt"
+          gcloud compute instances describe attendance-dev-postgres --project "$PROJECT" --zone "$REGION-a" --format='json(labels,status,deletionProtection)' | jq -e '.status=="RUNNING" and .deletionProtection==true and .labels["attendance-outbox"]=="dev-postgres"' >/dev/null
+          echo "Disabled listener infrastructure applied. VM guest policy compliance and stopped service must still be verified. All queues and schedulers remain paused."
       - name: Verify activation and readiness
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase == 'activate'
         run: |
