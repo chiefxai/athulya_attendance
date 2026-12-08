@@ -18,6 +18,7 @@ jobs:
       operation: ${{ steps.read.outputs.operation }}
       token: ${{ steps.read.outputs.token }}
       confirmed: ${{ steps.read.outputs.confirmed }}
+      scope: ${{ steps.read.outputs.scope }}
     steps:
       - uses: actions/checkout@v4
       - id: read
@@ -27,6 +28,8 @@ jobs:
           operation="$(jq -er .operation "$file")"
           token="$(jq -r '.review_token // ""' "$file")"
           confirmed="$(jq -r '.cutover_confirmed // false' "$file")"
+          scope="$(jq -r '.scope // "pre-cutover"' "$file")"
+          [[ "$scope" =~ ^(pre-cutover|live-triggers-only)$ ]]
           [[ "$operation" =~ ^(plan|apply)$ ]]
           [[ "$confirmed" =~ ^(true|false)$ ]]
           if [[ "$operation" == apply ]]; then
@@ -35,7 +38,7 @@ jobs:
           else
             token=""
           fi
-          printf 'operation=%s\ntoken=%s\nconfirmed=%s\n' "$operation" "$token" "$confirmed" >> "$GITHUB_OUTPUT"
+          printf 'operation=%s\ntoken=%s\nconfirmed=%s\nscope=%s\n' "$operation" "$token" "$confirmed" "$scope" >> "$GITHUB_OUTPUT"
   approve:
     needs: request
     if: needs.request.outputs.operation == 'apply'
@@ -61,6 +64,7 @@ jobs:
       OPERATION: ${{ needs.request.outputs.operation }}
       REVIEW: ${{ needs.request.outputs.token }}
       CONFIRMED: ${{ needs.request.outputs.confirmed }}
+      PAUSE_SCOPE: ${{ needs.request.outputs.scope }}
     steps:
       - uses: actions/checkout@v4
       - uses: google-github-actions/auth@v2
@@ -106,7 +110,15 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          python infra/scripts/dev_aws_pause_schedules.py --region "$AWS_REGION" --account "$AWS_ACCOUNT_ID" --inventory "$RUNNER_TEMP/aws-pause-schedules.json"
+          if [[ "$PAUSE_SCOPE" == live-triggers-only ]]; then
+            bash infra/scripts/check_dev_sync_readiness.sh "$GCP_PROJECT_ID" "$GCP_REGION" ENABLED
+            bash infra/scripts/verify_dev_worker_fence.sh "$GCP_PROJECT_ID" "$GCP_REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/aws-pause-gcp.json")" plan
+            # Bind this distinct scope to the review token; no dynamic schedule mutation.
+            printf '%s\n' '{"scope":"live-triggers-only","dynamic_schedules":"not-reviewed-not-modified"}' > "$RUNNER_TEMP/aws-pause-schedules.json"
+            echo "Live scope: only maintenance rule and worker-wake mapping; dynamic schedules excluded."
+          else
+            python infra/scripts/dev_aws_pause_schedules.py --region "$AWS_REGION" --account "$AWS_ACCOUNT_ID" --inventory "$RUNNER_TEMP/aws-pause-schedules.json"
+          fi
           terraform -chdir=infra/aws state pull > "$RUNNER_TEMP/aws-pause-state-before.json"
           terraform -chdir=infra/aws plan -input=false -lock-timeout=10m \
             -var-file="$RUNNER_TEMP/aws-pause.json" \
@@ -122,7 +134,7 @@ jobs:
           echo "Review token: $token" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$OPERATION" == apply ]]; then test "$token" = "$REVIEW"; fi
       - name: Require GCP delivery paused before AWS cutover
-        if: needs.request.outputs.operation == 'apply'
+        if: needs.request.outputs.operation == 'apply' && needs.request.outputs.scope == 'pre-cutover'
         run: |
           set -euo pipefail
           test "$CONFIRMED" = true
@@ -133,6 +145,15 @@ jobs:
             test "$(gcloud tasks queues describe "$q" --project "$GCP_PROJECT_ID" --location "$GCP_REGION" --format='value(state)')" = PAUSED
             test "$(gcloud tasks list --queue="$q" --project "$GCP_PROJECT_ID" --location "$GCP_REGION" --format='json(name)' | jq length)" = 0
           done
+      - name: Verify active native delivery and fresh worker fence before live trigger pause
+        if: needs.request.outputs.operation == 'apply' && needs.request.outputs.scope == 'live-triggers-only'
+        env:
+          DEV_WORKER_FENCE_ADMIN_EVIDENCE: ${{ secrets.DEV_WORKER_FENCE_ADMIN_EVIDENCE }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRMED" = true
+          bash infra/scripts/check_dev_sync_readiness.sh "$GCP_PROJECT_ID" "$GCP_REGION" ENABLED
+          bash infra/scripts/verify_dev_worker_fence.sh "$GCP_PROJECT_ID" "$GCP_REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/aws-pause-gcp.json")" pre-apply
       - name: Apply reviewed AWS trigger pause only
         if: needs.request.outputs.operation == 'apply'
         run: |
@@ -145,12 +166,21 @@ jobs:
           aws lambda list-event-source-mappings --function-name attendance-dev-sqs-worker-bridge --output json \
             | jq -e '(.EventSourceMappings|length)>0 and all(.EventSourceMappings[]; .State=="Disabled")' >/dev/null
       - name: Disable dynamically created schedules without deleting
-        if: needs.request.outputs.operation == 'apply'
+        if: needs.request.outputs.operation == 'apply' && needs.request.outputs.scope == 'pre-cutover'
         run: |
           set -euo pipefail
           python infra/scripts/dev_aws_pause_schedules.py --region "$AWS_REGION" --account "$AWS_ACCOUNT_ID" --inventory "$RUNNER_TEMP/aws-pause-schedules.json" --disable
           aws scheduler list-schedules --group-name attendance-dev-call-jobs --state ENABLED --output json | jq -e '(.Schedules|length)==0' >/dev/null
           echo "Legacy AWS delivery is disabled. Recheck PostgreSQL and queues before activation."
+      - name: Verify GCP remains active after live trigger pause
+        if: needs.request.outputs.operation == 'apply' && needs.request.outputs.scope == 'live-triggers-only'
+        env:
+          DEV_WORKER_FENCE_ADMIN_EVIDENCE: ${{ secrets.DEV_WORKER_FENCE_ADMIN_EVIDENCE }}
+        run: |
+          set -euo pipefail
+          bash infra/scripts/verify_dev_worker_fence.sh "$GCP_PROJECT_ID" "$GCP_REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/aws-pause-gcp.json")" post-apply
+          bash infra/scripts/check_dev_sync_readiness.sh "$GCP_PROJECT_ID" "$GCP_REGION" ENABLED
+          echo "Dev AWS maintenance rule and SQS worker mapping disabled; GCP native delivery remains active. Dynamic AWS schedules and queues retained, not decommissioned."
       - name: Remove private state and plan data
         if: always()
         run: rm -f "$RUNNER_TEMP"/aws-pause*

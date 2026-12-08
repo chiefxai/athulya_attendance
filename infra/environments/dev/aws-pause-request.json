@@ -1,6 +1,7 @@
 {
   "operation": "plan",
+  "scope": "live-triggers-only",
   "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "aws-pause-error-diagnostics-48027032671"
+  "request_id": "live-trigger-shutdown-plan-20261209"
 }
