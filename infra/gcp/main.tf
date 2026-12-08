@@ -685,7 +685,11 @@ resource "google_compute_instance" "postgres" {
     database_name               = var.database_name
     database_user               = var.database_user
   })
-  metadata            = { enable-oslogin = "TRUE" }
+  labels = local.dev_outbox_listener_managed ? { attendance-outbox = "dev-postgres" } : {}
+  metadata = merge({ enable-oslogin = "TRUE" }, local.dev_outbox_listener_managed ? {
+    enable-osconfig          = "TRUE"
+    attendance-outbox-script = base64encode(local.dev_outbox_listener_script)
+  } : {})
   deletion_protection = true
   depends_on = [
     google_project_service.required,

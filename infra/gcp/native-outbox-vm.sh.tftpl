@@ -1,0 +1,107 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+# Do not touch the existing PostgreSQL/Redis services or their startup script.
+metadata() {
+  curl --fail --silent --show-error --max-time 10 -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/$1"
+}
+test "$(metadata project/project-id)" = chief-voice-515315
+test "$(metadata instance/name)" = attendance-dev-postgres
+install -d -m 0700 /etc/attendance-outbox /var/lib/attendance-outbox
+printf '%s' '${config_b64}' | base64 -d > /etc/attendance-outbox/config.json.new
+mv /etc/attendance-outbox/config.json.new /etc/attendance-outbox/config.json
+enabled=$(python3 -c 'import json; print(str(json.load(open("/etc/attendance-outbox/config.json"))["enabled"]).lower())')
+if [ "$enabled" != true ]; then
+  if [ -e /etc/systemd/system/attendance-native-outbox.service ]; then
+    systemctl disable --now attendance-native-outbox.service
+  fi
+  exit 0
+fi
+command -v docker >/dev/null
+systemctl enable --now docker.service
+
+install -d -m 0755 /usr/local/lib/attendance-outbox
+cat > /usr/local/lib/attendance-outbox/run.py <<'PY'
+import base64
+import json
+import os
+import pathlib
+import re
+import subprocess
+import tempfile
+import urllib.request
+
+config = json.loads(pathlib.Path("/etc/attendance-outbox/config.json").read_text())
+if config["enabled"] is not True:
+    raise SystemExit("Listener disabled")
+image = config["image"]
+if not re.fullmatch(r"asia-south1-docker\.pkg\.dev/chief-voice-515315/attendance-dev-images/attendance-api@sha256:[a-f0-9]{64}", image):
+    raise SystemExit("Invalid immutable Dev image")
+env = config["env"]
+if env["GOOGLE_CLOUD_PROJECT"] != "chief-voice-515315" or env["ENVIRONMENT"] != "dev":
+    raise SystemExit("Invalid listener environment")
+
+def request(url, headers):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15) as response:
+        return json.load(response)
+
+token = request(
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
+    {"Metadata-Flavor": "Google"}
+)["access_token"]
+# Never print token, secret payload, or database connection URI.
+for key, secret_id in config["secrets"].items():
+    if key not in {"DATABASE_URL", "CALL_TASK_SHARED_SECRET"} or not re.fullmatch(r"[a-zA-Z0-9_-]+", secret_id):
+        raise SystemExit("Invalid secret reference")
+    value = request(
+        f"https://secretmanager.googleapis.com/v1/projects/chief-voice-515315/secrets/{secret_id}/versions/latest:access",
+        {"Authorization": "Bearer " + token}
+    )
+    env[key] = base64.b64decode(value["payload"]["data"]).decode("utf-8")
+
+# Isolate short-lived registry credentials; do not write them to persistent Docker config.
+with tempfile.TemporaryDirectory(prefix="attendance-registry-", dir="/run") as directory:
+    subprocess.run(
+        ["docker", "--config", directory, "login", "-u", "oauth2accesstoken", "--password-stdin", "https://asia-south1-docker.pkg.dev"],
+        input=token.encode(), check=True, stdout=subprocess.DEVNULL
+    )
+    subprocess.run(["docker", "--config", directory, "pull", image], check=True)
+
+args = ["docker", "run", "--rm", "--name", "attendance-native-outbox",
+        "--init", "--network", "host", "--read-only", "--tmpfs", "/tmp",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--pids-limit", "128", "--memory", "384m", "--cpus", "0.25",
+        "--pull", "never"]
+for key in sorted(env):
+    args.extend(["--env", key])
+args.extend([image, "node", "src/workers/start-native-outbox-listener.js"])
+# No secrets on the command line; inherited environment is passed to Docker.
+os.execvpe("docker", args, {**os.environ, **env})
+PY
+chmod 0700 /usr/local/lib/attendance-outbox/run.py
+
+cat > /etc/systemd/system/attendance-native-outbox.service <<'UNIT'
+[Unit]
+Description=Attendance Dev native outbox event publisher
+After=network-online.target postgresql.service docker.service
+Wants=network-online.target
+Requires=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/docker rm -f attendance-native-outbox
+ExecStart=/usr/bin/python3 /usr/local/lib/attendance-outbox/run.py
+ExecStop=-/usr/bin/docker stop --time 20 attendance-native-outbox
+Restart=always
+RestartSec=15
+TimeoutStopSec=35
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable attendance-native-outbox.service
+systemctl restart attendance-native-outbox.service
