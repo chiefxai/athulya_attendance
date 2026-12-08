@@ -1,7 +1,7 @@
-import { ResizableDetailsDialog } from "./ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter } from "./ResizableDetailsDialog";
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
-import { Alert, Box, Button, Card, Checkbox, DialogActions, DialogContent, FormControlLabel, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, Checkbox, DialogContent, FormControlLabel, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import DownloadRoundedIcon from "@mui/icons-material/DownloadRounded";
 import { DirectoryProfileTitle, OperationsTable } from "./OperationsUI";
 import {reportPreset,reportRangeError,type ReportPeriod,type ReportRange} from "../utils/reportRange";
@@ -59,7 +59,7 @@ export function DashboardReportDialog({initialDate,today,now,isAdmin,userId,onCl
  const check=(key:"summary"|"details"|"charts"|"variance"|"attempts"|"integration"|"ids",label:string)=><FormControlLabel control={<Checkbox checked={options[key]} disabled={busy} onChange={e=>update({[key]:e.target.checked})}/>} label={label}/>;
  const reset=()=>{setOptions({...defaultReportOptions});setPeriod("daily");setAnchor(initialDate||today);setRange(reportPreset("daily",initialDate||today,today));setFormat("xlsx");invalidate();};
  return <ResizableDetailsDialog open onClose={()=>{if(!busy)onClose();}}>
-  <DirectoryProfileTitle onClose={()=>{if(!busy)onClose();}}>Report Center<Typography variant="body2" color="text.secondary">Configure, preview and export operational reports · IST</Typography></DirectoryProfileTitle>
+  <DirectoryProfileTitle bottomClose onClose={()=>{if(!busy)onClose();}}>Report Center<Typography variant="body2" color="text.secondary">Configure, preview and export operational reports · IST</Typography></DirectoryProfileTitle>
   <DialogContent dividers sx={{minHeight:0,px:{xs:1.5,md:3}}}>
    <Stack spacing={2}>
     <ToggleButtonGroup value={preview?"preview":"config"} exclusive fullWidth size="small" disabled={busy} onChange={(_,v)=>{if(v==="config"){setPreview(false);setError("");}else if(v==="preview"&&report)setPreview(true);}}>
@@ -104,6 +104,6 @@ export function DashboardReportDialog({initialDate,today,now,isAdmin,userId,onCl
     </>}
    </Stack>
   </DialogContent>
-  <DialogActions sx={{flexWrap:"wrap",px:{xs:1.5,md:3}}}><Button disabled={busy} onClick={onClose}>Close</Button>{preview?<><Button onClick={()=>setPreview(false)}>Edit configuration</Button><Button variant="contained" startIcon={<DownloadRoundedIcon/>} onClick={exportFile}>{format==="pdf"?"Print / Save PDF":"Download "+format.toUpperCase()}</Button></>:<Button variant="contained" disabled={busy||Boolean(validation)||!content||(attendance&&source.isFetching)} onClick={()=>void generate()}>{busy?"Generating…":"Generate report preview"}</Button>}</DialogActions>
+  <DetailsFooter onClose={onClose} disabled={busy}>{preview?<><Button onClick={()=>setPreview(false)}>Edit configuration</Button><Button variant="contained" startIcon={<DownloadRoundedIcon/>} onClick={exportFile}>{format==="pdf"?"Print / Save PDF":"Download "+format.toUpperCase()}</Button></>:<Button variant="contained" disabled={busy||Boolean(validation)||!content||(attendance&&source.isFetching)} onClick={()=>void generate()}>{busy?"Generating…":"Generate report preview"}</Button>}</DetailsFooter>
  </ResizableDetailsDialog>;
 }

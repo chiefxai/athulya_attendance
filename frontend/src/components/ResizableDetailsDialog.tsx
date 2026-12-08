@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { Box, Dialog, type DialogProps } from "@mui/material";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { Box, Button, Dialog, DialogActions, type DialogProps } from "@mui/material";
 import { directoryProfileDialogSx, directoryProfilePaperSx } from "./OperationsUI";
 
 const MIN = 45, DEFAULT = 70, MAX = 95;
@@ -86,4 +86,12 @@ export function ResizableDetailsDialog({ children, ...props }: Props) {
     />
     {children}
   </Dialog>;
+}
+
+/** Non-scrolling footer. The paper already supplies the mobile safe-area inset. */
+export function DetailsFooter({onClose,disabled=false,mobileOnly=false,closeLabel="Close",children}:{onClose:()=>void;disabled?:boolean;mobileOnly?:boolean;closeLabel?:string;children?:ReactNode}) {
+  return <DialogActions disableSpacing sx={{display:{xs:"flex",md:mobileOnly?"none":"flex"},flexShrink:0,flexWrap:"wrap",gap:1,justifyContent:"flex-end",px:{xs:1.5,md:2},py:1,bgcolor:"background.paper",borderTop:"1px solid",borderColor:"divider"}}>
+    {children && <Box sx={{display:"flex",alignItems:"center",flexWrap:"wrap",gap:1,flex:"1 1 auto",minWidth:0}}>{children}</Box>}
+    <Button variant="outlined" color="inherit" size="small" onClick={onClose} disabled={disabled} sx={{width:"auto",minWidth:76,minHeight:{xs:44,md:32},px:1.5,flexShrink:0}}>{closeLabel}</Button>
+  </DialogActions>;
 }

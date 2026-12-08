@@ -1,9 +1,9 @@
-import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter } from "../components/ResizableDetailsDialog";
 import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Card, DialogActions, DialogContent, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
+import { Alert, Card, DialogContent, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
 import { fetchAttendance, fetchPatients, type AttendanceRecord, type PatientRecord } from "../api/client";
 import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryNameLink, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
@@ -99,7 +99,7 @@ export function PatientRecordsPage(_props: { canEdit?: boolean } = {}) {
       </Table></OperationsTable>}
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Patients per page"} sx={operationsListPaginationSx} />
     </Card>
-    <ResizableDetailsDialog open={Boolean(viewPatient)} onClose={() => setViewPatient(null)}>{viewPatient && <><DirectoryProfileTitle onClose={() => setViewPatient(null)}>Patient profile · {viewPatient.name}</DirectoryProfileTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
+    <ResizableDetailsDialog open={Boolean(viewPatient)} onClose={() => setViewPatient(null)}>{viewPatient && <><DirectoryProfileTitle bottomClose onClose={() => setViewPatient(null)}>Patient profile · {viewPatient.name}</DirectoryProfileTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
       <Grid container spacing={{xs:1,sm:1.5}}>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient ID</Typography><Typography>{viewPatient.id}</Typography></Grid>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient UHID</Typography><Typography>{viewPatient.patientUhid || "Not provided"}</Typography></Grid>
@@ -124,7 +124,7 @@ export function PatientRecordsPage(_props: { canEdit?: boolean } = {}) {
           <TableCell sx={{ textTransform: "capitalize" }}>{task.sessionStatus.replaceAll("_", " ")}</TableCell>
         </TableRow>)}</TableBody></Table></OperationsTable></Card>}
       </Stack>
-    </Stack></DialogContent><DialogActions><Button onClick={() => setViewPatient(null)}>Close profile</Button></DialogActions></>}</ResizableDetailsDialog>
+    </Stack></DialogContent><DetailsFooter onClose={() => setViewPatient(null)} /></>}</ResizableDetailsDialog>
   </Stack>;
 }
 

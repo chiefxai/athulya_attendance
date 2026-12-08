@@ -1,9 +1,9 @@
-import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter } from "../components/ResizableDetailsDialog";
 import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget, dashboardKpiSx, dashboardSectionSpacing } from "../components/DashboardUI";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
-import { Alert, Box, Button, Card, DialogActions, DialogContent, DialogTitle, IconButton, Tooltip, LinearProgress, Stack, TablePagination, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, DialogContent, DialogTitle, IconButton, Tooltip, LinearProgress, Stack, TablePagination, Typography } from "@mui/material";
 import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
 import { DashboardReportDialog } from "../components/DashboardReportDialog";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
@@ -132,7 +132,7 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
       <DialogTitle>{drilldown?.title}</DialogTitle><DialogContent dividers>
         {!drilldown?.duties.length&&<Typography color="text.secondary">No matching duties.</Typography>}
         <Stack spacing={1}>{drilldown?.duties.slice(dutyPage*dutyLimit,(dutyPage+1)*dutyLimit).map(row=><Card key={row.schedule.id} variant="outlined" sx={{p:1.5,boxShadow:"none"}}><Stack direction="row" justifyContent="space-between" spacing={1}><Box><Typography variant="body2" fontWeight={700}>{row.schedule.patient.name||"—"}</Typography><Typography variant="caption" color="text.secondary">{row.schedule.athulyaScheduleId} · {row.schedule.service}</Typography></Box><StatusChip status={row.status}/></Stack><Typography variant="body2" sx={{mt:1}}>{row.schedule.caregivers.map(c=>c.name||c.id).join(", ")||"No caregiver assigned"}</Typography>{drilldown.stageDetails?.filter(item=>item.scheduleId===row.schedule.id).map((item,index)=><Typography key={index} variant="caption" display="block">{item.caregiver} · {item.stage} · {item.confirmed?"Confirmed":"Not confirmed"}</Typography>)}</Card>)}</Stack>
-      </DialogContent>{drilldown&&<TablePagination component="div" count={drilldown.duties.length} page={dutyPage} onPageChange={(_,v)=>setDutyPage(v)} rowsPerPage={dutyLimit} onRowsPerPageChange={e=>{setDutyLimit(Number(e.target.value));setDutyPage(0);}} rowsPerPageOptions={[10,25,50]} sx={{flexShrink:0,overflowX:"auto"}}/>}<DialogActions><Button onClick={()=>setDrilldown(null)}>Close</Button><Button component={RouterLink} to="/attendance" onClick={()=>setDrilldown(null)}>Open attendance</Button></DialogActions>
+      </DialogContent>{drilldown&&<TablePagination component="div" count={drilldown.duties.length} page={dutyPage} onPageChange={(_,v)=>setDutyPage(v)} rowsPerPage={dutyLimit} onRowsPerPageChange={e=>{setDutyLimit(Number(e.target.value));setDutyPage(0);}} rowsPerPageOptions={[10,25,50]} sx={{flexShrink:0,overflowX:"auto"}}/>}<DetailsFooter onClose={()=>setDrilldown(null)}><Button component={RouterLink} to="/attendance" onClick={()=>setDrilldown(null)}>Open attendance</Button></DetailsFooter>
     </ResizableDetailsDialog>
   </Stack>;
 }

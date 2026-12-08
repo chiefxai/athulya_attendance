@@ -1,9 +1,9 @@
-import { ResizableDetailsDialog } from "./ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter } from "./ResizableDetailsDialog";
 import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget , dashboardSectionSpacing } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
 import {useMemo,useState} from "react";
 import {useQuery} from "@tanstack/react-query";
-import { Alert, Box, Button, DialogActions, DialogContent, DialogTitle, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
+import { Alert, Box, Button, DialogContent, DialogTitle, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
 import {fetchPerformanceAnalytics} from "../api/client";
 import type {buildAttendanceDashboard} from "../utils/dashboardAttendance";
 import {buildPerformanceGroups,type PerformanceGroup} from "../utils/dashboardPerformance";
@@ -48,7 +48,7 @@ export function PerformanceAnalyticsDashboard({date,isToday,model,ready,onOpenDu
   </DashboardWidgetGrid>
   <ResizableDetailsDialog open={Boolean(groupView)} onClose={()=>setGroupView(null)}>
    <DialogTitle>{groupView==="branch"?"Branch attendance":"Care manager performance"}<Typography variant="caption" display="block">{date} · IST</Typography></DialogTitle>
-   <DialogContent dividers><GroupTable groups={all.slice(safePage*limit,(safePage+1)*limit)} onOpen={openDuty}/><TablePagination component="div" count={all.length} page={safePage} onPageChange={(_,v)=>setPage(v)} rowsPerPage={limit} onRowsPerPageChange={event=>{setLimit(Number(event.target.value));setPage(0);}} rowsPerPageOptions={[10,25,50]}/></DialogContent><DialogActions><Button onClick={()=>setGroupView(null)}>Close</Button></DialogActions>
+   <DialogContent dividers><GroupTable groups={all.slice(safePage*limit,(safePage+1)*limit)} onOpen={openDuty}/><TablePagination component="div" count={all.length} page={safePage} onPageChange={(_,v)=>setPage(v)} rowsPerPage={limit} onRowsPerPageChange={event=>{setLimit(Number(event.target.value));setPage(0);}} rowsPerPageOptions={[10,25,50]}/></DialogContent><DetailsFooter onClose={()=>setGroupView(null)} />
   </ResizableDetailsDialog>
  </Stack>;
 }

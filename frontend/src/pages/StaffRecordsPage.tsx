@@ -1,9 +1,9 @@
-import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter } from "../components/ResizableDetailsDialog";
 import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Card, DialogActions, DialogContent, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
+import { Alert, Card, DialogContent, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
 import { fetchAttendance, fetchStaff, type AttendanceRecord, type StaffRecord } from "../api/client";
 import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryNameLink, DirectoryPhone, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
@@ -117,7 +117,7 @@ export function StaffRecordsPage(_props: { canEdit?: boolean } = {}) {
       </Table></OperationsTable>}
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Caregivers per page"} sx={operationsListPaginationSx} />
     </Card>
-    <ResizableDetailsDialog open={Boolean(selected)} onClose={() => setSelected(null)}>{selected && <><DirectoryProfileTitle onClose={() => setSelected(null)}>Caregiver profile · {selected.name}</DirectoryProfileTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
+    <ResizableDetailsDialog open={Boolean(selected)} onClose={() => setSelected(null)}>{selected && <><DirectoryProfileTitle bottomClose onClose={() => setSelected(null)}>Caregiver profile · {selected.name}</DirectoryProfileTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
       <Grid container spacing={{xs:1,sm:1.5}}>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Staff ID</Typography><Typography>{selected.id}</Typography></Grid>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Mobile number</Typography><Typography><DirectoryPhone phone={selected.phoneNumber} masked={selected.phoneMasked} /></Typography></Grid>
@@ -144,6 +144,6 @@ export function StaffRecordsPage(_props: { canEdit?: boolean } = {}) {
         </TableRow>)}</TableBody></Table></OperationsTable></Card>}
       </Stack>
       <Alert severity="info">Voice biometrics and carrier whitelist checks are not connected in this service.</Alert>
-    </Stack></DialogContent><DialogActions><Button onClick={() => setSelected(null)}>Close profile</Button></DialogActions></>}</ResizableDetailsDialog>
+    </Stack></DialogContent><DetailsFooter onClose={() => setSelected(null)} /></>}</ResizableDetailsDialog>
   </Stack>;
 }

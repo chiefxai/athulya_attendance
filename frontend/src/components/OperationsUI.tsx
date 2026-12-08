@@ -111,9 +111,9 @@ export function DirectoryMobileField({ label, children }: { label: string; child
 }
 
 /** Existing full-screen mobile detail panels get an immediate, labelled back control. */
-export function DirectoryProfileTitle({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+export function DirectoryProfileTitle({ children, onClose, bottomClose = false }: { children: ReactNode; onClose: () => void; bottomClose?: boolean }) {
   return <DialogTitle><Box sx={{ display: "flex", alignItems: "center", gap: { xs: 0.5, md: 0 }, minWidth: 0 }}>
-    <IconButton aria-label="Back to records" onClick={onClose} sx={{ display: { xs: "inline-flex", md: "none" }, width: 44, height: 44, flexShrink: 0 }}><ArrowBackRoundedIcon /></IconButton>
+    {!bottomClose && <IconButton aria-label="Back to records" onClick={onClose} sx={{ display: { xs: "inline-flex", md: "none" }, width: 44, height: 44, flexShrink: 0 }}><ArrowBackRoundedIcon /></IconButton>}
     <Box sx={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>{children}</Box>
   </Box></DialogTitle>;
 }

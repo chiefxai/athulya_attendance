@@ -1,10 +1,10 @@
-import { ResizableDetailsDialog } from "./ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter } from "./ResizableDetailsDialog";
 import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget, dashboardKpiSx , dashboardSectionSpacing } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences,type DashboardWidgetId} from "../utils/dashboardPreferences";
 import {useState} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {Link as RouterLink} from "react-router-dom";
-import { Alert, Box, Button, Card, DialogActions, DialogContent, DialogTitle, Grid, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, DialogContent, DialogTitle, Grid, LinearProgress, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Typography } from "@mui/material";
 import PhoneRoundedIcon from "@mui/icons-material/PhoneRounded";
 import PhoneInTalkRoundedIcon from "@mui/icons-material/PhoneInTalkRounded";
 import TimerRoundedIcon from "@mui/icons-material/TimerRounded";
@@ -65,7 +65,7 @@ export function CallOperationsDashboard({date,isToday,preferences}:{date:string;
        {detail.isFetching&&<LinearProgress/>}{detail.isError&&<Alert severity="error">Unable to load attempts.</Alert>}
        <OperationsTable sx={{flex:1,minHeight:0,overflow:"auto"}}><Table stickyHeader size="small" sx={{minWidth:720}}><TableHead><TableRow>{["Patient / Caregiver","Stage","Attempt","Created","Outcome","Duration"].map(label=><TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead><TableBody>{detail.data?.items.map(row=><TableRow key={row.id}><TableCell><Typography variant="body2" fontWeight={650}>{row.patient||"—"}</Typography><Typography variant="caption" display="block">{row.caregiver||"—"} · {row.assignment_id}</Typography></TableCell><TableCell>{row.stage==="check_in"?"Check-in":"Check-out"}<Typography variant="caption" display="block">{(row.call_target_role||"unknown").replaceAll("_"," ")}</Typography></TableCell><TableCell>#{row.attempt_number}<Typography variant="caption" display="block">{String(row.provider||"").toLowerCase()==="sarvam"||String(row.provider||"").toLowerCase()==="chiefvoice"?"ChiefVoice":row.provider||"—"}</Typography></TableCell><TableCell>{timeLabel(row.created_at)}</TableCell><TableCell><StatusChip status={row.outcome}/><Typography variant="caption" display="block">{row.status}</Typography></TableCell><TableCell>{duration(row.duration_seconds)}</TableCell></TableRow>)}{detail.isSuccess&&!detail.data.items.length&&<TableRow><TableCell colSpan={6} align="center">No matching attempts</TableCell></TableRow>}</TableBody></Table></OperationsTable>
        <TablePagination component="div" count={detail.data?.total??-1} page={page} onPageChange={(_,value)=>setPage(value)} rowsPerPage={limit} onRowsPerPageChange={event=>{setLimit(Number(event.target.value));setPage(0);}} rowsPerPageOptions={[10,25,50,100]} sx={{flexShrink:0}}/>
-     </DialogContent><DialogActions><Button onClick={()=>setSelection(null)}>Close</Button></DialogActions>
+     </DialogContent><DetailsFooter onClose={()=>setSelection(null)} />
    </ResizableDetailsDialog>
  </Stack>;
 }
