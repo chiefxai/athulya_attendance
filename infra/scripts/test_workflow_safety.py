@@ -202,6 +202,20 @@ class WorkflowSafetyTests(unittest.TestCase):
                     "change": {"actions": ["delete"], "before": before, "after": None}}
         plan = {"resource_changes": [resource]}
         self.assertEqual(len(check(plan, "fence", project)), 1)
+        before["name"] = f"projects/{project}/locations/asia-south1/services/attendance-dev-worker"
+        before["project"] = None
+        self.assertEqual(len(check(plan, "fence", project)), 1)
+        before["name"] = "projects/wrong-project/locations/asia-south1/services/attendance-dev-worker"
+        with self.assertRaises(ValueError):
+            check(plan, "fence", project)
+        before["name"] = "attendance-dev-worker"
+        before["project"] = project
+        plan["resource_changes"].append({"address": 'google_cloud_tasks_queue.native_background["jobs"]',
+                                         "type": "google_cloud_tasks_queue",
+                                         "change": {"actions": ["delete"], "before": {}, "after": None}})
+        with self.assertRaises(ValueError):
+            check(plan, "fence", project)
+        plan["resource_changes"].pop()
         for phase in ("prepare", "activate", "enable"):
             with self.assertRaises(ValueError):
                 check(plan, phase, project)
