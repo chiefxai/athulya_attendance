@@ -741,6 +741,7 @@ resource "google_storage_bucket_object" "sarvam_webhook_source" {
   name   = "functions/sarvam-webhook-${data.archive_file.sarvam_webhook.output_sha256}.zip"
   bucket = google_storage_bucket.function_source.name
   source = data.archive_file.sarvam_webhook.output_path
+  lifecycle { create_before_destroy = true }
 }
 
 resource "google_service_account_iam_member" "cloud_tasks_token_creator" {
