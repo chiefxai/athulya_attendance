@@ -184,13 +184,18 @@ jobs:
           if [[ "$OPERATION" == apply ]]; then
             test "$token" = "$REVIEW" || { echo "Review token mismatch: run a fresh plan before applying."; exit 1; }
           fi
+      - name: Verify effective GCP worker isolation before activation plan is accepted
+        if: needs.request.outputs.operation == 'plan' && (needs.request.outputs.phase == 'activate' || needs.request.outputs.phase == 'enable')
+        run: |
+          set -euo pipefail
+          bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")"
       - name: Verify GCP ingress isolation and cutover prerequisites
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase != 'prepare'
         run: |
           set -euo pipefail
           test "$CONFIRMED" = true
           if [[ "$PHASE" != fence ]]; then
-            bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+            bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")"
           fi
           for name in attendance-dev-import-worker attendance-dev-athulya-twice-daily-sync; do
             test "$(gcloud scheduler jobs describe "$name" --project "$PROJECT" --location "$REGION" --format='value(state)')" = PAUSED
@@ -225,7 +230,7 @@ jobs:
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase != 'prepare'
         run: |
           set -euo pipefail
-          bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+          bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")"
       - name: Verify activation and readiness
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase == 'activate'
         run: |
