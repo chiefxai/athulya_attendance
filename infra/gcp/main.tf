@@ -99,6 +99,12 @@ variable "dev_native_tasks_enabled" {
   description = "Opt in to native scheduling in Dev only after the reviewed cutover."
 }
 
+variable "dev_native_queues_prepared" {
+  type        = bool
+  default     = false
+  description = "Keep prepared Dev native queues and publisher IAM without activating native job processing."
+}
+
 variable "dev_legacy_worker_gateway_fenced" {
   type        = bool
   default     = false

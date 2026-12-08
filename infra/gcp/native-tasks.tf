@@ -26,6 +26,8 @@ moved {
 }
 
 locals {
+  native_queues_prepared = local.native_tasks_enabled || (var.environment == "dev" && var.dev_native_queues_prepared)
+
   native_task_env = local.native_tasks_enabled ? {
     NATIVE_TASKS_ENABLED      = "true"
     NATIVE_TASK_WORKER_ORIGIN = local.worker_task_origin
@@ -47,7 +49,7 @@ locals {
     sync    = google_service_account.athulya_sync.email
     webhook = google_service_account.sarvam_webhook.email
   }
-  native_queue_names = local.native_tasks_enabled ? {
+  native_queue_names = local.native_queues_prepared ? {
     calls  = google_cloud_tasks_queue.sarvam_call_dispatch.name
     jobs   = google_cloud_tasks_queue.native_background["jobs"].name
     verify = google_cloud_tasks_queue.native_background["verify"].name
@@ -55,7 +57,7 @@ locals {
 }
 
 resource "google_cloud_tasks_queue" "native_background" {
-  for_each = local.native_tasks_enabled ? toset(["jobs", "verify"]) : toset([])
+  for_each = local.native_queues_prepared ? toset(["jobs", "verify"]) : toset([])
   name     = "attendance-${var.environment}-native-${each.key}"
   location = var.region
   rate_limits {
@@ -73,7 +75,7 @@ resource "google_cloud_tasks_queue" "native_background" {
 }
 
 resource "google_cloud_tasks_queue_iam_member" "native_publishers" {
-  for_each = local.native_tasks_enabled ? {
+  for_each = local.native_queues_prepared ? {
     for pair in setproduct(["calls", "jobs", "verify"], ["api", "worker", "sync", "webhook"]) :
     "${pair[0]}-${pair[1]}" => { queue = pair[0], publisher = pair[1] }
     if !(pair[0] == "calls" && pair[1] == "worker")
@@ -86,7 +88,7 @@ resource "google_cloud_tasks_queue_iam_member" "native_publishers" {
 }
 
 resource "google_service_account_iam_member" "native_publishers_attach_worker_identity" {
-  for_each           = local.native_tasks_enabled ? toset(["api", "sync", "webhook"]) : toset([])
+  for_each           = local.native_queues_prepared ? toset(["api", "sync", "webhook"]) : toset([])
   service_account_id = google_service_account.worker.name
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${local.native_publishers[each.key]}"
