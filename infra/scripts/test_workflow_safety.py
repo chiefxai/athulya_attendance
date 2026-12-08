@@ -269,6 +269,23 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertNotIn("gcloud services enable", script)
         self.assertIn("Verify effective GCP worker isolation before activation plan is accepted", workflow)
 
+    def test_native_fence_administrator_evidence_is_required_for_unknown_apply(self):
+        script = (ROOT / "infra/scripts/verify_dev_worker_fence.sh").read_text()
+        workflow = (ROOT / ".github/workflows/deploy-dev-native.yml").read_text()
+        evidence = (ROOT / "infra/scripts/create_dev_worker_fence_admin_evidence.sh").read_text()
+        self.assertIn('.allowPolicyExplanation.allowAccessState=="ALLOW_ACCESS_STATE_UNKNOWN_INFO" and .overallAccessState=="UNKNOWN_INFO"', script)
+        self.assertIn("Provisional plan only", script)
+        self.assertIn('test -n "$evidence" || fail', script)
+        self.assertIn('.projectEtag==$project_etag', script)
+        self.assertIn('.workerEtag==$worker_etag', script)
+        self.assertIn('.gatewayConfig==$config', script)
+        self.assertIn('now-.checkedAt <= 3600', script)
+        self.assertIn('unexpected worker IAM policy change after apply', script)
+        self.assertIn('secrets.DEV_WORKER_FENCE_ADMIN_EVIDENCE', workflow)
+        self.assertIn(' pre-apply', workflow)
+        self.assertIn(' post-apply', workflow)
+        self.assertIn('.overallAccessState=="CANNOT_ACCESS"', evidence)
+
     def test_native_fence_gateway_account_matching(self):
         import subprocess
         script = (ROOT / "infra/scripts/verify_dev_worker_fence.sh").read_text()

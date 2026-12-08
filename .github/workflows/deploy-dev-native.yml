@@ -188,14 +188,16 @@ jobs:
         if: needs.request.outputs.operation == 'plan' && (needs.request.outputs.phase == 'activate' || needs.request.outputs.phase == 'enable')
         run: |
           set -euo pipefail
-          bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")"
+          bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")" plan
       - name: Verify GCP ingress isolation and cutover prerequisites
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase != 'prepare'
+        env:
+          DEV_WORKER_FENCE_ADMIN_EVIDENCE: ${{ secrets.DEV_WORKER_FENCE_ADMIN_EVIDENCE }}
         run: |
           set -euo pipefail
           test "$CONFIRMED" = true
           if [[ "$PHASE" != fence ]]; then
-            bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")"
+            bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")" pre-apply
           fi
           for name in attendance-dev-import-worker attendance-dev-athulya-twice-daily-sync; do
             test "$(gcloud scheduler jobs describe "$name" --project "$PROJECT" --location "$REGION" --format='value(state)')" = PAUSED
@@ -228,9 +230,11 @@ jobs:
           terraform -chdir=infra/gcp apply -input=false -lock-timeout=10m "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-apply.log" 2>&1 || { echo "Apply failed; inspect actual state and revisions before retrying. Do not publish unredacted logs."; exit 1; }
       - name: Verify applied GCP ingress fence
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase != 'prepare'
+        env:
+          DEV_WORKER_FENCE_ADMIN_EVIDENCE: ${{ secrets.DEV_WORKER_FENCE_ADMIN_EVIDENCE }}
         run: |
           set -euo pipefail
-          bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")"
+          bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")" post-apply
       - name: Verify activation and readiness
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase == 'activate'
         run: |
