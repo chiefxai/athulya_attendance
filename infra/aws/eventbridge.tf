@@ -21,6 +21,11 @@ variable "environment" {
     error_message = "environment must be dev or prod."
   }
 }
+variable "aws_legacy_scheduling_enabled" {
+  type        = bool
+  default     = true
+  description = "Dev-only legacy scheduling switch; leave AWS resources intact for rollback."
+}
 variable "api_gateway_url" {
   type        = string
   description = "HTTPS base URL of the Google API Gateway, without a trailing slash."
@@ -56,7 +61,7 @@ resource "aws_cloudwatch_event_rule" "attendance_tick" {
   name                = "attendance-${var.environment}-scheduled-maintenance"
   description         = "Wake the durable attendance job queue once per minute"
   schedule_expression = "rate(1 minute)"
-  is_enabled          = true
+  is_enabled          = var.environment != "dev" || var.aws_legacy_scheduling_enabled
 }
 
 resource "aws_sqs_queue" "scheduler_dlq" {
@@ -186,7 +191,7 @@ resource "aws_lambda_function" "worker_bridge" {
 resource "aws_lambda_event_source_mapping" "worker_wake" {
   event_source_arn        = aws_sqs_queue.worker_wake.arn
   function_name           = aws_lambda_function.worker_bridge.arn
-  enabled                 = true
+  enabled                 = var.environment != "dev" || var.aws_legacy_scheduling_enabled
   batch_size              = 1
   function_response_types = ["ReportBatchItemFailures"]
   scaling_config { maximum_concurrency = 5 }

@@ -1,0 +1,156 @@
+name: Pause Dev legacy AWS scheduling
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "infra/environments/dev/aws-pause-request.json"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  request:
+    if: github.ref == 'refs/heads/dev' && vars.DEV_NATIVE_CUTOVER == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      operation: ${{ steps.read.outputs.operation }}
+      token: ${{ steps.read.outputs.token }}
+      confirmed: ${{ steps.read.outputs.confirmed }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: |
+          set -euo pipefail
+          file=infra/environments/dev/aws-pause-request.json
+          operation="$(jq -er .operation "$file")"
+          token="$(jq -r '.review_token // ""' "$file")"
+          confirmed="$(jq -r '.cutover_confirmed // false' "$file")"
+          [[ "$operation" =~ ^(plan|apply)$ ]]
+          [[ "$confirmed" =~ ^(true|false)$ ]]
+          if [[ "$operation" == apply ]]; then
+            [[ "$token" =~ ^[a-f0-9]{64}$ ]]
+            test "$confirmed" = true
+          else
+            token=""
+          fi
+          printf 'operation=%s\ntoken=%s\nconfirmed=%s\n' "$operation" "$token" "$confirmed" >> "$GITHUB_OUTPUT"
+  approve:
+    needs: request
+    if: needs.request.outputs.operation == 'apply'
+    runs-on: ubuntu-latest
+    environment: dev-approval
+    steps:
+      - run: echo "Review approved for Dev AWS pause only."
+  pause:
+    needs: [request, approve]
+    if: always() && github.ref == 'refs/heads/dev' && vars.DEV_NATIVE_CUTOVER == 'true' && needs.request.result == 'success' && (needs.request.outputs.operation == 'plan' || needs.approve.result == 'success')
+    environment: dev
+    runs-on: ubuntu-latest
+    concurrency:
+      group: attendance-dev-terraform-state
+      cancel-in-progress: false
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_DEV_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_DEV_REGION }}
+      GCP_STATE_BUCKET: ${{ vars.GCP_DEV_TF_STATE_BUCKET }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_DEV_ACCOUNT_ID }}
+      AWS_REGION: ${{ vars.AWS_DEV_REGION }}
+      AWS_STATE_BUCKET: ${{ vars.AWS_DEV_TF_STATE_BUCKET }}
+      OPERATION: ${{ needs.request.outputs.operation }}
+      REVIEW: ${{ needs.request.outputs.token }}
+      CONFIRMED: ${{ needs.request.outputs.confirmed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.GCP_DEV_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_DEV_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEV_DEPLOYER_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ vars.GCP_DEV_PROJECT_ID }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEV_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_DEV_REGION }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+      - name: Verify isolated Dev state and inputs
+        env:
+          GCP_TFVARS: ${{ secrets.GCP_DEV_TFVARS_JSON }}
+          AWS_TFVARS: ${{ secrets.AWS_DEV_TFVARS_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$GCP_PROJECT_ID" = chief-voice-515315
+          test "$GCP_REGION" = asia-south1
+          test "$AWS_REGION" = ap-south-1
+          test "$GCP_STATE_BUCKET" = chief-voice-515315-attendance-dev-tfstate
+          test "$AWS_STATE_BUCKET" = "attendance-dev-tfstate-$AWS_ACCOUNT_ID"
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$AWS_ACCOUNT_ID"
+          printf '%s' "$GCP_TFVARS" > "$RUNNER_TEMP/aws-pause-gcp.json"
+          printf '%s' "$AWS_TFVARS" | jq '.aws_legacy_scheduling_enabled=false' > "$RUNNER_TEMP/aws-pause-input.json"
+          printf 'bucket = "%s"\nprefix = "attendance/dev/gcp"\n' "$GCP_STATE_BUCKET" > "$RUNNER_TEMP/aws-pause-gcp.hcl"
+          terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/aws-pause-gcp.hcl"
+          gateway="$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+          test -n "$gateway"
+          jq --arg url "https://$gateway" '.api_gateway_url=$url' "$RUNNER_TEMP/aws-pause-input.json" > "$RUNNER_TEMP/aws-pause.json"
+          bash infra/scripts/verify_dev_env.sh "$RUNNER_TEMP/aws-pause-gcp.json" "$RUNNER_TEMP/aws-pause.json"
+          printf 'bucket = "%s"\nkey = "attendance/dev/aws-eventbridge.tfstate"\nregion = "%s"\nencrypt = true\nuse_lockfile = true\n' "$AWS_STATE_BUCKET" "$AWS_REGION" > "$RUNNER_TEMP/aws-pause.hcl"
+          terraform -chdir=infra/aws init -input=false -backend-config="$RUNNER_TEMP/aws-pause.hcl"
+      - name: Inventory schedules and review targeted pause plan
+        run: |
+          set -euo pipefail
+          umask 077
+          python infra/scripts/dev_aws_pause_schedules.py --region "$AWS_REGION" --account "$AWS_ACCOUNT_ID" --inventory "$RUNNER_TEMP/aws-pause-schedules.json"
+          terraform -chdir=infra/aws state pull > "$RUNNER_TEMP/aws-pause-state-before.json"
+          terraform -chdir=infra/aws plan -input=false -lock-timeout=10m \
+            -var-file="$RUNNER_TEMP/aws-pause.json" \
+            -target=aws_cloudwatch_event_rule.attendance_tick \
+            -target=aws_lambda_event_source_mapping.worker_wake \
+            -out="$RUNNER_TEMP/aws-pause.tfplan" > "$RUNNER_TEMP/aws-pause-plan.log" 2>&1 || { echo "AWS pause planning failed; inspect privately."; exit 1; }
+          terraform -chdir=infra/aws show -json "$RUNNER_TEMP/aws-pause.tfplan" > "$RUNNER_TEMP/aws-pause-plan.json"
+          terraform -chdir=infra/aws state pull > "$RUNNER_TEMP/aws-pause-state.json"
+          test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/aws-pause-state-before.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/aws-pause-state.json")"
+          source="$(git rev-parse HEAD:infra/aws HEAD:infra/scripts HEAD:.github/workflows | sha256sum | cut -d ' ' -f 1)"
+          token="$(python infra/scripts/verify_dev_aws_pause_plan.py --plan "$RUNNER_TEMP/aws-pause-plan.json" --state "$RUNNER_TEMP/aws-pause-state.json" --inputs "$RUNNER_TEMP/aws-pause.json" --inventory "$RUNNER_TEMP/aws-pause-schedules.json" --source "$source" --account "$AWS_ACCOUNT_ID" --region "$AWS_REGION")"
+          echo "Review token: $token"
+          echo "Review token: $token" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$OPERATION" == apply ]]; then test "$token" = "$REVIEW"; fi
+      - name: Require GCP delivery paused before AWS cutover
+        if: needs.request.outputs.operation == 'apply'
+        run: |
+          set -euo pipefail
+          test "$CONFIRMED" = true
+          for name in attendance-dev-import-worker attendance-dev-athulya-twice-daily-sync; do
+            test "$(gcloud scheduler jobs describe "$name" --project "$GCP_PROJECT_ID" --location "$GCP_REGION" --format='value(state)')" = PAUSED
+          done
+          for q in attendance-dev-sarvam-call-dispatch attendance-dev-native-jobs attendance-dev-native-verify; do
+            test "$(gcloud tasks queues describe "$q" --project "$GCP_PROJECT_ID" --location "$GCP_REGION" --format='value(state)')" = PAUSED
+            test "$(gcloud tasks list --queue="$q" --project "$GCP_PROJECT_ID" --location "$GCP_REGION" --format='json(name)' | jq length)" = 0
+          done
+      - name: Apply reviewed AWS trigger pause only
+        if: needs.request.outputs.operation == 'apply'
+        run: |
+          set -euo pipefail
+          umask 077
+          terraform -chdir=infra/aws state pull > "$RUNNER_TEMP/aws-pause-state-current.json"
+          test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/aws-pause-state-current.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/aws-pause-state.json")"
+          terraform -chdir=infra/aws apply -input=false -lock-timeout=10m "$RUNNER_TEMP/aws-pause.tfplan" > "$RUNNER_TEMP/aws-pause-apply.log" 2>&1 || { echo "AWS pause apply failed. Check actual trigger state before retrying."; exit 1; }
+          test "$(aws events describe-rule --name attendance-dev-scheduled-maintenance --query State --output text)" = DISABLED
+          aws lambda list-event-source-mappings --function-name attendance-dev-sqs-worker-bridge --output json \
+            | jq -e '(.EventSourceMappings|length)>0 and all(.EventSourceMappings[]; .State=="Disabled")' >/dev/null
+      - name: Disable dynamically created schedules without deleting
+        if: needs.request.outputs.operation == 'apply'
+        run: |
+          set -euo pipefail
+          python infra/scripts/dev_aws_pause_schedules.py --region "$AWS_REGION" --account "$AWS_ACCOUNT_ID" --inventory "$RUNNER_TEMP/aws-pause-schedules.json" --disable
+          aws scheduler list-schedules --group-name attendance-dev-call-jobs --state ENABLED --output json | jq -e '(.Schedules|length)==0' >/dev/null
+          echo "Legacy AWS delivery is disabled. Recheck PostgreSQL and queues before activation."
+      - name: Remove private state and plan data
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/aws-pause*
