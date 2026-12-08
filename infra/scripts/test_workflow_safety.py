@@ -32,7 +32,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("workflow_dispatch:", triggers)
         self.assertNotIn("push:", triggers)
         backend = (ROOT / ".github/workflows/deploy-dev-backend.yml").read_text()
-        self.assertIn('"infra/gcp/**"', backend)
+        self.assertNotIn('"infra/gcp/**"', backend)
         self.assertIn('"infra/scripts/verify_dev_gcp_environment.py"', backend)
         self.assertNotIn('"infra/aws/**"', backend)
         self.assertNotIn("aws-actions/configure-aws-credentials", backend)
