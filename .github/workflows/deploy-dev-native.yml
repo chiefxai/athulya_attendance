@@ -191,7 +191,11 @@ jobs:
             extra=(-target=google_cloud_scheduler_job.athulya_schedule_sync -target=google_cloud_scheduler_job.native_maintenance)
           fi
           terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-before.json"
-          terraform -chdir=infra/gcp plan -input=false -lock-timeout=10m -var-file="$RUNNER_TEMP/dev-native.json" -out="$RUNNER_TEMP/dev-native.tfplan" "${extra[@]}" > "$RUNNER_TEMP/dev-native-plan.log" 2>&1 || { echo "Terraform plan failed. Inspect privately; do not publish unredacted plan."; exit 1; }
+          if ! terraform -chdir=infra/gcp plan -json -input=false -lock-timeout=10m -var-file="$RUNNER_TEMP/dev-native.json" -out="$RUNNER_TEMP/dev-native.tfplan" "${extra[@]}" > "$RUNNER_TEMP/dev-native-plan.log" 2>&1; then
+            python infra/scripts/report_dev_native_tf_failure.py "$RUNNER_TEMP/dev-native-plan.log"
+            echo "Terraform plan failed; raw diagnostics withheld."
+            exit 1
+          fi
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-plan.json"
           # Print only addresses, action names and deposed status; never values.
           jq -r ' .resource_changes[] | select(.mode=="managed" and .change.actions!=["no-op"]) | "\(.address) : \(.change.actions|join(",")) (deposed=\(has("deposed")))" ' "$RUNNER_TEMP/dev-native-plan.json"
@@ -251,7 +255,18 @@ jobs:
           fi
           terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-current.json"
           test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-current.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-after.json")"
-          terraform -chdir=infra/gcp apply -input=false -lock-timeout=10m "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-apply.log" 2>&1 || { echo "Apply failed; inspect actual state and revisions before retrying. Do not publish unredacted logs."; exit 1; }
+          if ! terraform -chdir=infra/gcp apply -json -input=false -lock-timeout=10m "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-apply.log" 2>&1; then
+            python infra/scripts/report_dev_native_tf_failure.py "$RUNNER_TEMP/dev-native-apply.log"
+            if [[ "$PHASE" == listener-prepare ]]; then
+              if terraform -chdir=infra/gcp state list > "$RUNNER_TEMP/dev-native-failed-addresses.txt" 2>/dev/null; then
+                python infra/scripts/report_dev_native_tf_failure.py --state-list "$RUNNER_TEMP/dev-native-failed-addresses.txt"
+              else
+                echo "Unable to read post-failure state addresses."
+              fi
+            fi
+            echo "Apply failed; inspect actual state and revisions before retrying. Raw diagnostics withheld."
+            exit 1
+          fi
       - name: Verify applied GCP ingress fence
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase != 'prepare'
         env:
