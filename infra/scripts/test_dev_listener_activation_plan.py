@@ -4,7 +4,7 @@ import hashlib
 import json
 import unittest
 
-from verify_dev_listener_activation_plan import check_listener_activation_plan, ROOT, VM, POLICY_ADDRESS, PROJECT, REGION
+from verify_dev_listener_activation_plan import check_listener_activation_plan, expected_policy_scripts, ROOT, VM, POLICY_ADDRESS, PROJECT, REGION
 
 IMAGE = "asia-south1-docker.pkg.dev/chief-voice-515315/attendance-dev-images/attendance-api@sha256:" + "a"*64
 
@@ -19,8 +19,8 @@ def fixture():
                 "attendance-outbox-script":base64.b64encode(script(value).encode()).decode()}}
     def policy(value):
         digest=hashlib.sha256(script(value).encode()).hexdigest()
-        enabled=str(value["enabled"]).lower()
-        resource={"id":"supervised-listener","exec":[{"validate":[{"script":f'if [ "{enabled}" = true ]; then\n# {digest}'}],"enforce":[{"script":digest}]}]}
+        scripts=expected_policy_scripts(digest,value["enabled"])
+        resource={"id":"supervised-listener","exec":[{"validate":[{"script":scripts["validate"]+"\n","interpreter":"SHELL"}],"enforce":[{"script":scripts["enforce"],"interpreter":"SHELL"}]}]}
         resources=[resource]
         if value["enabled"]:
             resources.insert(0,{"id":"docker-runtime","pkg":[{"desired_state":"INSTALLED","apt":[{"name":"docker.io"}]}]})
@@ -34,6 +34,19 @@ def fixture():
 class ListenerActivationTests(unittest.TestCase):
     def test_exact_activation(self):
         self.assertEqual(len(check_listener_activation_plan(fixture(),PROJECT,IMAGE)),2)
+    def test_provider_optional_fields_and_trailing_newline(self):
+        p=fixture()
+        old=p["resource_changes"][1]["change"]["before"]["os_policies"][0]["resource_groups"][0]["resources"][0]
+        new=p["resource_changes"][1]["change"]["after"]["os_policies"][0]["resource_groups"][0]["resources"][1]
+        old["pkg"]=[]
+        new["pkg"]=None
+        old["exec"][0]["validate"][0]["args"]=[]
+        new["exec"][0]["validate"][0]["args"]=None
+        new["exec"][0]["validate"][0]["script"]=new["exec"][0]["validate"][0]["script"].strip()
+        self.assertEqual(len(check_listener_activation_plan(p,PROJECT,IMAGE)),2)
+        new["exec"][0]["validate"][0]["args"]=["unexpected"]
+        with self.assertRaisesRegex(ValueError,"non-script"):
+            check_listener_activation_plan(p,PROJECT,IMAGE)
     def test_rejects_unrelated_changes(self):
         for edit in ("label","package","image","unknown","queue","replace","policy_script"):
             p=fixture()

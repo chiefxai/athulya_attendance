@@ -4,9 +4,11 @@ Only the metadata script and the matching OS policy update may change.
 Never output Terraform values or decoded configuration.
 """
 import base64
+import copy
 import hashlib
 import json
 import re
+import textwrap
 from pathlib import Path
 
 from verify_dev_listener_plan import PROJECT, REGION, VM, POLICY, require, vm_update
@@ -35,6 +37,47 @@ def script_config(values):
         return script, config
     except (KeyError, TypeError, ValueError, UnicodeError):
         raise ValueError("Listener script/configuration does not match reviewed template") from None
+
+def expected_policy_scripts(digest, enabled):
+    """Render the two actual HCL heredocs, not a synthetic JSON replacement."""
+    source = (ROOT / "infra/gcp/native-outbox-listener.tf").read_text()
+    result = {}
+    for name in ("validate", "enforce"):
+        match = re.search(r"(?m)^\s*" + name + r"\s*\{\s*interpreter\s*=\s*\"SHELL\"\s*script\s*=\s*<<-EOT\n([\s\S]*?)^[ \t]*EOT[ \t]*$", source)
+        require(match is not None, "Missing reviewed OS policy " + name + " template")
+        script = textwrap.dedent(match.group(1))
+        script = script.replace("${sha256(local.dev_outbox_listener_script)}", digest)
+        script = script.replace("${var.dev_outbox_listener_enabled}", str(enabled).lower())
+        require("${" not in script, "Unexpected OS policy template interpolation")
+        result[name] = script.strip()
+    return result
+
+def normalize_optional(value):
+    # API refresh may materialize unset optional fields as empty collections
+    # or empty strings while the plan uses null. Preserve all nonempty fields.
+    if isinstance(value, dict):
+        result = {k: normalize_optional(v) for k, v in value.items()}
+        return {k: v for k, v in result.items()
+                if v is not None and v != "" and v != [] and v != {}}
+    if isinstance(value, list):
+        return [normalize_optional(v) for v in value]
+    return value
+
+def validated_listener_shape(resource, digest, enabled):
+    expected = expected_policy_scripts(digest, enabled)
+    result = copy.deepcopy(resource)
+    require(result.get("id") == "supervised-listener"
+            and len(result.get("exec") or []) == 1, "Unexpected listener exec resource")
+    exec_block = result["exec"][0]
+    for name in ("validate", "enforce"):
+        blocks = exec_block.get(name) or []
+        require(len(blocks) == 1 and blocks[0].get("interpreter") == "SHELL",
+                "Unexpected listener " + name + " interpreter")
+        script = blocks[0].get("script")
+        require(isinstance(script, str) and script.strip() == expected[name],
+                ("Planned" if enabled else "Existing") + " listener " + name + " script differs from reviewed Terraform template")
+        blocks[0]["script"] = "reviewed-script"
+    return normalize_optional(result)
 
 def check_policy(before, after, old_hash, new_hash):
     require(before.get("name") == after.get("name") == "attendance-dev-outbox-listener"
@@ -73,9 +116,12 @@ def check_policy(before, after, old_hash, new_hash):
     require(pkg.get("desired_state") == "INSTALLED" and pkg.get("apt") == [{"name": "docker.io"}]
             and not any(pkg.get(k) for k in ("deb", "rpm", "yum", "zypper", "msi", "googet")),
             "Only docker.io installation is permitted")
-    expected = json.loads(json.dumps(prior[0]).replace(old_hash, new_hash).replace('if [ \\"false\\" = true ]', 'if [ \\"true\\" = true ]'))
-    # Compare all resource fields; only the metadata hash and enabled check change.
-    require(listener == expected, "Unexpected listener OS policy script change")
+    # Validate both scripts independently against their exact rendered HCL.
+    # Compare every remaining nonempty field, including interpreter, args,
+    # files and output paths; no unexpected executable is accepted.
+    old_shape = validated_listener_shape(prior[0], old_hash, False)
+    new_shape = validated_listener_shape(listener, new_hash, True)
+    require(old_shape == new_shape, "Unexpected listener non-script policy fields")
 
 def check_listener_activation_plan(plan, project, image=None):
     require(project == PROJECT, "Wrong Dev activation project")
