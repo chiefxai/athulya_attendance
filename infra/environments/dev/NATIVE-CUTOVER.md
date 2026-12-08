@@ -1,6 +1,13 @@
 # Dev native scheduling promotion (review required)
 
+> **Dev no-polling transition:** Native Dev reconciliation and the legacy import scheduler must remain paused. The enable/apply workflow is deliberately blocked pending an independently tested durable event-driven recovery implementation; do not resume queues manually. Daily retention is configured independently by `dev_enable_native_retention`. The older enable/reconcile instructions below describe the historical cutover and are superseded by this hold. QA and Production are unchanged.
+
+
 This branch imports the reconciled Testing implementation into Dev without changing live resources. Keep the original Dev state prefix, database name/user, GCP project, gateway, Vercel domain, and provider secrets. Do not apply QA tfvars to Dev. Native mode defaults off. The old Dev migration IDs 032_partial_athulya_stage_timings and 033_authoritative_athulya_snapshots are retained verbatim. Native SQL is added as 034_native_task_outbox and 035_native_capacity_wait; existing Testing databases have differently named migration records and require reconciliation before a future reverse promotion.
+
+## Required recovery before Dev activation
+
+The existing post-commit outbox flush is best-effort. A successful transaction followed by process loss or a Cloud Tasks publishing outage leaves durable intents requiring recovery. Before activation, implement and test a wake source independent of Cloud Run instance lifetime, startup/reconnect catch-up, deadline-based retry/lease expiry and publication horizon handling, and recovery for missing/exhausted delivery, parked capacity, stale call attempts, and due follow-up/escalation jobs. Preserve job/generation identity and existing call deduplication. A PostgreSQL notification alone is not durable; its receiver must reconcile persisted state after reconnect. A Terraform-managed deployment and least-privilege IAM are required. The activation hold must not be removed until these paths pass tests and a reviewed plan confirms all periodic worker polling stays paused.
 
 ## Before any deployment
 - Review CI and the Terraform plan. The GitHub repository variable DEV_NATIVE_CUTOVER=true freezes legacy Dev Terraform deployment jobs; set it before merging this PR. It does not change cloud resources.

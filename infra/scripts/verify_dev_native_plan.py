@@ -94,9 +94,11 @@ def check(plan, phase, project):
             continue
         change = resource["change"]
         actions = change["actions"]
+        address = resource["address"]
+        if address == 'google_cloud_scheduler_job.native_maintenance["reconcile"]' and (change.get("after") or {}).get("paused") is not True:
+            raise ValueError("Native Dev reconciliation must remain paused")
         if actions in (["no-op"], ["read"]):
             continue
-        address = resource["address"]
         root = address.split("[", 1)[0]
         if root not in allowed:
             raise ValueError("Unexpected change: " + address)

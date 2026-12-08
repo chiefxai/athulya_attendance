@@ -62,6 +62,11 @@ jobs:
           [[ "$phase" =~ ^(prepare|fence|activate|enable)$ ]]
           [[ "$operation" =~ ^(plan|apply)$ ]]
           [[ "$confirmed" =~ ^(true|false)$ ]]
+          # Do not activate delivery while event-driven recovery is incomplete.
+          if [[ "$phase" == enable && "$operation" == apply ]]; then
+            echo "Dev scheduler activation blocked until event-driven recovery is implemented and validated." >&2
+            exit 1
+          fi
           if [[ "$operation" == apply ]]; then [[ "$token" =~ ^[a-f0-9]{64}$ ]]; else token=""; fi
           printf 'phase=%s\noperation=%s\nreview_token=%s\nconfirmed=%s\n' "$phase" "$operation" "$token" "$confirmed" >> "$GITHUB_OUTPUT"
   approve:
@@ -150,7 +155,7 @@ jobs:
           jq --arg image "$api" --arg gateway "https://$gateway" --arg mock "$mock" --argjson enable "$enable" --argjson native "$native" --argjson fence "$fence" '
             .api_image=$image | .worker_image=$image | .sarvam_gateway_origin=$gateway |
             .dev_mock_athulya_origin=$mock | .object_storage_mode="gcs" | .frontend_removal_stage=false |
-            .dev_native_queues_prepared=true | .dev_native_tasks_enabled=$native | .dev_legacy_worker_gateway_fenced=$fence | .dev_enable_native_maintenance=$enable |
+            .dev_native_queues_prepared=true | .dev_native_tasks_enabled=$native | .dev_legacy_worker_gateway_fenced=$fence | .dev_enable_native_maintenance=false | .dev_enable_native_retention=$enable |
             .dev_enable_native_auto_sync=$enable | .sarvam_max_active_calls=4 |
             .sarvam_provider_max_concurrent_calls=4 | .sarvam_provider_max_calls_per_second=0.333333 |
             .call_tasks_max_dispatches_per_second=0.25 | .call_tasks_max_concurrent_dispatches=4
