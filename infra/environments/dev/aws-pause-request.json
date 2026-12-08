@@ -1,0 +1,6 @@
+{
+  "operation": "plan",
+  "review_token": "",
+  "cutover_confirmed": false,
+  "request_id": "aws-pause-initial-plan"
+}

@@ -137,6 +137,48 @@ class WorkflowSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(plan, "activate", project)
 
+    def test_aws_pause_guard_rejects_delete_or_unrelated_changes(self):
+        from verify_dev_aws_pause_plan import check
+        account, region = "123456789012", "ap-south-1"
+        rule = "aws_cloudwatch_event_rule.attendance_tick"
+        mapping = "aws_lambda_event_source_mapping.worker_wake"
+        old = {"name": "attendance-dev-scheduled-maintenance",
+               "arn": f"arn:aws:events:{region}:{account}:rule/attendance-dev-scheduled-maintenance",
+               "is_enabled": True}
+        new = dict(old, is_enabled=False)
+        plan = {"planned_values": {"root_module": {"resources": [
+            {"address": rule, "values": new},
+            {"address": mapping, "values": {"enabled": False,
+                "event_source_arn": f"arn:aws:sqs:{region}:{account}:attendance-dev-worker-wake",
+                "function_name": "attendance-dev-sqs-worker-bridge"}}]}},
+            "resource_changes": [{"address": rule, "type": "aws_cloudwatch_event_rule",
+                                  "change": {"actions": ["update"], "before": old, "after": new}}]}
+        self.assertEqual(len(check(plan, account, region)), 1)
+        plan["resource_changes"][0]["change"]["actions"] = ["delete"]
+        with self.assertRaises(ValueError):
+            check(plan, account, region)
+        plan["resource_changes"][0]["change"]["actions"] = ["update"]
+        plan["resource_changes"].append({"address": "aws_sqs_queue.worker_wake", "type": "aws_sqs_queue",
+                                          "change": {"actions": ["update"], "before": {}, "after": {}}})
+        with self.assertRaises(ValueError):
+            check(plan, account, region)
+
+    def test_aws_pause_is_dev_only_and_approval_gated(self):
+        import json
+        workflow = (ROOT / ".github/workflows/pause-dev-aws.yml").read_text()
+        request = json.loads((ROOT / "infra/environments/dev/aws-pause-request.json").read_text())
+        self.assertIn(request["operation"], ("plan", "apply"))
+        if request["operation"] == "apply":
+            self.assertRegex(request["review_token"], r"^[a-f0-9]{64}$")
+            self.assertTrue(request["cutover_confirmed"])
+        self.assertIn("environment: dev-approval", workflow)
+        self.assertIn("group: attendance-dev-terraform-state", workflow)
+        self.assertIn('test "$token" = "$REVIEW"', workflow)
+        self.assertNotIn("terraform -chdir=infra/gcp apply", workflow)
+        self.assertNotIn("terraform destroy", workflow)
+        terraform = (ROOT / "infra/aws/eventbridge.tf").read_text()
+        self.assertEqual(terraform.count('var.environment != "dev" || var.aws_legacy_scheduling_enabled'), 2)
+
     def test_native_cutover_guard_only_unpauses_existing_schedulers(self):
         from verify_dev_native_plan import check
         resource = {"address": "google_cloud_scheduler_job.athulya_schedule_sync",
