@@ -114,13 +114,19 @@ variable "dev_legacy_worker_gateway_fenced" {
 variable "dev_reconcile_cron" {
   type        = string
   default     = "*/15 * * * *"
-  description = "Fallback cadence for reconciling native Dev jobs; Cloud Tasks handles normal job dispatch."
+  description = "Stored cadence for the paused Dev reconciliation and legacy import jobs; never used for periodic execution in native Dev."
 }
 
 variable "dev_enable_native_maintenance" {
   type        = bool
   default     = false
-  description = "Enable native Dev reconciliation and retention after cutover validation."
+  description = "Deprecated compatibility input. Native Dev reconciliation remains paused; use dev_enable_native_retention for retention."
+}
+
+variable "dev_enable_native_retention" {
+  type        = bool
+  default     = false
+  description = "Enable only daily Dev data retention after cutover validation."
 }
 
 variable "dev_enable_native_auto_sync" {
@@ -1494,9 +1500,12 @@ resource "google_cloud_run_v2_service" "worker" {
         name  = "WORKER_BATCH_SIZE"
         value = "10"
       }
-      env {
-        name  = "AWS_SCHEDULE_MANAGER_URL"
-        value = local.native_tasks_enabled ? "" : var.aws_schedule_manager_url
+      dynamic "env" {
+        for_each = var.environment == "dev" && local.native_tasks_enabled ? [] : [1]
+        content {
+          name  = "AWS_SCHEDULE_MANAGER_URL"
+          value = local.native_tasks_enabled ? "" : var.aws_schedule_manager_url
+        }
       }
       dynamic "env" {
         for_each = contains(["dev", "qa"], var.environment) ? [1] : []

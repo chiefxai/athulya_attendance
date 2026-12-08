@@ -105,7 +105,7 @@ resource "google_cloud_scheduler_job" "native_maintenance" {
   schedule         = each.value
   time_zone        = "Asia/Kolkata"
   attempt_deadline = "300s"
-  paused           = var.environment == "dev" ? !var.dev_enable_native_maintenance : !var.qa_enable_native_maintenance
+  paused           = var.environment == "dev" ? (each.key == "reconcile" || !var.dev_enable_native_retention) : !var.qa_enable_native_maintenance
   http_target {
     http_method = "POST"
     uri         = "${google_cloud_run_v2_service.worker.uri}/api/call-service/internal/worker/${each.key}"

@@ -69,6 +69,28 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn('max_dispatches_per_second = 2', native)
         self.assertIn('max_concurrent_dispatches = 2', native)
 
+    def test_dev_reconcile_cannot_be_enabled(self):
+        address = 'google_cloud_scheduler_job.native_maintenance["reconcile"]'
+        for actions in (["update"], ["no-op"]):
+            with self.subTest(actions=actions):
+                resource = {"address": address, "type": "google_cloud_scheduler_job",
+                            "change": {"actions": actions,
+                                       "before": {"name": "attendance-dev-native-reconcile", "paused": True},
+                                       "after": {"name": "attendance-dev-native-reconcile", "paused": False}}}
+                with self.assertRaisesRegex(ValueError, "reconciliation must remain paused"):
+                    check_native_plan({"resource_changes": [resource]}, "enable", "chief-voice-515315")
+
+    def test_dev_retention_has_separate_flag_and_enable_apply_is_blocked(self):
+        infra = (ROOT / "infra/gcp/main.tf").read_text()
+        native = (ROOT / "infra/gcp/native-tasks.tf").read_text()
+        workflow = (ROOT / ".github/workflows/deploy-dev-native.yml").read_text()
+        self.assertIn('variable "dev_enable_native_retention"', infra)
+        self.assertIn('each.key == "reconcile" || !var.dev_enable_native_retention', native)
+        self.assertIn('.dev_enable_native_maintenance=false | .dev_enable_native_retention=$enable', workflow)
+        self.assertIn('if [[ "$phase" == enable && "$operation" == apply ]]; then', workflow)
+        self.assertIn('Dev scheduler activation blocked until event-driven recovery', workflow)
+        self.assertIn('for_each = var.environment == "dev" && local.native_tasks_enabled ? [] : [1]\n        content {\n          name  = "AWS_SCHEDULE_MANAGER_URL"', infra)
+
     def test_native_activation_only_slows_paused_import_worker_scheduler(self):
         base = {
             "mode": "managed",
@@ -111,7 +133,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn('var.environment == "dev" && var.dev_native_tasks_enabled', infra)
         self.assertIn('keep_legacy_aws      = local.legacy_aws || var.environment == "dev"', infra)
         self.assertIn('paused           = local.native_tasks_enabled', infra)
-        self.assertIn('var.environment == "dev" ? !var.dev_enable_native_maintenance', native)
+        self.assertIn('var.environment == "dev" ? (each.key == "reconcile" || !var.dev_enable_native_retention)', native)
         migrations = ROOT / "backend/migrations"
         for name in ("032_partial_athulya_stage_timings", "033_authoritative_athulya_snapshots",
                      "034_native_task_outbox", "035_native_capacity_wait"):
