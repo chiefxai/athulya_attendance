@@ -3,5 +3,5 @@
   "operation": "plan",
   "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "native-delivery-inventory-preview"
+  "request_id": "native-delivery-inventory-safe-diagnostics"
 }

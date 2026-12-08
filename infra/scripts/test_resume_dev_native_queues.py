@@ -1,8 +1,15 @@
 import unittest
+import subprocess
 from unittest.mock import patch
-from resume_dev_native_queues import QUEUES, token, resume, ROOT
+from resume_dev_native_queues import QUEUES, token, resume, gcloud, ROOT
 
 class QueueResumeTests(unittest.TestCase):
+    def test_safe_gcloud_diagnostic(self):
+        err=subprocess.CalledProcessError(1, ["gcloud"], stderr="PERMISSION_DENIED: osconfig.osPolicyAssignmentReports.get; sensitive-value")
+        with patch("resume_dev_native_queues.subprocess.run",side_effect=err):
+            with self.assertRaisesRegex(ValueError,"os-policy-assignment-reports describe.*permission denied.*osconfig.osPolicyAssignmentReports.get") as captured:
+                gcloud("compute","os-config","os-policy-assignment-reports","describe","attendance-dev-outbox-listener")
+            self.assertNotIn("sensitive-value",str(captured.exception))
     def test_review_token_binds_inventory_and_commit(self):
         base={"queues":{"calls":{"tasks":["one"]}}}
         self.assertEqual(token(base,"abc"),token(base,"abc"))

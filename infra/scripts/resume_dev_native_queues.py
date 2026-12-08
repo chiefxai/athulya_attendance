@@ -28,8 +28,31 @@ def require(condition, message):
         raise ValueError(message)
 
 def gcloud(*args):
-    result = subprocess.run(["gcloud", *args, "--project", PROJECT, "--quiet"],
-                            check=True, capture_output=True, text=True, timeout=90)
+    # Arguments here are fixed Dev resource names, not secrets or task bodies.
+    label = " ".join(a for a in args if not a.startswith("--format"))
+    print("Checking: " + label, file=sys.stderr, flush=True)
+    try:
+        result = subprocess.run(["gcloud", *args, "--project", PROJECT, "--quiet"],
+                                check=True, capture_output=True, text=True, timeout=90)
+    except subprocess.CalledProcessError as exc:
+        diagnostic = exc.stderr or ""
+        # Never dump raw stderr: it may contain a service response or credentials.
+        permissions = sorted(set(re.findall(
+            r"\\b(?:osconfig|cloudtasks|cloudscheduler|compute|run|cloudfunctions)\\.[A-Za-z0-9_]+\\.[A-Za-z0-9_]+\\b",
+            diagnostic)))
+        if re.search(r"permission.denied|PERMISSION_DENIED|not have permission|forbidden|403", diagnostic, re.I):
+            reason = "permission denied"
+        elif re.search(r"not.found|NOT_FOUND|404", diagnostic, re.I):
+            reason = "resource not found"
+        elif re.search(r"unrecognized arguments|invalid choice|INVALID_ARGUMENT", diagnostic, re.I):
+            reason = "invalid command or argument"
+        else:
+            reason = "command failed"
+        raise ValueError("gcloud " + label + ": " + reason
+                         + ("; permissions: " + ", ".join(permissions) if permissions else "")
+                         + "; exit status " + str(exc.returncode)) from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("gcloud " + label + ": timed out") from None
     return result.stdout
 
 def read(*args):
