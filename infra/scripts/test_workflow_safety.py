@@ -163,6 +163,19 @@ class WorkflowSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check(plan, account, region)
 
+    def test_aws_pause_reports_error_code_without_raw_response(self):
+        from unittest.mock import patch
+        from subprocess import CompletedProcess
+        from dev_aws_pause_schedules import aws
+        result = CompletedProcess([], 254, stdout="", stderr=(
+            "An error occurred (AccessDeniedException) when calling the ListSchedules operation: private detail"))
+        with patch("dev_aws_pause_schedules.subprocess.run", return_value=result):
+            with self.assertRaises(ValueError) as exc:
+                aws("ap-south-1", "scheduler", "list-schedules", "--group-name", "attendance-dev-call-jobs")
+        self.assertIn("AccessDeniedException", str(exc.exception))
+        self.assertIn("scheduler:ListSchedules", str(exc.exception))
+        self.assertNotIn("private detail", str(exc.exception))
+
     def test_aws_pause_is_dev_only_and_approval_gated(self):
         import json
         workflow = (ROOT / ".github/workflows/pause-dev-aws.yml").read_text()

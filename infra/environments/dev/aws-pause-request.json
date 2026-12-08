@@ -2,5 +2,5 @@
   "operation": "plan",
   "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "aws-pause-initial-plan"
+  "request_id": "aws-pause-error-diagnostics-48027032671"
 }
