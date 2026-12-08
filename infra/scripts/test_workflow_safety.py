@@ -394,7 +394,7 @@ gcloud() { printf '123456789012345678901\\n'; }
                 workflow = (ROOT / ".github/workflows" / name).read_text()
                 if name == "deploy-dev-backend.yml":
                     normalization = next(line for line in workflow.splitlines() if ".sarvam_max_active_calls=4" in line)
-                    verification = "verify_dev_gcp_environment.py"
+                    verification = "python infra/scripts/verify_dev_gcp_environment.py"
                 else:
                     normalization = next(line for line in workflow.splitlines()
                                          if "jq --arg environment" in line and ".object_storage_mode" in line)
