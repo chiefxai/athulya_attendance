@@ -1,7 +1,6 @@
 {
-  "operation": "plan",
+  "operation": "apply",
   "scope": "live-triggers-only",
-  "review_token": "",
-  "cutover_confirmed": false,
-  "request_id": "live-trigger-shutdown-plan-20261209"
+  "review_token": "52248ced4ef5691ef2daae1b18af6c8aa16ffdb80bc8a56dc0cce70cd098ad1f",
+  "cutover_confirmed": true
 }
