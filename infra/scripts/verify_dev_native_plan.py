@@ -177,9 +177,10 @@ def main():
             # changed managed resource to the token, not only its address/actions.
             # These values are hashed locally and never emitted to logs.
             reviewed.append(sorted([(r["address"], r["change"].get("before"), r["change"].get("after"),
-                                     r["change"].get("after_unknown"))
+                                     r["change"].get("after_unknown"), r["change"].get("importing"))
                                     for r in plan.get("resource_changes", [])
-                                    if r.get("mode", "managed") == "managed" and r["change"]["actions"] not in (["no-op"], ["read"])],
+                                    if r.get("mode", "managed") == "managed"
+                                    and (r["change"]["actions"] not in (["no-op"], ["read"]) or r["change"].get("importing") is not None)],
                                    key=lambda r: r[0]))
         token = hashlib.sha256(json.dumps(reviewed, sort_keys=True).encode()).hexdigest()
         for address, actions in changes:

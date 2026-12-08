@@ -38,6 +38,26 @@ class DevListenerPlanTests(unittest.TestCase):
         self.assertEqual(len(check_listener_plan({"resource_changes":[resource(address,None,after,["create"])]},PROJECT)),1)
         with self.assertRaises(ValueError):
             check_listener_plan({"resource_changes":[resource(address,None,{**after,"role":"roles/cloudtasks.admin"},["create"])]},PROJECT)
+    def test_only_exact_unchanged_admin_role_import_allowed(self):
+        address = "google_project_iam_custom_role.dev_outbox_delivery_reader[0]"
+        role = {"project": PROJECT, "role_id": "attendanceDevOutboxDeliveryReader",
+                "title": "Attendance Dev outbox delivery reader", "stage": "GA",
+                "permissions": ["cloudtasks.tasks.get"]}
+        expected_id = f"projects/{PROJECT}/roles/attendanceDevOutboxDeliveryReader"
+        def plan(values, role_id=expected_id, actions=None, target=address):
+            change = resource(target, None, values, actions or ["no-op"])
+            change["change"]["importing"] = {"id": role_id}
+            return {"resource_changes": [change]}
+        self.assertEqual(check_listener_plan(plan(role), PROJECT), [(address, ["import"])])
+        for invalid in (plan({**role, "permissions": ["cloudtasks.tasks.get", "cloudtasks.tasks.delete"]}),
+                        plan(role, role_id="projects/another-project/roles/attendanceDevOutboxDeliveryReader"),
+                        plan(role, actions=["update"]),
+                        plan(role, target=VM)):
+            with self.assertRaises(ValueError):
+                check_listener_plan(invalid, PROJECT)
+        with self.assertRaisesRegex(ValueError, "administrator bootstrap"):
+            check_listener_plan({"resource_changes": [resource(address, None, role, ["create"])]}, PROJECT)
+
     def test_settings_and_manual_apply_guard(self):
         settings=json.loads((ROOT/"infra/environments/dev/native-listener-settings.json").read_text())
         self.assertTrue(settings["dev_outbox_listener_managed"])

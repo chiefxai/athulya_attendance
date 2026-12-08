@@ -66,3 +66,17 @@ of ambiguous placement. The scheduler enable hold remains in force.
 4. Confirm VM Manager policy compliance and that the service is stopped/disabled on the host. No Docker package installation or listener startup is intended by this phase. A separate activation phase remains required.
 
 If the workflow fails after applying, inspect actual Terraform state and guest policy before retrying. Do not roll back by deleting the OS policy or VM. Do not resume delivery merely because preparation succeeded. If a call deadline approaches before activation is validated, separately review restoring the previously working delivery mode with the listener still disabled.
+
+## IAM role bootstrap after a partial apply
+
+If the deployment account receives iam.roles.create denied, do not grant it Role Admin. Inspect actual state and the VM; do not repeat an obsolete review token. An authorized GCP administrator must create only the exact role below if it does not already exist:
+
+```bash
+gcloud iam roles create attendanceDevOutboxDeliveryReader \
+  --project=chief-voice-515315 \
+  --title='Attendance Dev outbox delivery reader' \
+  --permissions=cloudtasks.tasks.get \
+  --stage=GA
+```
+
+Inspect any pre-existing role before proceeding. Do not overwrite, expand or delete a conflicting role. The Dev-only import block adopts this role in the guarded plan; CI is prohibited from creating or changing it. The plan must explicitly report the exact import and no modifications to the role. Queue-scoped grants remain Terraform-managed. The checked-in request remains plan-only, and an administrator must manually dispatch a fresh listener-prepare plan after bootstrapping the role. Refresh administrator fence evidence and recheck paused queues before approved apply. Verify live state after a failed apply; already-created resources are retained, never purged or recreated blindly.

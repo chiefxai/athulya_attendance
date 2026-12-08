@@ -137,7 +137,7 @@ jobs:
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/backend.tfplan" > "$RUNNER_TEMP/backend-plan.json"
           # The database VM is a backend dependency, but VM listener changes
           # are reserved for the separately reviewed native listener workflow.
-          jq -e 'all(.resource_changes[]?; ((.address == "google_compute_instance.postgres" or (.address | contains(".dev_outbox_"))) | not) or (.change.actions == ["no-op"] or .change.actions == ["read"]))' "$RUNNER_TEMP/backend-plan.json" >/dev/null
+          jq -e 'all(.resource_changes[]?; ((.address == "google_compute_instance.postgres" or (.address | contains(".dev_outbox_"))) | not) or ((.change.actions == ["no-op"] or .change.actions == ["read"]) and .change.importing == null))' "$RUNNER_TEMP/backend-plan.json" >/dev/null
           # Backend releases must never update, create or delete a legacy frontend.
           jq -e 'all(.resource_changes[]?; ((.address | contains(".frontend")) | not) or (.change.actions == ["no-op"] or .change.actions == ["read"]))' "$RUNNER_TEMP/backend-plan.json" >/dev/null
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/backend-plan.json" --provider gcp --environment dev

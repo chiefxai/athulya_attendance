@@ -92,6 +92,20 @@ def check_listener_plan(plan, project):
                        "google_cloud_scheduler_job.athulya_schedule_sync",
                        "google_cloud_scheduler_job.import_worker"):
             require(after.get("paused") is True, "Schedulers must remain paused during listener preparation")
+        importing = change.get("importing")
+        if importing is not None:
+            require(address == "google_project_iam_custom_role.dev_outbox_delivery_reader[0]"
+                    and not r.get("deposed") and actions == ["no-op"]
+                    and importing.get("id") == ROLE
+                    and after.get("project") == PROJECT
+                    and after.get("role_id") == "attendanceDevOutboxDeliveryReader"
+                    and after.get("title") == "Attendance Dev outbox delivery reader"
+                    and after.get("stage") == "GA"
+                    and after.get("permissions") == ["cloudtasks.tasks.get"]
+                    and after.get("deleted") in (None, False),
+                    "Only the unchanged administrator-created Dev task reader role may be imported")
+            changes.append((address, ["import"]))
+            continue
         if actions in (["no-op"], ["read"]):
             continue
         root = address.split("[", 1)[0]
@@ -122,8 +136,7 @@ def check_listener_plan(plan, project):
             require(actions == ["create"] and after.get("service") == "osconfig.googleapis.com"
                     and after.get("disable_on_destroy") is False, "Unexpected OS Config API change")
         elif root == "google_project_iam_custom_role.dev_outbox_delivery_reader":
-            require(actions == ["create"] and after.get("role_id") == "attendanceDevOutboxDeliveryReader"
-                    and after.get("permissions") == ["cloudtasks.tasks.get"], "Unexpected custom role")
+            raise ValueError("Role creation or modification is not permitted in CI; administrator bootstrap and reviewed import required")
         else:
             require(actions == ["create"] and after.get("member") == MEMBER and not after.get("condition"),
                     "Unexpected listener IAM grant: " + address)

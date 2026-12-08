@@ -83,13 +83,28 @@ resource "google_cloud_tasks_queue_iam_member" "dev_outbox_publisher" {
   member   = "serviceAccount:${google_service_account.postgres_vm.email}"
 }
 
+# An authorized administrator bootstraps this exact one-permission role.
+# Import it through the reviewed Terraform plan; CI does not need iam.roles.create.
+import {
+  for_each = local.dev_outbox_listener_managed ? {
+    dev = { index = 0, id = "projects/${var.project_id}/roles/attendanceDevOutboxDeliveryReader" }
+  } : {}
+  to = google_project_iam_custom_role.dev_outbox_delivery_reader[each.value.index]
+  id = each.value.id
+}
+
 # BASIC task inspection only; no access to request bodies or task execution.
 resource "google_project_iam_custom_role" "dev_outbox_delivery_reader" {
   count       = local.dev_outbox_listener_managed ? 1 : 0
   project     = var.project_id
   role_id     = "attendanceDevOutboxDeliveryReader"
   title       = "Attendance Dev outbox delivery reader"
+  stage       = "GA"
   permissions = ["cloudtasks.tasks.get"]
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "google_cloud_tasks_queue_iam_member" "dev_outbox_delivery_reader" {
