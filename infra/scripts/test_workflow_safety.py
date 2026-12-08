@@ -70,6 +70,19 @@ class WorkflowSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unrelated"):
             requires_frontend_cutover({"resource_changes": [frontend, {"address": "google_storage_bucket.recordings", "change": {"actions": ["delete"]}}]}, "gcp", "dev")
 
+    def test_qa_release_verifies_both_functions_without_legacy_dispatch(self):
+        qa = (ROOT / ".github/workflows/deploy-qa.yml").read_text()
+        infra = (ROOT / "infra/gcp/main.tf").read_text()
+        self.assertIn("attendance-qa-sarvam-webhook attendance-qa-athulya-schedule-sync", qa)
+        self.assertIn("serviceConfig.environmentVariables.BACKEND_SOURCE_SHA256", qa)
+        self.assertIn("serviceConfig.allTrafficOnLatestRevision == true", qa)
+        self.assertIn('test "$OPERATION" = apply', qa)
+        self.assertLess(qa.index('test "$OPERATION" = apply'), qa.index('expected="$(sha256sum'))
+        self.assertIn(".qa_native_tasks_enabled==true", qa)
+        self.assertIn('(.aws_schedule_manager_url // "")==""', qa)
+        self.assertEqual(infra.count("BACKEND_SOURCE_SHA256"), 2)
+        self.assertIn("merge(local.native_function_env, {", infra)
+
     def test_targeted_dev_backend_migrates_addresses_without_frontend_changes(self):
         backend = (ROOT / ".github/workflows/deploy-dev-backend.yml").read_text()
         self.assertLess(backend.index("verify_dev_env.sh"), backend.index("migrate_frontend_state_addresses.sh"))

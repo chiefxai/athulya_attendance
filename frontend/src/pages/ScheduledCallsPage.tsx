@@ -11,7 +11,7 @@ import { CallRecording } from "../components/CallRecording";
 import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryActions, DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 
 import { appDateKey } from "../utils/dateTime";
-import { shiftCallDate, stageFallsOnDate } from "../utils/scheduledCallDates";
+import { shiftCallDate, stageFallsOnDate, withinClosedDutyRetryWindow } from "../utils/scheduledCallDates";
 import { caregiverDutyTiming } from "../utils/attendanceDuty";
 
 const ZONE = "Asia/Kolkata";
@@ -108,6 +108,7 @@ function closedVerificationAvailable(row:Row) {
   return Boolean(item?.taskId && item.sessionStatus==="cancelled" && item.closure?.eventType==="attendance.athulya_schedule_completed"
     && ["completed","complete"].includes(String(row.schedule.status||"").trim().toLowerCase())
     && caregiver && !["cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())
+    && withinClosedDutyRetryWindow(caregiverDutyTiming(row.schedule,caregiver).scheduledEndAt)
     && Number.isFinite(Date.parse(row.scheduledAt)) && Date.parse(row.scheduledAt)<=Date.now()
     && (!["confirmed","completed"].includes(item.taskStatus)||row.timingChanged)
     && ["review","scheduled","unresolved","missed","not_answered","failed","confirmed","completed"].includes(item.taskStatus)
