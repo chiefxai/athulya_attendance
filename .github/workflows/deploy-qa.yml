@@ -153,6 +153,14 @@ jobs:
             plan
             apply
           fi
+          # A full QA plan includes both Cloud Functions. Verify their live
+          # revisions use this release, without relying on GCF's managed ZIP name.
+          expected="$(sha256sum infra/gcp/.terraform/sarvam-webhook-source.zip | cut -d ' ' -f 1)"
+          for function in attendance-qa-sarvam-webhook attendance-qa-athulya-schedule-sync; do
+            gcloud functions describe "$function" --gen2 --region "$REGION" --project "$PROJECT" --format=json \
+              | jq -e --arg expected "$expected" '.state == "ACTIVE" and .serviceConfig.allTrafficOnLatestRevision == true and .serviceConfig.environmentVariables.BACKEND_SOURCE_SHA256 == $expected' >/dev/null
+            echo "$function uses the released backend source"
+          done
           echo "QA API gateway: https://$gateway"
       - name: Remove sensitive temporary files
         if: always()

@@ -12,7 +12,7 @@ const compile = (path, imports = {}) => {
   return "data:text/javascript;base64," + Buffer.from(code).toString("base64");
 };
 const dates = compile("../src/utils/dateTime.ts");
-const { dutyStageInstants, stageFallsOnDate, shiftCallDate } = await import(compile("../src/utils/scheduledCallDates.ts", {"./dateTime": dates}));
+const { dutyStageInstants, stageFallsOnDate, shiftCallDate, withinClosedDutyRetryWindow } = await import(compile("../src/utils/scheduledCallDates.ts", {"./dateTime": dates}));
 const day = "2026-12-05";
 const visible = (date, start, end) => Object.entries(dutyStageInstants(date, start, end)).filter(([, instant]) => stageFallsOnDate(instant, day)).map(([stage]) => stage);
 test("previous overnight duty shows only checkout", () => assert.deepEqual(visible("2026-12-04", "20:00", "08:00"), ["check_out"]));
@@ -23,4 +23,14 @@ test("explicit timestamps are evaluated in IST", () => assert.deepEqual(visible(
 test("midnight without timezone is local and invalid time is excluded", () => {
   assert.deepEqual(visible(day, "2026-12-05T00:00:00", "25:00"), ["check_in"]);
   assert.equal(shiftCallDate("2027-01-01", -1), "2026-12-31");
+});
+
+test("closed-duty retry expires 24 hours after caregiver checkout, not check-in", () => {
+  const now = Date.parse("2026-12-08T00:56:00+05:30");
+  assert.equal(withinClosedDutyRetryWindow("2026-12-07T00:56:00+05:30", now), true);
+  assert.equal(withinClosedDutyRetryWindow("2026-12-07T00:55:59+05:30", now), false);
+  assert.equal(withinClosedDutyRetryWindow("2026-12-07T08:00:00+05:30", now), true);
+  assert.equal(withinClosedDutyRetryWindow("2026-12-08T08:00:00+05:30", now), true);
+  assert.equal(withinClosedDutyRetryWindow(null, now), false);
+  assert.equal(withinClosedDutyRetryWindow("invalid", now), false);
 });

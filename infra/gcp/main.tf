@@ -860,11 +860,12 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
     }
     direct_vpc_egress = "VPC_EGRESS_PRIVATE_RANGES_ONLY"
     environment_variables = merge(local.native_function_env, {
-      FUNCTION_DB_POOL_MAX = "1"
-      NODE_ENV             = "production"
-      ENVIRONMENT          = var.environment
-      APP_ENV              = var.environment == "dev" ? "development" : "production"
-      DATA_RETENTION_DAYS  = tostring(var.data_retention_days)
+      FUNCTION_DB_POOL_MAX  = "1"
+      NODE_ENV              = "production"
+      ENVIRONMENT           = var.environment
+      APP_ENV               = var.environment == "dev" ? "development" : "production"
+      DATA_RETENTION_DAYS   = tostring(var.data_retention_days)
+      BACKEND_SOURCE_SHA256 = data.archive_file.sarvam_webhook.output_sha256
     })
     dynamic "secret_environment_variables" {
       for_each = local.native_function_secret
@@ -929,11 +930,13 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     min_instance_count               = 0
     max_instance_request_concurrency = 1
     ingress_settings                 = "ALLOW_ALL"
+    all_traffic_on_latest_revision   = true
     environment_variables = merge(local.native_function_env, {
-      NODE_ENV     = "production"
-      ENVIRONMENT  = var.environment
-      APP_ENV      = var.environment == "dev" ? "development" : "production"
-      APP_TIMEZONE = "Asia/Kolkata"
+      NODE_ENV              = "production"
+      ENVIRONMENT           = var.environment
+      APP_ENV               = var.environment == "dev" ? "development" : "production"
+      APP_TIMEZONE          = "Asia/Kolkata"
+      BACKEND_SOURCE_SHA256 = data.archive_file.sarvam_webhook.output_sha256
       }, contains(["dev", "qa"], var.environment) ? {
       MOCK_PLATFORM_UPSTREAM_URL   = google_cloud_run_v2_service.mock_athulya[0].uri
       MOCK_PLATFORM_CLOUD_RUN_AUTH = "true"
@@ -1403,10 +1406,10 @@ resource "google_cloud_run_v2_service" "worker" {
   custom_audiences = local.worker_executes_calls ? [local.worker_task_origin] : []
   template {
     timeout                          = local.native_tasks_enabled ? "540s" : "110s"
-    max_instance_request_concurrency = var.environment == "qa" ? 4 : 1
+    max_instance_request_concurrency = local.native_tasks_enabled ? 12 : 1
     scaling {
       min_instance_count = 0
-      max_instance_count = var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5
+      max_instance_count = local.native_tasks_enabled ? 5 : var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5
     }
     service_account = google_service_account.worker.email
     containers {
