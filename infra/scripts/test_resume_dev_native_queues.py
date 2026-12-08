@@ -1,0 +1,31 @@
+import unittest
+from unittest.mock import patch
+from resume_dev_native_queues import QUEUES, token, resume, ROOT
+
+class QueueResumeTests(unittest.TestCase):
+    def test_review_token_binds_inventory_and_commit(self):
+        base={"queues":{"calls":{"tasks":["one"]}}}
+        self.assertEqual(token(base,"abc"),token(base,"abc"))
+        self.assertNotEqual(token(base,"abc"),token(base,"def"))
+        self.assertNotEqual(token(base,"abc"),token({"queues":{}},"abc"))
+    def test_only_three_ordered_resume_commands(self):
+        states={name:"PAUSED" for name in QUEUES}
+        def change(*args):
+            self.assertEqual(args[:3],("tasks","queues","resume"))
+            states[args[3]]="RUNNING"
+        with patch("resume_dev_native_queues.verify_schedulers"), patch("resume_dev_native_queues.queue_info",side_effect=lambda name:{"state":states[name]}), patch("resume_dev_native_queues.gcloud",side_effect=change) as call:
+            resume({})
+            self.assertEqual([c.args[3] for c in call.call_args_list],list(QUEUES))
+    def test_nonpaused_queue_stops_before_mutation(self):
+        with patch("resume_dev_native_queues.verify_schedulers"), patch("resume_dev_native_queues.queue_info",return_value={"state":"RUNNING"}), patch("resume_dev_native_queues.gcloud") as call:
+            with self.assertRaises(ValueError):
+                resume({})
+            call.assert_not_called()
+    def test_workflow_manual_only(self):
+        w=(ROOT/".github/workflows/resume-dev-native-queues.yml").read_text()
+        self.assertIn("workflow_dispatch:",w)
+        self.assertNotIn("  push:",w)
+        self.assertIn("environment: dev-approval",w)
+        self.assertIn("group: attendance-dev-terraform-state",w)
+        self.assertIn("verify_dev_worker_fence.sh",w)
+        self.assertNotIn("terraform apply",w)
