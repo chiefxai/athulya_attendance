@@ -1,4 +1,4 @@
-import { ResizableDetailsDialog, DetailsFooter } from "../components/ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter, DetailsSection, DetailsField, DetailsAdditional } from "../components/ResizableDetailsDialog";
 import { useToast } from "../components/ToastProvider";
 import { useEffect, useState, type FormEvent } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
@@ -150,15 +150,21 @@ export function CareManagersPage() {
     </Card>
 
     <ResizableDetailsDialog open={Boolean(profile)} onClose={() => setProfileId(null)}>
-      {profile && <><DirectoryProfileTitle bottomClose onClose={() => setProfileId(null)}>Care manager profile · {managerName(profile)}</DirectoryProfileTitle><DialogContent dividers>
-        <Grid container spacing={{xs:1,sm:2}} sx={{ pt: 1 }}>
-          <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Athulya ID">{profile.athulyaCareManagerId}</DirectoryMobileField></Grid>
-          <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Mobile number"><DirectoryPhone phone={profile.phone} /></DirectoryMobileField></Grid>
-          <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Email">{profile.email || "—"}</DirectoryMobileField></Grid>
-          <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Account status">{managerStatus(profile)}</DirectoryMobileField></Grid>
-          <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Account created">{profile.createdAt ? formatAppDate(profile.createdAt) : "—"}</DirectoryMobileField></Grid>
-          <Grid size={{ xs: 12, sm: 6 }}><DirectoryMobileField label="Last login">{profile.lastLogin ? formatAppDateTime(profile.lastLogin) : "Never"}</DirectoryMobileField></Grid>
-        </Grid>
+      {profile && <><DirectoryProfileTitle bottomClose onClose={() => setProfileId(null)}><Typography variant="caption" display="block" color="text.secondary">Care manager profile</Typography><Typography variant="h6" fontWeight={750}>{managerName(profile)}</Typography><Typography variant="body2" color="text.secondary">{managerStatus(profile)}</Typography></DirectoryProfileTitle><DialogContent dividers>
+        <Stack spacing={1.5}>
+          <DetailsSection title="Contact information">
+            <Grid container spacing={1.5}>
+              <Grid size={6}><DetailsField label="Athulya ID">{profile.athulyaCareManagerId}</DetailsField></Grid>
+              <Grid size={6}><DetailsField label="Mobile number"><DirectoryPhone phone={profile.phone}/></DetailsField></Grid>
+              <Grid size={12}><DetailsField label="Email">{profile.email || "—"}</DetailsField></Grid>
+            </Grid>
+          </DetailsSection>
+          <DetailsAdditional title="Account information"><Grid container spacing={1.5}>
+            <Grid size={6}><DetailsField label="Account status">{managerStatus(profile)}</DetailsField></Grid>
+            <Grid size={6}><DetailsField label="Account created">{profile.createdAt ? formatAppDate(profile.createdAt) : "—"}</DetailsField></Grid>
+            <Grid size={6}><DetailsField label="Last login">{profile.lastLogin ? formatAppDateTime(profile.lastLogin) : "Never"}</DetailsField></Grid>
+          </Grid></DetailsAdditional>
+        </Stack>
       </DialogContent><DetailsFooter onClose={() => setProfileId(null)} /></>}
     </ResizableDetailsDialog>
     <Dialog open={Boolean(accountTarget)} onClose={() => setAccountTarget(null)} fullWidth maxWidth="xs"><DialogTitle>Provide Care Manager account</DialogTitle><Stack component="form" onSubmit={submitAccount}><DialogContent><Stack spacing={{xs:1,sm:2}}><Typography variant="body2" color="text.secondary">Sign-in will use {accountTarget?.phone || "the registered phone number"}. The account starts inactive until you activate it. The Care Manager must change this temporary password after signing in.</Typography><TextField required type="password" label="Temporary password" helperText="At least 12 characters" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} />{error && <Alert severity="error">{error}</Alert>}</Stack></DialogContent><DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={() => setAccountTarget(null)}>Cancel</Button><Button type="submit" variant="contained" disabled={provision.isPending}>{provision.isPending ? "Providing…" : "Provide account"}</Button></DialogActions></Stack></Dialog>

@@ -1,12 +1,14 @@
-import { ResizableDetailsDialog, DetailsFooter } from "../components/ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter, DetailsSection, DetailsAdditional } from "../components/ResizableDetailsDialog";
 import { useToast } from "../components/ToastProvider";
 import { useEffect, useMemo, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, DialogContent, Divider, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
-import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
-import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, retryClosedDutyVerification, retryUnqueuedAthulyaCall, type AthulyaSchedule, type ScheduledAthulyaCallItem } from "../api/client";
+import { Alert, Box, Button, Card, DialogContent, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Tab, Tabs, TextField, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
+import { ResponsiveCallHistory } from "../components/ResponsiveCallHistory";
+import { buildCallTimeline, callOutcomeLabel, type CallRecipientFilter } from "../utils/attendanceCallTimeline";
+import { chiefVoiceDisplayText } from "../utils/attendanceStagePresentation";
+import { fetchAthulyaSchedules, fetchScheduledAthulyaCalls, fetchSessionArtifacts, retryAttendanceTasksNow, retryClosedDutyVerification, retryUnqueuedAthulyaCall, type AthulyaSchedule, type ScheduledAthulyaCallItem, type SessionArtifacts } from "../api/client";
 import { CallRecording } from "../components/CallRecording";
 import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryNameLink, DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 
@@ -346,13 +348,29 @@ export function ScheduledCallsPage() {
 
     <ResizableDetailsDialog open={Boolean(selectedRow)} onClose={() => setSelectedRowKey(null)}>
       {selectedRow && <>
-        <DirectoryProfileTitle bottomClose onClose={() => setSelectedRowKey(null)}>Scheduled Call Details<Typography variant="body2" color="text.secondary">{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk} · {selectedRow.stage}</Typography></DirectoryProfileTitle>
+        <DirectoryProfileTitle bottomClose onClose={() => setSelectedRowKey(null)}><Typography variant="caption" display="block" color="text.secondary">Scheduled call details</Typography><Typography variant="h6" fontWeight={750}>{selectedRow.schedule.patient.name || "Patient"}</Typography><Typography variant="body2" color="text.secondary">{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk} · {selectedRow.stage}</Typography></DirectoryProfileTitle>
         <Tabs value={detailsTab} onChange={(_, value) => setDetailsTab(value)} sx={{ px: 2 }}><Tab label="Overview" /><Tab label="Call History" /></Tabs>
         <DialogContent dividers>
           <Stack spacing={{xs:1,sm:2}}>
             {detailsTab === 0 && <>
-            <Box>
-              <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Athulya duty</Typography>
+            <DetailsSection title="Call status & next call">
+              {selectedRow.systemItem?.sessionStatus === "cancelled" && <Alert severity="info" sx={{ mb: 1.5 }}>{attendanceClosureReason(selectedRow.systemItem, selectedRow.schedule.status)}{selectedRow.systemItem.closure?.closedAt ? ` Closed at ${fullDateTime(selectedRow.systemItem.closure.closedAt)} IST.` : ""}</Alert>}
+              {selectedRow.timingChanged && <Alert severity="warning" sx={{mb:1.5}}>Previous task timing: {fullDateTime(selectedRow.systemItem?.scheduledAt)}. Current caregiver timing: {fullDateTime(selectedRow.scheduledAt)}. Historical confirmation does not verify the revised duty.</Alert>}
+              <Grid container spacing={{xs:1,sm:1.5}}>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call status</Typography><Box><StatusChip status={selectedRow.queueStatus} /></Box></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Next call</Typography><Typography>{selectedRow.callTime}</Typography></Grid>
+              </Grid>
+              <DetailsAdditional><Grid container spacing={{xs:1,sm:1.5}}>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Queue job ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.queueJobId || "No active queue job"}</Typography></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Internal session ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.sessionId || "No internal session found"}</Typography></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Task status</Typography><Typography>{selectedRow.systemItem?.sessionStatus === "cancelled" && !["confirmed", "completed"].includes(selectedRow.systemItem.taskStatus) ? selectedRow.queueStatus : selectedRow.systemItem?.taskStatus || "No task created"}</Typography></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Delivery status</Typography><Typography>{selectedRow.systemItem?.deliveryStatus || "—"}</Typography></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call attempts</Typography><Typography>{selectedRow.systemItem?.attemptCount ?? 0}</Typography></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Latest attempt</Typography><Typography>{selectedRow.systemItem?.latestAttemptNumber ? `#${selectedRow.systemItem.latestAttemptNumber} · ${selectedRow.systemItem.latestAttemptStatus || "status unavailable"}` : "No attempts yet"}</Typography></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Current call state</Typography><Typography>{selectedRow.systemItem?.activeCallStatus || "No active call"}</Typography></Grid>
+              </Grid></DetailsAdditional>
+            </DetailsSection>
+            <DetailsSection title="Duty information">
               <Grid container spacing={{xs:1,sm:1.5}}>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Schedule ID</Typography><Typography>{selectedRow.schedule.athulyaScheduleId || selectedRow.schedule.athulyaSchedulePk}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call stage</Typography><Typography>{selectedRow.stage}</Typography></Grid>
@@ -361,70 +379,14 @@ export function ScheduledCallsPage() {
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Service</Typography><Typography>{selectedRow.schedule.service || "—"}</Typography></Grid>
                 <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Duty date and time</Typography><Typography>{dateLabel(selectedRow.dutyDate)} · {selectedRow.dutyTime} IST</Typography></Grid>
               </Grid>
-            </Box>
-            <Divider />
-            <Box>
-              <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Scheduling information</Typography>
-              {selectedRow.systemItem?.sessionStatus === "cancelled" && <Alert severity="info" sx={{ mb: 1.5 }}>{attendanceClosureReason(selectedRow.systemItem, selectedRow.schedule.status)}{selectedRow.systemItem.closure?.closedAt ? ` Closed at ${fullDateTime(selectedRow.systemItem.closure.closedAt)} IST.` : ""}</Alert>}
-              {selectedRow.timingChanged && <Alert severity="warning" sx={{mb:1.5}}>Previous task timing: {fullDateTime(selectedRow.systemItem?.scheduledAt)}. Current caregiver timing: {fullDateTime(selectedRow.scheduledAt)}. Historical confirmation does not verify the revised duty.</Alert>}
-              <Grid container spacing={{xs:1,sm:1.5}}>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call status</Typography><Box><StatusChip status={selectedRow.queueStatus} /></Box></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Next call</Typography><Typography>{selectedRow.callTime}</Typography></Grid>
-              </Grid>
-              <Accordion disableGutters sx={{ mt: 2, boxShadow: "none", border: "1px solid", borderColor: "divider" }}><AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>Technical information</AccordionSummary><AccordionDetails><Grid container spacing={{xs:1,sm:1.5}}>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Queue job ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.queueJobId || "No active queue job"}</Typography></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Internal session ID</Typography><Typography sx={{ overflowWrap: "anywhere" }}>{selectedRow.systemItem?.sessionId || "No internal session found"}</Typography></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Task status</Typography><Typography>{selectedRow.systemItem?.sessionStatus === "cancelled" && !["confirmed", "completed"].includes(selectedRow.systemItem.taskStatus) ? selectedRow.queueStatus : selectedRow.systemItem?.taskStatus || "No task created"}</Typography></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Delivery status</Typography><Typography>{selectedRow.systemItem?.deliveryStatus || "—"}</Typography></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Call attempts</Typography><Typography>{selectedRow.systemItem?.attemptCount ?? 0}</Typography></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Latest attempt</Typography><Typography>{selectedRow.systemItem?.latestAttemptNumber ? `#${selectedRow.systemItem.latestAttemptNumber} · ${selectedRow.systemItem.latestAttemptStatus || "status unavailable"}` : "No attempts yet"}</Typography></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><Typography variant="caption" color="text.secondary">Current call state</Typography><Typography>{selectedRow.systemItem?.activeCallStatus || "No active call"}</Typography></Grid>
-              </Grid></AccordionDetails></Accordion>
-            </Box>
+            </DetailsSection>
             </>}
             {detailsTab === 1 && <Box>
               <Typography variant="subtitle2" fontWeight={750} sx={{ mb: 1 }}>Call recording and transcript · {selectedRow.stage}</Typography>
               {!selectedSessionId && <Alert severity="info">No system session exists for this caregiver and call stage yet.</Alert>}
               {selectedSessionId && artifactsQuery.isLoading && <LinearProgress />}
               {selectedSessionId && artifactsQuery.isError && <Alert severity="error">Could not load the call recording and transcript.</Alert>}
-              {selectedSessionId && artifactsQuery.isSuccess && (() => {
-                const attempts = artifactsQuery.data.callAttempts.filter((attempt) => attempt.stage === selectedRow.stageKey);
-                if (!attempts.length) return <Alert severity="info">No call attempts have been recorded for this stage yet. This section refreshes automatically.</Alert>;
-                return <Stack spacing={{xs:1,sm:1.5}}>
-                  {attempts.map((attempt) => {
-                    const transcript = artifactsQuery.data.transcripts.find((item) => item.callAttemptId === attempt.id);
-                    const transcriptSummary = typeof attempt.outcome?.transcript_summary === "string"
-                      ? attempt.outcome.transcript_summary
-                      : typeof attempt.outcome?.transcriptSummary === "string"
-                        ? attempt.outcome.transcriptSummary
-                        : null;
-                    return <Card key={attempt.id} variant="outlined" sx={{ p: 1.75, boxShadow: "none" }}>
-                      <Stack spacing={{xs:1,sm:1.25}}>
-                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                          <Typography variant="body2" fontWeight={700}>Attempt {attempt.attemptNumber}</Typography>
-                          <StatusChip status={attempt.status} />
-                          {attempt.durationSeconds != null && <Typography variant="caption" color="text.secondary">{attempt.durationSeconds}s</Typography>}
-                          {attempt.answeredAt && <Typography variant="caption" color="text.secondary">Answered {fullDateTime(attempt.answeredAt)}</Typography>}
-                        </Stack>
-                        {attempt.manualVerification && <Alert severity="info">Manual verification · {fullDateTime(attempt.manualVerification.scheduledAt)}. Result held for review; no automatic attendance submission.{typeof attempt.outcome?.reviewReason==="string"?" "+attempt.outcome.reviewReason.replaceAll("_"," "):""}</Alert>}
-                        {attempt.recordingAvailable
-                          ? <CallRecording sessionId={selectedSessionId} attemptId={attempt.id} />
-                          : <Typography variant="body2" color="text.secondary">Recording is not available for this attempt yet.</Typography>}
-                        {transcriptSummary && <Box>
-                          <Typography variant="caption" fontWeight={700} color="text.secondary">CALL SUMMARY</Typography>
-                          <Typography variant="body2" sx={{ mt: .5, overflowWrap: "anywhere" }}>{transcriptSummary}</Typography>
-                        </Box>}
-                        <Box>
-                          <Typography variant="caption" fontWeight={700} color="text.secondary">TRANSCRIPT</Typography>
-                          {transcript?.text
-                            ? <Typography variant="body2" sx={{ mt: .5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{transcript.text}</Typography>
-                            : <Typography variant="body2" color="text.secondary" sx={{ mt: .5 }}>Transcript is not available yet.</Typography>}
-                        </Box>
-                      </Stack>
-                    </Card>;
-                  })}
-                </Stack>;
-              })()}
+              {selectedSessionId && artifactsQuery.isSuccess && <ScheduledCallHistory key={selectedSessionId + ":" + selectedRow.stageKey} sessionId={selectedSessionId} artifacts={artifactsQuery.data} stage={selectedRow.stageKey}/>} 
             </Box>}
 
           </Stack>
@@ -433,4 +395,32 @@ export function ScheduledCallsPage() {
       </>}
     </ResizableDetailsDialog>
   </Stack>;
+}
+
+function ScheduledCallHistory({sessionId,artifacts,stage}:{sessionId:string;artifacts:SessionArtifacts;stage:"check_in"|"check_out"}) {
+  const [filter,setFilter]=useState<CallRecipientFilter>("all");
+  const [selectedId,setSelectedId]=useState("");
+  const [transcriptOpen,setTranscriptOpen]=useState(false);
+  const timeline=buildCallTimeline(artifacts.callAttempts,stage,filter);
+  const attempt=(timeline.find(item=>item.attempt.id===selectedId)||timeline.at(-1))?.attempt;
+  const transcript=artifacts.transcripts.find(item=>item.callAttemptId===attempt?.id);
+  const summary=[attempt?.outcome?.transcript_summary,attempt?.outcome?.transcriptSummary,attempt?.outcome?.summary].find((value):value is string=>typeof value==="string"&&Boolean(value.trim()));
+  return <ResponsiveCallHistory key={filter} timeline={timeline} selectedId={attempt?.id} onSelect={id=>{setSelectedId(id);setTranscriptOpen(false);}}
+    filterControl={<TextField select size="small" fullWidth label="Call recipient" value={filter} onChange={event=>{setFilter(event.target.value as CallRecipientFilter);setSelectedId("");setTranscriptOpen(false);}}>
+      <MenuItem value="all">All recipients</MenuItem><MenuItem value="employee">Caregiver</MenuItem><MenuItem value="care_manager">Care Manager</MenuItem><MenuItem value="patient">Patient</MenuItem>
+    </TextField>}
+    evidence={attempt?<Stack spacing={1.5} key={attempt.id}>
+      <Stack direction="row" alignItems="center" justifyContent="space-between"><StatusChip status={attempt.status}/><Typography variant="caption">{attempt.durationSeconds==null?"Duration unavailable":attempt.durationSeconds+"s"}</Typography></Stack>
+      <DetailsSection title="Call outcome">
+        <Typography variant="body2">{callOutcomeLabel(attempt)||"Outcome unavailable"}</Typography>
+        {attempt.answeredAt&&<Typography variant="caption">Answered {fullDateTime(attempt.answeredAt)}</Typography>}
+        {attempt.manualVerification&&<Alert severity="info">Manual verification · {fullDateTime(attempt.manualVerification.scheduledAt)}. Result held for review; no automatic submission.{typeof attempt.outcome?.reviewReason==="string"?" "+chiefVoiceDisplayText(attempt.outcome.reviewReason):""}</Alert>}
+        {attempt.failure&&<Alert severity={attempt.failure.retryable?"warning":"error"}>{chiefVoiceDisplayText(attempt.failure.code)} · {attempt.failure.retryable?"Retryable":"Not retryable"}</Alert>}
+        <Typography variant="body2" sx={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{summary||"No call summary available."}</Typography>
+      </DetailsSection>
+      <DetailsSection title="Recording">{attempt.recordingAvailable?<CallRecording sessionId={sessionId} attemptId={attempt.id}/>:<Typography variant="body2" color="text.secondary">Recording is not available for this attempt yet.</Typography>}</DetailsSection>
+      <Button variant="outlined" color="inherit" onClick={()=>setTranscriptOpen(value=>!value)} aria-expanded={transcriptOpen}>Transcript{transcript?.language?" · "+transcript.language.toUpperCase():""}</Button>
+      {transcriptOpen&&<Typography variant="body2" sx={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{transcript?.text||"Transcript is not available yet."}</Typography>}
+    </Stack>:null}
+  />;
 }

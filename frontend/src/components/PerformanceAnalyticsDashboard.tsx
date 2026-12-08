@@ -47,7 +47,7 @@ export function PerformanceAnalyticsDashboard({date,isToday,model,ready,onOpenDu
    </SectionCard></DashboardWidget>}
   </DashboardWidgetGrid>
   <ResizableDetailsDialog open={Boolean(groupView)} onClose={()=>setGroupView(null)}>
-   <DialogTitle>{groupView==="branch"?"Branch attendance":"Care manager performance"}<Typography variant="caption" display="block">{date} · IST</Typography></DialogTitle>
+   <DialogTitle><Typography variant="caption" display="block" color="text.secondary">Performance analytics</Typography><Typography variant="h6" fontWeight={750}>{groupView==="branch"?"Branch attendance":"Care manager performance"}</Typography><Typography variant="caption" display="block" color="text.secondary">{date} · IST</Typography></DialogTitle>
    <DialogContent dividers><GroupTable groups={all.slice(safePage*limit,(safePage+1)*limit)} onOpen={openDuty}/><TablePagination component="div" count={all.length} page={safePage} onPageChange={(_,v)=>setPage(v)} rowsPerPage={limit} onRowsPerPageChange={event=>{setLimit(Number(event.target.value));setPage(0);}} rowsPerPageOptions={[10,25,50]}/></DialogContent><DetailsFooter onClose={()=>setGroupView(null)} />
   </ResizableDetailsDialog>
  </Stack>;

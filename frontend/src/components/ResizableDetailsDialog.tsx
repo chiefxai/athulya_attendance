@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { Box, Button, Dialog, DialogActions, type DialogProps } from "@mui/material";
+import { Box, Button, Dialog, DialogActions, Stack, Typography, type DialogProps } from "@mui/material";
 import { directoryProfileDialogSx, directoryProfilePaperSx } from "./OperationsUI";
 
 const MIN = 45, DEFAULT = 70, MAX = 95;
@@ -62,6 +62,10 @@ export function ResizableDetailsDialog({ children, ...props }: Props) {
       width: { xs: "100%", md: width + "vw" },
       maxWidth: { xs: 1200, md: "none" },
       position: "relative", display: "flex", flexDirection: "column",
+      bgcolor:"background.paper",
+      "& > .MuiDialogTitle-root": { px:{xs:1.5,md:2.5}, py:1.5, fontSize:"1.125rem", fontWeight:750, flexShrink:0, overflowWrap:"anywhere" },
+      "& > .MuiDialogContent-root": { px:{xs:1.5,md:2.5}, py:1.5, bgcolor:"background.paper", minHeight:0, overflowY:"auto", flex:"1 1 auto" },
+      "& > .MuiTabs-root": { flexShrink:0, minHeight:44, "& .MuiTab-root":{minHeight:44,textTransform:"none",fontSize:"0.8125rem",fontWeight:650} },
     } }}>
     <Box role="separator" aria-label="Resize details panel" aria-orientation="vertical"
       aria-valuemin={MIN} aria-valuemax={MAX} aria-valuenow={Math.round(width)}
@@ -94,4 +98,23 @@ export function DetailsFooter({onClose,disabled=false,mobileOnly=false,closeLabe
     {children && <Box sx={{display:"flex",alignItems:"center",flexWrap:"wrap",gap:1,flex:"1 1 auto",minWidth:0}}>{children}</Box>}
     <Button variant="outlined" color="inherit" size="small" onClick={onClose} disabled={disabled} sx={{width:"auto",minWidth:76,minHeight:{xs:44,md:32},px:1.5,flexShrink:0}}>{closeLabel}</Button>
   </DialogActions>;
+}
+
+/** Flat, readable sections inside a detail panel; no nested card chrome. */
+export function DetailsSection({title,subtitle,children}:{title:string;subtitle?:string;children:ReactNode}) {
+  return <Box component="section" sx={{minWidth:0,pb:1.5,borderBottom:"1px solid",borderColor:"divider"}}>
+    <Stack spacing={1.25}>
+      <Box><Typography variant="subtitle2" component="h3" fontWeight={750}>{title}</Typography>{subtitle&&<Typography variant="caption" color="text.secondary">{subtitle}</Typography>}</Box>
+      {children}
+    </Stack>
+  </Box>;
+}
+export function DetailsField({label,children}:{label:string;children:ReactNode}) {
+  return <Stack spacing={0.25} sx={{minWidth:0}}><Typography variant="caption" color="text.secondary">{label}</Typography><Box sx={{fontSize:"0.875rem",fontWeight:550,overflowWrap:"anywhere"}}>{children ?? "—"}</Box></Stack>;
+}
+export function DetailsAdditional({title="Additional information",children}:{title?:string;children:ReactNode}) {
+  return <Box component="details" sx={{borderBottom:"1px solid",borderColor:"divider",pb:1}}>
+    <Box component="summary" sx={{cursor:"pointer",py:1.25,fontSize:"0.875rem",fontWeight:650,color:"text.secondary","&:focus-visible":{outline:"2px solid",outlineColor:"primary.main"}}}>{title}</Box>
+    <Box sx={{pt:0.5,pb:1}}>{children}</Box>
+  </Box>;
 }
