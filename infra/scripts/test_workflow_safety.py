@@ -256,7 +256,8 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("gcloud api-gateway gateways describe", script)
         self.assertIn(".gatewayConfig.backendConfig.googleServiceAccount", script)
         self.assertIn(".gatewayServiceAccount", script)
-        self.assertIn('"$account" == "$principal"', script)
+        self.assertIn('"$principal"|"projects/-/serviceAccounts/$principal"', script)
+        self.assertIn('"$observed_id" == "$expected_id"', script)
         self.assertIn("Worker fence failed during:", script)
         self.assertIn("gcloud policy-intelligence troubleshoot-policy iam", script)
         self.assertIn('.allowPolicyExplanation.allowAccessState=="ALLOW_ACCESS_STATE_NOT_GRANTED"', script)
@@ -267,6 +268,32 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn('test "$failed" = 0', script)
         self.assertNotIn("gcloud services enable", script)
         self.assertIn("Verify effective GCP worker isolation before activation plan is accepted", workflow)
+
+    def test_native_fence_gateway_account_matching(self):
+        import subprocess
+        script = (ROOT / "infra/scripts/verify_dev_worker_fence.sh").read_text()
+        # Execute the actual account-matching loop, without cloud access.
+        loop = script[script.index('while IFS= read -r account; do'):script.index('echo "Active API config backend service account verified."')]
+        prelude = '''set -eu
+project=chief-voice-515315
+principal=attendance-dev-api-gateway@$project.iam.gserviceaccount.com
+accounts="$1"
+fail() { exit 1; }
+gcloud() { printf '123456789012345678901\\n'; }
+'''
+        principal = "attendance-dev-api-gateway@chief-voice-515315.iam.gserviceaccount.com"
+        for value in (principal, "projects/-/serviceAccounts/" + principal,
+                      "projects/chief-voice-515315/serviceAccounts/" + principal,
+                      "projects/10968317962/accounts/123456789012345678901",
+                      "projects/-/serviceAccounts/123456789012345678901"):
+            with self.subTest(value=value):
+                self.assertEqual(subprocess.run(["bash", "-c", prelude + loop, "test", value], capture_output=True).returncode, 0)
+        for value in ("projects/wrong-project/serviceAccounts/" + principal,
+                      "projects/-/serviceAccounts/" + principal.replace("dev", "qa"),
+                      "projects/-/serviceAccounts/999", principal + ".invalid",
+                      principal + "\\nprojects/-/serviceAccounts/999"):
+            with self.subTest(value=value):
+                self.assertNotEqual(subprocess.run(["bash", "-c", prelude + loop, "test", value], capture_output=True).returncode, 0)
 
     def test_dev_native_workflow_requires_review_and_starts_plan_only(self):
         import json
