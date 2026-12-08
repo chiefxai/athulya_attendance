@@ -32,15 +32,16 @@ function stableJson(value) {
 }
 
 // A completed parent record is not proof of an individual overnight checkout.
-// Only an existing confirmed check-in with matching caregiver identity and
-// unambiguous overnight timings may authorize this narrowly scoped recovery.
+// Match the existing caregiver duty and unambiguous overnight timings, not
+// the outcome (or reported arrival time) of the independent check-in stage.
+// Recovery separately requires a started duty, future untouched checkout,
+// no ambiguous dispatch history, and no explicit cancellation.
 function overnightCheckoutMatches(session, item, caregiver) {
-  if (!caregiver || session.check_in_status !== "confirmed" ||
+  if (!caregiver ||
       !["completed","complete"].includes(String(item.source?.schedule_status || "").trim().toLowerCase()) ||
       ["cancelled","canceled"].includes(String(caregiver.status || "").trim().toLowerCase())) return false;
   const timing = resolveCaregiverTiming(item, caregiver);
   const start = Date.parse(timing.scheduledStartAt), end = Date.parse(timing.scheduledEndAt);
-  const actual = Date.parse(json(session.active_context)?.checkIn?.reportedAt);
   const employee = json(session.employee) || {}, patient = json(session.patient) || {};
   const phone = normalizeIndianMobile(caregiver.phone);
   // Patient-level times are safe only when the resolver identifies one
@@ -52,7 +53,6 @@ function overnightCheckoutMatches(session, item, caregiver) {
   return eligibleTiming && Number.isFinite(start) && Number.isFinite(end) &&
     end > start && localDateInTimeZone(new Date(start)) !== localDateInTimeZone(new Date(end)) &&
     sameTimestamp(session.scheduled_start_at, timing.scheduledStartAt) &&
-    Number.isFinite(actual) && actual >= start - 2 * 60 * 60_000 && actual < end &&
     String(employee.id || "") === String(caregiver.id) && Boolean(phone) &&
     phone === normalizeIndianMobile(employee.phoneNumber) &&
     String(patient.id || "") !== "" && String(patient.id) === String(item.source?.patient_id || "").trim();
@@ -1191,10 +1191,10 @@ class PostgresRepository {
           await client.query("COMMIT");
           return { session, skippedReason: null };
         }
-        // Only move an untouched future checkout after a confirmed check-in.
+        // Move an untouched future checkout independently of check-in outcome.
         // Lock the queue job before changing the timestamp; an already claimed
         // or dispatched call must remain a manual review case.
-        const eligible = row.check_in_status === "confirmed" && row.check_out_status === "scheduled" && assignment.scheduledEndAt != null;
+        const eligible = row.check_out_status === "scheduled" && assignment.scheduledEndAt != null;
         if (eligible) {
           const future = await client.query("SELECT $1::timestamptz>NOW()+INTERVAL '60 seconds' AND $2::timestamptz>NOW()+INTERVAL '60 seconds' AS safe", [row.scheduled_end_at, assignment.scheduledEndAt]);
           const attempts = await client.query("SELECT 1 FROM attendance_call_attempts WHERE session_id=$1 AND stage='check_out' LIMIT 1", [row.id]);
@@ -1224,6 +1224,13 @@ class PostgresRepository {
             const session = await this.getAttendanceSession(row.id, client);
             await client.query("COMMIT");
             return {session,skippedReason:null};
+          }
+          // Do not fall through to creating a new session when an existing
+          // checkout is claimed, attempted, or otherwise unsafe to move.
+          // A check-in that is not confirmed must not weaken this safeguard.
+          if (attempts.rowCount || jobs.rows.some(j => j.status === "running" || j.dispatch_state != null || Number(j.attempts) > 0)) {
+            await client.query("COMMIT");
+            return {session:null,skippedReason:"schedule_changed_after_call_attempt"};
           }
         }
       }

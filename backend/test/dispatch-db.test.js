@@ -385,9 +385,18 @@ test("native source cancellation invalidates both queued and capacity-parked job
  }
 });
 
-test("single-caregiver patient-inherited 24-hour duty recovers once after premature completion", {skip:!url}, async(t)=>{
+for (const checkInStatus of ["confirmed","review"]) test("single-caregiver overnight checkout recovers once after premature completion: "+checkInStatus, {skip:!url}, async(t)=>{
   assert.equal(new URL(url).pathname,"/attendance_dispatch_test");
   const pool=new Pool({connectionString:url,max:4});t.after(()=>pool.end());
+  // Exercise the original legacy case and the Dev native path without any
+  // external Cloud Tasks calls. Only the disposable test database is touched.
+  const native=checkInStatus==="review";
+  if(native){
+    const previous=process.env.NATIVE_TASKS_ENABLED;
+    process.env.NATIVE_TASKS_ENABLED="true";
+    t.after(()=>{if(previous===undefined)delete process.env.NATIVE_TASKS_ENABLED;else process.env.NATIVE_TASKS_ENABLED=previous;});
+    t.mock.method(require("../src/infrastructure/queue/native-task-publisher"),"createNativeTaskPublisher",()=>({flush:async()=>({})}));
+  }
   const repository=new PostgresRepository(pool),queue=new PostgresJobQueue(pool);
   const {sourceRecords,resolveCaregiverTiming,localDateInTimeZone}=require("../src/infrastructure/integrations/athulya-platform");
   const org="overnight-recovery-"+randomUUID(),scheduleId=randomUUID(),schedulePk=randomUUID();
@@ -406,18 +415,37 @@ test("single-caregiver patient-inherited 24-hour duty recovers once after premat
     patient:{id:"p1",name:"Synthetic patient"},fromNumber:"+918000000001",language:"en",
     scheduledStartAt:timing.scheduledStartAt,scheduledEndAt:timing.scheduledEndAt,
     metadata:{athulyaScheduleDate:date},sourceStatus:"pending"});
-  await repository.setStageStatus(session.id,"check_in","confirmed",{reportedAt:timing.scheduledStartAt});
+  const checkInContext=checkInStatus==="confirmed"?{reportedAt:timing.scheduledStartAt}:{reason:"sarvam_result_stage_mismatch"};
+  await repository.setStageStatus(session.id,"check_in",checkInStatus,checkInContext);
   const old=await queue.enqueue("place_call",{sessionId:session.id,taskId:session.checkOutTask.id,stage:"check_out",attemptNumber:1,callTargetRole:"employee"},
     {idempotencyKey:`call:${session.id}:check_out:employee:1`,runAt:end});
-  await repository.cancelActiveAthulyaAttendanceSessions({organizationId:org,scheduleId,schedulePk,scheduleDate:date,sourceStatus:"completed"});
-  assert.equal((await repository.getAttendanceSession(session.id)).sessionStatus,"cancelled");
+  // Same caregiver, same recurring source ID, different duty date, exactly
+  // the same boundary instant as the previous duty's checkout.
+  const nextDate=localDateInTimeZone(end),nextEnd=new Date(end.getTime()+12*3600000);
+  const [nextItem]=sourceRecords([{...raw,schedule_date:nextDate,start_time:end.toISOString(),end_time:nextEnd.toISOString()}]);
+  await repository.upsertAthulyaSchedules(org,[nextItem]);
+  const nextTiming=resolveCaregiverTiming(nextItem,nextItem.caregivers[0]);
+  assert.equal(nextTiming.scheduledStartAt,timing.scheduledEndAt);
+  const {session:next}=await repository.createAthulyaAttendanceSession({
+    organizationId:org,scheduleId,schedulePk,caregiverId:"c1",staff:{id:"c1",name:"Synthetic",phoneNumber:"+916000000001"},
+    patient:{id:"p1",name:"Synthetic patient"},fromNumber:"+918000000001",language:"en",
+    scheduledStartAt:nextTiming.scheduledStartAt,scheduledEndAt:nextTiming.scheduledEndAt,
+    metadata:{athulyaScheduleDate:nextDate},sourceStatus:"pending"});
+  assert.notEqual(next.id,session.id);
+  const nextJob=await queue.enqueue("place_call",{sessionId:next.id,taskId:next.checkInTask.id,stage:"check_in",attemptNumber:1,callTargetRole:"employee"},
+    {idempotencyKey:`call:${next.id}:check_in:employee:1`,runAt:end});
+  if(!native){
+    await repository.cancelActiveAthulyaAttendanceSessions({organizationId:org,scheduleId,schedulePk,scheduleDate:date,sourceStatus:"completed"});
+    assert.equal((await repository.getAttendanceSession(session.id)).sessionStatus,"cancelled");
+  }
   const [completed]=sourceRecords([{...raw,schedule_status:"Completed",caregiver_schedules:[{...caregiver,status:"Completed"}]}]);
   await repository.upsertAthulyaSchedules(org,[completed]);
   await repository.upsertAthulyaSchedules(org,[completed]);
   const current=await repository.getAttendanceSession(session.id);
   assert.equal(current.sessionStatus,"active");
-  assert.equal(current.checkInStatus,"confirmed");
-  assert.equal(current.activeContext.checkIn.reportedAt,timing.scheduledStartAt);
+  assert.equal(current.checkInStatus,checkInStatus);
+  assert.equal(current.activeContext.checkIn.reportedAt,checkInContext.reportedAt);
+  if(native) assert.equal(current.activeContext.checkIn.reason,"sarvam_result_stage_mismatch");
   assert.equal(current.checkOutStatus,"scheduled");
   assert.equal(current.checkOutTask.dispatchGeneration,1);
   const jobs=(await pool.query("SELECT * FROM attendance_jobs WHERE payload->>'sessionId'=$1 AND job_type='place_call'",[session.id])).rows;
@@ -427,9 +455,20 @@ test("single-caregiver patient-inherited 24-hour duty recovers once after premat
   assert.equal(queued.length,1);
   assert.equal(queued[0].payload.stageGeneration,1);
   assert.equal(new Date(queued[0].run_at).toISOString(),timing.scheduledEndAt);
-  const outbox=(await pool.query("SELECT action,run_at FROM attendance_schedule_outbox WHERE job_id=$1",[queued[0].id])).rows[0];
-  assert.equal(outbox.action,"upsert");
-  assert.equal(new Date(outbox.run_at).toISOString(),timing.scheduledEndAt);
+  if(native){
+    const outbox=(await pool.query("SELECT state,run_at FROM attendance_native_task_outbox WHERE job_id=$1",[queued[0].id])).rows[0];
+    assert.equal(outbox.state,"pending");
+    assert.equal(new Date(outbox.run_at).toISOString(),timing.scheduledEndAt);
+    assert.equal((await pool.query("SELECT 1 FROM attendance_native_task_outbox WHERE job_id=$1",[old.id])).rowCount,0);
+    assert.equal((await pool.query("SELECT 1 FROM attendance_native_task_outbox WHERE job_id=$1",[nextJob.id])).rowCount,1);
+  }else{
+    const outbox=(await pool.query("SELECT action,run_at FROM attendance_schedule_outbox WHERE job_id=$1",[queued[0].id])).rows[0];
+    assert.equal(outbox.action,"upsert");
+    assert.equal(new Date(outbox.run_at).toISOString(),timing.scheduledEndAt);
+  }
+  assert.equal((await pool.query("SELECT status FROM attendance_jobs WHERE id=$1",[nextJob.id])).rows[0].status,"queued");
+  const nextRow=(await pool.query("SELECT * FROM attendance_sessions WHERE id=$1",[next.id])).rows[0];
+  assert.equal(await repository.athulyaSessionTimingCurrent(nextRow,pool,"check_in"),true);
   const row=(await pool.query("SELECT * FROM attendance_sessions WHERE id=$1",[session.id])).rows[0];
   assert.equal(await repository.athulyaSessionTimingCurrent(row,pool,"check_in"),false);
   assert.equal(await repository.athulyaSessionTimingCurrent(row,pool,"check_out"),true);
@@ -439,6 +478,7 @@ test("single-caregiver patient-inherited 24-hour duty recovers once after premat
   assert.equal((await pool.query("SELECT dispatch_state FROM attendance_jobs WHERE id=$1",[queued[0].id])).rows[0].dispatch_state,"cancelled");
   await repository.upsertAthulyaSchedules(org,[completed]);
   assert.equal((await repository.getAttendanceSession(session.id)).sessionStatus,"cancelled");
+  assert.equal((await pool.query("SELECT status FROM attendance_jobs WHERE id=$1",[nextJob.id])).rows[0].status,"queued");
 });
 
 

@@ -205,3 +205,34 @@ test("caregiver-specific overnight duty remains in next-day ingestion even if pa
  assert.equal(rows[0].scheduleDate,"2026-12-07");
  assert.equal(resolveCaregiverTiming(rows[0],rows[0].caregivers[0]).scheduledEndAt,"2026-12-08T02:30:00.000Z");
 });
+
+
+test("overnight checkout source authorization is independent of check-in outcome", () => {
+  const { overnightCheckoutMatches, authorizedOvernightCheckout } = require("../src/infrastructure/database/postgres-repository");
+  const [item] = sourceRecords([{
+    schedule_id:"synthetic-overnight",schedule_pk:"synthetic-pk",schedule_date:"2026-12-08",
+    start_time:"20:00:00",end_time:"08:00:00",schedule_status:"Completed",patient_id:"p1",
+    caregiver_schedules:[{caregiver_schedule_id:"shift1",caregiver_id:"c1",caregiver_phone:"+916000000001",
+      status:"Completed",sc_start_time:"20:00:00",sc_end_time:"08:00:00"}],
+  }]);
+  const caregiver=item.caregivers[0],timing=resolveCaregiverTiming(item,caregiver);
+  assert.equal(timing.source,"caregiver_schedule");
+  const session={scheduled_start_at:timing.scheduledStartAt,scheduled_end_at:timing.scheduledEndAt,
+    employee:{id:"c1",phoneNumber:"+916000000001"},patient:{id:"p1"},active_context:{
+      overnightCheckoutRecovery:{source:"premature_completion",caregiverScheduleId:"shift1",
+        startAt:timing.scheduledStartAt,endAt:timing.scheduledEndAt}
+    }};
+  for (const status of ["scheduled","review","missed","not_answered","unresolved","confirmed"]) {
+    const row={...session,check_in_status:status};
+    assert.equal(overnightCheckoutMatches(row,item,caregiver),true,status);
+    assert.equal(authorizedOvernightCheckout(row,item,caregiver),true,status);
+  }
+  assert.equal(overnightCheckoutMatches(session,item,{...caregiver,status:"Cancelled"}),false);
+  assert.equal(overnightCheckoutMatches(session,{...item,source:{...item.source,schedule_status:"Cancelled"}},caregiver),false);
+  assert.equal(overnightCheckoutMatches({...session,employee:{...session.employee,id:"other"}},item,caregiver),false);
+  assert.equal(overnightCheckoutMatches({...session,employee:{...session.employee,phoneNumber:"+916000000002"}},item,caregiver),false);
+  assert.equal(overnightCheckoutMatches({...session,patient:{id:"other"}},item,caregiver),false);
+  assert.equal(overnightCheckoutMatches({...session,scheduled_start_at:"2026-12-08T12:00:00.000Z"},item,caregiver),false);
+  assert.equal(authorizedOvernightCheckout({...session,active_context:{}},item,caregiver),false);
+  assert.equal(authorizedOvernightCheckout({...session,scheduled_end_at:"2026-12-09T03:00:00.000Z"},item,caregiver),false);
+});
