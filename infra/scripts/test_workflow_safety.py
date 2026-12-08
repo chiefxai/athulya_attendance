@@ -33,7 +33,9 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertNotIn("push:", triggers)
         backend = (ROOT / ".github/workflows/deploy-dev-backend.yml").read_text()
         self.assertNotIn('"infra/gcp/**"', backend)
-        self.assertNotIn('"infra/scripts/**"', backend)
+        self.assertIn('"infra/scripts/verify_dev_gcp_environment.py"', backend)
+        self.assertNotIn('"infra/aws/**"', backend)
+        self.assertNotIn("aws-actions/configure-aws-credentials", backend)
 
     def test_production_plan_approval_and_apply_are_separate_and_exact(self):
         workflow = (ROOT / ".github/workflows/production-cloud-release.yml").read_text()
@@ -390,10 +392,15 @@ gcloud() { printf '123456789012345678901\\n'; }
         for name in ("deploy-dev-backend.yml", "deploy-dev-infra.yml", "deploy-dev-cloud.yml"):
             with self.subTest(workflow=name):
                 workflow = (ROOT / ".github/workflows" / name).read_text()
-                normalization = next(line for line in workflow.splitlines()
-                                     if "jq --arg environment" in line and ".object_storage_mode" in line)
+                if name == "deploy-dev-backend.yml":
+                    normalization = next(line for line in workflow.splitlines() if ".sarvam_max_active_calls=4" in line)
+                    verification = "python infra/scripts/verify_dev_gcp_environment.py"
+                else:
+                    normalization = next(line for line in workflow.splitlines()
+                                         if "jq --arg environment" in line and ".object_storage_mode" in line)
+                    verification = "verify_dev_env.sh"
                 self.assertIn(".sarvam_max_active_calls=4", normalization)
-                self.assertLess(workflow.index(normalization), workflow.index("verify_dev_env.sh"))
+                self.assertLess(workflow.index(normalization), workflow.index(verification))
         terraform = (ROOT / "infra/gcp/main.tf").read_text()
         self.assertEqual(terraform.count("value = tostring(var.sarvam_max_active_calls)"), 2)
 
@@ -412,7 +419,7 @@ gcloud() { printf '123456789012345678901\\n'; }
 
     def test_targeted_dev_backend_migrates_addresses_without_frontend_changes(self):
         backend = (ROOT / ".github/workflows/deploy-dev-backend.yml").read_text()
-        self.assertLess(backend.index("verify_dev_env.sh"), backend.index("migrate_frontend_state_addresses.sh"))
+        self.assertLess(backend.index("verify_dev_gcp_environment.py"), backend.index("migrate_frontend_state_addresses.sh"))
         self.assertLess(backend.index("migrate_frontend_state_addresses.sh"), backend.index("Plan and apply only backend services"))
         self.assertIn("Backend releases must never update, create or delete a legacy frontend", backend)
         script = (ROOT / "infra/scripts/migrate_frontend_state_addresses.sh").read_text()
