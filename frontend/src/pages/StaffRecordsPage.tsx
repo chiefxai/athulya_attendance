@@ -1,4 +1,4 @@
-import { ResizableDetailsDialog, DetailsFooter } from "../components/ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter, DetailsSection, DetailsField, DetailsAdditional } from "../components/ResizableDetailsDialog";
 import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
@@ -117,21 +117,27 @@ export function StaffRecordsPage(_props: { canEdit?: boolean } = {}) {
       </Table></OperationsTable>}
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Caregivers per page"} sx={operationsListPaginationSx} />
     </Card>
-    <ResizableDetailsDialog open={Boolean(selected)} onClose={() => setSelected(null)}>{selected && <><DirectoryProfileTitle bottomClose onClose={() => setSelected(null)}>Caregiver profile · {selected.name}</DirectoryProfileTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
-      <Grid container spacing={{xs:1,sm:1.5}}>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Staff ID</Typography><Typography>{selected.id}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Mobile number</Typography><Typography><DirectoryPhone phone={selected.phoneNumber} masked={selected.phoneMasked} /></Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Company / vendor</Typography><Typography>{displayCompanyName(selected.companyName)}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Branch</Typography><Typography>{selected.branch || "Not provided"}</Typography></Grid>
-        <Grid size={12}><Typography variant="overline" color="text.secondary">Address</Typography><Typography>{selected.address || "Not provided"}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Calling language</Typography><Typography>{selected.language.toUpperCase()}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Current duty status</Typography><Typography sx={{ textTransform: "capitalize" }}>{selected.dutyStatus}</Typography></Grid>
-        <Grid size={12}><Typography variant="overline" color="text.secondary">Current/last assigned patient</Typography><Typography>{selected.patientName}{selected.patientId ? ` · ${selected.patientId}` : ""}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Current/last duty interval · local time</Typography><Typography>{formatDutyInterval(selected.scheduledStartAt, selected.scheduledEndAt)}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Assignment ID</Typography><Typography>{selected.assignmentId}</Typography></Grid>
-      </Grid>
-      <Stack spacing={1}>
-        <Typography variant="h6" fontWeight={700}>Upcoming tasks</Typography>
+    <ResizableDetailsDialog open={Boolean(selected)} onClose={() => setSelected(null)}>{selected && <><DirectoryProfileTitle bottomClose onClose={() => setSelected(null)}><Typography variant="caption" display="block" color="text.secondary">Caregiver profile</Typography><Typography variant="h6" fontWeight={750}>{selected.name}</Typography><Typography variant="body2" color="text.secondary" sx={{textTransform:"capitalize"}}>{String(selected.dutyStatus || "Unknown").replaceAll("_"," ")}</Typography></DirectoryProfileTitle><DialogContent dividers><Stack spacing={1.5}>
+      <DetailsSection title="Contact & employment">
+        <Grid container spacing={1.5}>
+          <Grid size={6}><DetailsField label="Staff ID">{selected.id}</DetailsField></Grid>
+          <Grid size={6}><DetailsField label="Mobile number"><DirectoryPhone phone={selected.phoneNumber} masked={selected.phoneMasked}/></DetailsField></Grid>
+          <Grid size={6}><DetailsField label="Company / vendor">{displayCompanyName(selected.companyName)}</DetailsField></Grid>
+          <Grid size={6}><DetailsField label="Branch">{selected.branch || "Not provided"}</DetailsField></Grid>
+        </Grid>
+      </DetailsSection>
+      <DetailsSection title="Current / last assignment">
+        <Grid container spacing={1.5}>
+          <Grid size={12}><DetailsField label="Patient">{selected.patientName}{selected.patientId ? " · " + selected.patientId : ""}</DetailsField></Grid>
+          <Grid size={12}><DetailsField label="Duty interval · local time">{formatDutyInterval(selected.scheduledStartAt,selected.scheduledEndAt)}</DetailsField></Grid>
+        </Grid>
+      </DetailsSection>
+      <DetailsAdditional><Grid container spacing={1.5}>
+        <Grid size={12}><DetailsField label="Address">{selected.address || "Not provided"}</DetailsField></Grid>
+        <Grid size={6}><DetailsField label="Calling language">{selected.language.toUpperCase()}</DetailsField></Grid>
+        <Grid size={6}><DetailsField label="Assignment ID">{selected.assignmentId}</DetailsField></Grid>
+      </Grid></DetailsAdditional>
+      <DetailsSection title="Upcoming tasks">
         {upcomingTasks.isLoading && <LinearProgress />}
         {upcomingTasks.isError && <Alert severity="error">Could not load this staff member’s upcoming tasks.</Alert>}
         {upcomingTasks.isSuccess && upcomingForSelected.length === 0 && <Alert severity="info">No upcoming assigned tasks for this staff member.</Alert>}
@@ -142,7 +148,7 @@ export function StaffRecordsPage(_props: { canEdit?: boolean } = {}) {
           <TableCell sx={{ textTransform: "capitalize" }}>{task.checkOut.status.replaceAll("_", " ")}</TableCell>
           <TableCell sx={{ textTransform: "capitalize" }}>{task.sessionStatus.replaceAll("_", " ")}</TableCell>
         </TableRow>)}</TableBody></Table></OperationsTable></Card>}
-      </Stack>
+      </DetailsSection>
       <Alert severity="info">Voice biometrics and carrier whitelist checks are not connected in this service.</Alert>
     </Stack></DialogContent><DetailsFooter onClose={() => setSelected(null)} /></>}</ResizableDetailsDialog>
   </Stack>;

@@ -1,4 +1,4 @@
-import { ResizableDetailsDialog, DetailsFooter } from "../components/ResizableDetailsDialog";
+import { ResizableDetailsDialog, DetailsFooter, DetailsSection, DetailsField, DetailsAdditional } from "../components/ResizableDetailsDialog";
 import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
@@ -99,20 +99,22 @@ export function PatientRecordsPage(_props: { canEdit?: boolean } = {}) {
       </Table></OperationsTable>}
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Patients per page"} sx={operationsListPaginationSx} />
     </Card>
-    <ResizableDetailsDialog open={Boolean(viewPatient)} onClose={() => setViewPatient(null)}>{viewPatient && <><DirectoryProfileTitle bottomClose onClose={() => setViewPatient(null)}>Patient profile · {viewPatient.name}</DirectoryProfileTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
-      <Grid container spacing={{xs:1,sm:1.5}}>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient ID</Typography><Typography>{viewPatient.id}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient UHID</Typography><Typography>{viewPatient.patientUhid || "Not provided"}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Branch</Typography><Typography>{viewPatient.branch || "Not provided"}</Typography></Grid>
-        <Grid size={12}><Typography variant="overline" color="text.secondary">Address</Typography><Typography>{viewPatient.address || "Not provided"}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Preferred language</Typography><Typography>{viewPatient.language.toUpperCase()}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Care category</Typography><Typography>{viewPatient.careCategory}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Hub</Typography><Typography>{viewPatient.hub}</Typography></Grid>
-        <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Current session status</Typography><Typography sx={{ textTransform: "capitalize" }}>{viewPatient.status}</Typography></Grid>
-        <Grid size={12}><Typography variant="overline" color="text.secondary">Assigned staff</Typography><Typography>{viewPatient.assignedStaff}{viewPatient.employeeId ? ` · ${viewPatient.employeeId}` : ""}</Typography></Grid>
-      </Grid>
-      <Stack spacing={1}>
-        <Typography variant="h6" fontWeight={700}>Upcoming tasks</Typography>
+    <ResizableDetailsDialog open={Boolean(viewPatient)} onClose={() => setViewPatient(null)}>{viewPatient && <><DirectoryProfileTitle bottomClose onClose={() => setViewPatient(null)}><Typography variant="caption" display="block" color="text.secondary">Patient profile</Typography><Typography variant="h6" fontWeight={750}>{viewPatient.name}</Typography><Typography variant="body2" color="text.secondary" sx={{textTransform:"capitalize"}}>{String(viewPatient.status || "Unknown").replaceAll("_"," ")}</Typography></DirectoryProfileTitle><DialogContent dividers><Stack spacing={1.5}>
+      <DetailsSection title="Patient information">
+        <Grid container spacing={1.5}>
+          <Grid size={6}><DetailsField label="Patient ID">{viewPatient.id}</DetailsField></Grid>
+          <Grid size={6}><DetailsField label="Patient UHID">{viewPatient.patientUhid || "Not provided"}</DetailsField></Grid>
+          <Grid size={6}><DetailsField label="Branch">{viewPatient.branch || "Not provided"}</DetailsField></Grid>
+          <Grid size={6}><DetailsField label="Care category">{viewPatient.careCategory}</DetailsField></Grid>
+          <Grid size={12}><DetailsField label="Assigned staff">{viewPatient.assignedStaff}{viewPatient.employeeId ? " · " + viewPatient.employeeId : ""}</DetailsField></Grid>
+        </Grid>
+      </DetailsSection>
+      <DetailsAdditional><Grid container spacing={1.5}>
+        <Grid size={12}><DetailsField label="Address">{viewPatient.address || "Not provided"}</DetailsField></Grid>
+        <Grid size={6}><DetailsField label="Preferred language">{viewPatient.language.toUpperCase()}</DetailsField></Grid>
+        <Grid size={6}><DetailsField label="Hub">{viewPatient.hub}</DetailsField></Grid>
+      </Grid></DetailsAdditional>
+      <DetailsSection title="Upcoming tasks">
         {upcomingTasks.isLoading && <LinearProgress />}
         {upcomingTasks.isError && <Alert severity="error">Could not load this patient’s upcoming tasks.</Alert>}
         {upcomingTasks.isSuccess && upcomingForPatient.length === 0 && <Alert severity="info">No upcoming assigned tasks for this patient.</Alert>}
@@ -123,7 +125,7 @@ export function PatientRecordsPage(_props: { canEdit?: boolean } = {}) {
           <TableCell sx={{ textTransform: "capitalize" }}>{task.checkOut.status.replaceAll("_", " ")}</TableCell>
           <TableCell sx={{ textTransform: "capitalize" }}>{task.sessionStatus.replaceAll("_", " ")}</TableCell>
         </TableRow>)}</TableBody></Table></OperationsTable></Card>}
-      </Stack>
+      </DetailsSection>
     </Stack></DialogContent><DetailsFooter onClose={() => setViewPatient(null)} /></>}</ResizableDetailsDialog>
   </Stack>;
 }
