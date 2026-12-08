@@ -16,6 +16,7 @@ const {
   createAthulyaAttendanceClient,
 } = require("../index");
 const { createScheduledMaintenanceHandler } = require("./scheduled-maintenance");
+const { createNativeCallVerification } = require("./native-call-verification");
 const { decryptSecret } = require("../infrastructure/integrations/athulya-platform");
 
 function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
@@ -36,7 +37,7 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
     },
   });
   const recordings = createRecordingStore();
-  const eventBridge = process.env.AWS_SCHEDULE_MANAGER_URL
+  const eventBridge = !queue.nativePublisher && process.env.AWS_SCHEDULE_MANAGER_URL
     ? createEventBridgeScheduleClient()
     : null;
   const handlers = createAttendanceHandlers({
@@ -50,10 +51,11 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
     capacity: config.callCapacity,
     additionalHandlers: {
       sync_athulya_schedules: createAthulyaScheduleSyncHandler({ repository, queue }),
+      verify_call: createNativeCallVerification({ repository, queue, provider: chiefvoice }),
       scheduled_maintenance: createScheduledMaintenanceHandler({ repository, queue, callRetry: config.callRetry, scheduleClient: eventBridge }),
     },
   });
-  const callDispatcher = process.env.CALL_TASK_TARGET_URL ? createCloudTasksDispatcher() : null;
+  const callDispatcher = !queue.nativePublisher && process.env.CALL_TASK_TARGET_URL ? createCloudTasksDispatcher() : null;
 
   return {
     config,

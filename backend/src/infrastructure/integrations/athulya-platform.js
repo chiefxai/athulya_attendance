@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const { resilientRequest } = require("./resilient-request");
+const { mockCloudRunAudience, mockCloudRunRequestOptions } = require("./mock-cloud-run-auth");
 
 const DEFAULT_BASE_URL = "https://homecare.athulyaliving.net/api";
 
@@ -40,10 +41,11 @@ function validateBaseUrl(value) {
   const configuredMockUrl = String(process.env.ATHULYA_MOCK_API_BASE_URL || (upstreamMockBase ? `${upstreamMockBase}/api` : "")).trim();
   const matchesConfiguredMock = Boolean(configuredMockUrl)
     && parsed.toString().replace(/\/$/, "") === new URL(configuredMockUrl).toString().replace(/\/$/, "")
-    && parsed.protocol === "http:"
-    && ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname);
+    && !parsed.username && !parsed.password && !parsed.search && !parsed.hash
+    && ((parsed.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(parsed.hostname))
+      || (parsed.origin === mockCloudRunAudience() && parsed.pathname.replace(/\/$/, "") === "/api"));
   if (!officialHost && !matchesConfiguredMock) {
-    throw new Error("Athulya API Base URL must use HTTPS on an athulyaliving.net host, or exactly match ATHULYA_MOCK_API_BASE_URL for local testing");
+    throw new Error("Athulya API Base URL must use HTTPS on an athulyaliving.net host, or exactly match the configured mock API URL");
   }
   parsed.pathname = parsed.pathname.replace(/\/+$/, "");
   parsed.search = "";
@@ -412,6 +414,11 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
   const url = new URL(`${base}/caremanager/clients`);
   if (filters.from_date && filters.to_date && filters.to_date < filters.from_date) throw new Error("to_date must be the same as or later than from_date");
   const requestFilters = { ...filters };
+  // QA's mock API filters by source date. Request the preceding day as
+  // well so an individual overnight caregiver checkout is not lost.
+  // The selected day remains the reconciliation and visibility boundary.
+  if(requireCompleteSnapshot && process.env.ENVIRONMENT==="qa" && filters.from_date)
+    requestFilters.from_date=shiftScheduleDate(filters.from_date,-1);
   for (const key of ["from_date", "to_date", "care_manager_id", "branch_id", "client_id"]) {
     if (requestFilters[key] != null && String(requestFilters[key]).trim()) url.searchParams.set(key, String(requestFilters[key]).trim());
   }
@@ -419,7 +426,8 @@ async function fetchAthulyaSchedules({ apiBaseUrl, apiKey, filters = {}, fetchIm
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
-      const response = await fetchImpl(url, { headers: { "x-api-key": apiKey, Accept: "application/json" }, signal: controller.signal });
+      const options = await mockCloudRunRequestOptions(url, { headers: { "x-api-key": apiKey, Accept: "application/json" }, signal: controller.signal });
+      const response = await fetchImpl(url, options);
       const text = await response.text();
       if (!response.ok) {
         const error = new Error(`Athulya returned HTTP ${response.status}${text ? `: ${text.slice(0, 500)}` : ""}`);
@@ -467,6 +475,7 @@ async function resolveAthulyaConnection(repository, organizationId) {
       mode: "mock",
     };
   }
+  if (process.env.ENVIRONMENT === "qa") throw new Error("QA requires the mock Athulya connection; live Athulya is disabled");
   if (!integration.enabled) throw new Error("Enable the Athulya integration before synchronising");
   if (!integration.encryptedApiKey) throw new Error("Athulya API key is not configured");
   return {
@@ -542,6 +551,7 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
             organizationId, scheduleId, schedulePk, caregiverId, staff, patient, fromNumber,
             scheduledStartAt, scheduledEndAt, language, sourceStatus: status, requireCurrentSource:true,
             metadata: {
+              ...(queue.nativePublisher ? {athulyaConnectionMode:connection.mode} : {}),
               careManagerId: manager.id,
               careManagerName: manager.name,
               careManagerPhone: manager.phone,

@@ -186,6 +186,12 @@ test("authoritative snapshot validates coverage and excludes future duties",asyn
  assert.equal((await request(empty,{...filters,care_manager_id:"m1"})).scope.reconcileMissing,false);
 });
 
+test("individual caregiver overnight duty overlaps next day even if parent duty ends earlier",async()=>{
+ const data=[{schedule_id:"s",schedule_date:"2026-12-06",start_time:"08:00:00",end_time:"20:00:00",caregiver_schedule_count:2,caregiver_schedules:[{caregiver_id:"c1",sc_start_time:"08:00:00",sc_end_time:"20:00:00"},{caregiver_id:"c2",sc_start_time:"20:00:00",sc_end_time:"08:00:00"}]}];
+ const result=await fetchAthulyaSchedules({apiBaseUrl:"https://homecare.athulyaliving.net/api",apiKey:"x",filters:{from_date:"2026-12-07",to_date:"2026-12-07"},requireCompleteSnapshot:true,fetchImpl:async()=>({ok:true,text:async()=>JSON.stringify({status:"success",date_from:"2026-12-06",date_to:"2026-12-07",total:1,data})})});
+ assert.equal(result.records.length,1);
+ assert.equal(resolveCaregiverTiming(result.records[0],result.records[0].caregivers[1]).scheduledEndAt,"2026-12-07T02:30:00.000Z");
+});
 
 test("caregiver-specific overnight duty remains in next-day ingestion even if parent duty ended yesterday",async()=>{
  const rows=await fetchAthulyaSchedules({

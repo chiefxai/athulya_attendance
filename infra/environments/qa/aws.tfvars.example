@@ -1,0 +1,10 @@
+environment = "qa"
+aws_region = "ap-south-1"
+api_gateway_url = "https://REPLACE_WITH_QA_API_GATEWAY_HOST"
+gcp_project_id = "REPLACE_WITH_QA_GCP_PROJECT_ID"
+gcp_project_number = "REPLACE_WITH_QA_GCP_PROJECT_NUMBER"
+api_gateway_key_secret_id = "attendance-qa-api-gateway-key"
+scheduler_token_secret_id = "attendance-qa-eventbridge-scheduler-token"
+schedule_manager_token_secret_id = "attendance-qa-schedule-manager-token"
+
+qa_enable_recovery = false

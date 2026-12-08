@@ -6,7 +6,7 @@ const { normalizeIndianMobile } = require("../../domain/attendance/phone-number"
 const callAnalytics = require("./call-analytics");
 const integrationMonitoring = require("./integration-monitoring");
 const { retryCountForStage } = require("../../domain/attendance/retry-policy");
-const { sourceRecords, resolveCaregiverTiming, resolveNoCaregiverTiming, localDateInTimeZone, resolveAttendanceCallerId } = require("../integrations/athulya-platform");
+const { sourceRecords, resolveCaregiverTiming, resolveNoCaregiverTiming, localDateInTimeZone, resolveAttendanceCallerId, resolveAthulyaConnection } = require("../integrations/athulya-platform");
 
 function json(value) { return typeof value === "string" ? JSON.parse(value) : value; }
 const isoOrNull = value => value == null ? null : new Date(value).toISOString();
@@ -408,8 +408,8 @@ class PostgresRepository {
     return run.rows[0].id;
   }
 
-  async createAthulyaSyncRun(organizationId, { fromDate, toDate, filters }) {
-    const { rows } = await this.pool.query(
+  async createAthulyaSyncRun(organizationId, { fromDate, toDate, filters }, client = this.pool) {
+    const { rows } = await client.query(
       `INSERT INTO athulya_sync_runs (organization_id,status,from_date,to_date,filters) VALUES ($1,'running',$2,$3,$4::jsonb) RETURNING id`,
       [organizationId, fromDate || null, toDate || null, JSON.stringify({ ...(filters || {}), sync_source: "manual" })],
     );
@@ -436,6 +436,7 @@ class PostgresRepository {
     let upserted = 0;
     try {
       await client.query("BEGIN");
+      if(process.env.NATIVE_TASKS_ENABLED==="true") await client.query("SET LOCAL attendance.native_tasks = 'on'");
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1), 7341)",[organizationId]);
       if(snapshot){
         const watermark=await client.query(
@@ -572,8 +573,10 @@ class PostgresRepository {
           `UPDATE athulya_schedules SET source_present=FALSE,updated_at=NOW()
            WHERE organization_id=$1 AND source_present AND NOT(id=ANY($2::uuid[]))
              AND (schedule_date BETWEEN $3::date AND $4::date
-               OR (schedule_date >= $5::date AND schedule_date < $3::date AND end_time LIKE '____-__-__T%'
-                 AND (end_time::timestamptz AT TIME ZONE $6)::date >= $3::date))
+               OR (schedule_date >= $5::date AND schedule_date < $3::date AND (
+                 CASE WHEN end_time LIKE '____-__-__T%' THEN (end_time::timestamptz AT TIME ZONE $6)::date >= $3::date ELSE FALSE END
+                 OR EXISTS(SELECT 1 FROM athulya_schedule_caregivers c WHERE c.schedule_id=athulya_schedules.id AND
+                   (COALESCE(c.effective_end_at,c.effective_start_at) AT TIME ZONE $6)::date >= $3::date))))
            RETURNING athulya_schedule_id,athulya_schedule_pk,schedule_date::text AS duty_date`,
           [organizationId,seen,snapshot.fromDate,snapshot.toDate,snapshot.coverageFrom||snapshot.fromDate,process.env.APP_TIMEZONE||"Asia/Kolkata"]);
         for(const duty of absent.rows)
@@ -616,7 +619,7 @@ class PostgresRepository {
         const closure=await client.query(
           `SELECT event_type FROM attendance_audit_events WHERE session_id=$1
             AND event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled',
-              'attendance.athulya_schedule_removed','attendance.athulya_schedule_replaced','attendance.athulya_timing_unassigned')
+              'attendance.athulya_schedule_removed','attendance.athulya_schedule_replaced','attendance.athulya_timing_unassigned','attendance.care_manager_cancelled')
             ORDER BY created_at DESC LIMIT 1`,[row.id]);
         if (closure.rows[0]?.event_type !== "attendance.athulya_schedule_completed") continue;
       }
@@ -1013,6 +1016,17 @@ class PostgresRepository {
 
   async stopAthulyaPendingJobs(sessionIds, client = this.pool, stage = null) {
     if (!sessionIds.length) return;
+    if(process.env.NATIVE_TASKS_ENABLED==="true"){
+      const stopped=await client.query(`UPDATE attendance_jobs SET status='done',completed_at=COALESCE(completed_at,NOW()),
+          dispatch_state='cancelled',dispatch_finished_at=NOW(),dispatch_owner=NULL,dispatch_lease_until=NULL,
+          native_wait_provider=NULL,updated_at=NOW()
+        WHERE job_type='place_call' AND payload->>'sessionId'=ANY($1::text[])
+          AND ($2::text IS NULL OR payload->>'stage'=$2)
+          AND (status='queued' OR (status='done' AND dispatch_state IN ('pending','legacy_unverified')))
+        RETURNING id`,[sessionIds,stage]);
+      if(stopped.rowCount) await client.query("DELETE FROM attendance_native_task_outbox WHERE job_id=ANY($1::uuid[])",[stopped.rows.map(row=>row.id)]);
+      return;
+    }
     await client.query(
       `WITH stopped_jobs AS (
         UPDATE attendance_jobs SET status='done',completed_at=COALESCE(completed_at,NOW()),
@@ -1124,6 +1138,7 @@ class PostgresRepository {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      if(process.env.NATIVE_TASKS_ENABLED==="true") await client.query("SET LOCAL attendance.native_tasks = 'on'");
       if(requireCurrentSource){
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1), 7341)",[organizationId]);
         const current=await this.athulyaSessionTimingCurrent({organization_id:organizationId,external_assignment_id:scheduleId,assignment_metadata:assignmentMetadata,scheduled_start_at:scheduledStartAt,scheduled_end_at:scheduledEndAt},client);
@@ -1195,7 +1210,7 @@ class PostgresRepository {
             await client.query("UPDATE attendance_sessions SET scheduled_end_at=$2,schedule_version=$3,updated_at=NOW() WHERE id=$1", [row.id,assignment.scheduledEndAt,scheduleVersion]);
             await client.query("UPDATE attendance_stage_tasks SET scheduled_at=$2,updated_at=NOW() WHERE assignment_session_id=$1 AND stage='check_out'", [row.id,assignment.scheduledEndAt]);
             await client.query("UPDATE attendance_jobs SET run_at=$2,updated_at=NOW() WHERE id=$1", [job.id,assignment.scheduledEndAt]);
-            await client.query(
+            if(process.env.NATIVE_TASKS_ENABLED!=="true") await client.query(
               `INSERT INTO attendance_schedule_outbox(job_id,action,run_at,status,available_at)
                VALUES($1,'upsert',$2,'pending',NOW())
                ON CONFLICT(job_id) DO UPDATE SET action='upsert',run_at=EXCLUDED.run_at,status='pending',attempts=0,
@@ -1406,6 +1421,9 @@ class PostgresRepository {
     const now=new Date();
     if(!at || !sameTimestamp(at,scheduledAt) || Date.parse(at)>now.getTime() || localDateInTimeZone(new Date(at))!==localDateInTimeZone(now)) throw conflict("Only a due, current-day source duty can be recovered. Refresh the list.");
     const [staff,patientRecord,settings]=await Promise.all([this.getActiveStaffDirectoryRecord(organizationId,caregiverId),this.getActivePatientDirectoryRecord(organizationId,String(raw.patient_id||"").trim()),this.getOrganizationCallSettings(organizationId)]);
+    // Resolve the same route used by regular ingestion before making a source-only session.
+    const connection=process.env.NATIVE_TASKS_ENABLED==="true" || process.env.ENVIRONMENT==="qa"
+      ? await resolveAthulyaConnection(this,organizationId) : null;
     const {normalizeIndianMobile}=require("../../domain/attendance/phone-number");
     const phone=normalizeIndianMobile(caregiver.phone);
     if(!staff || !phone || phone!==normalizeIndianMobile(staff.phoneNumber)) throw conflict("Current caregiver phone is missing or inconsistent. Sync schedules first.");
@@ -1414,7 +1432,7 @@ class PostgresRepository {
     const patient=patientRecord||{id:String(raw.patient_id||"").trim(),name:String(raw.client_name||"").trim(),phoneNumber:"",address:String(raw.patient_address||"").trim(),language:"ta",patientUhid:String(raw.patient_uhid||"").trim(),branch:String(raw.branch||"").trim()};
     const result=await this.createAthulyaAttendanceSession({organizationId,scheduleId:String(raw.schedule_id||"").trim(),schedulePk:String(raw.schedule_pk||"").trim(),caregiverId,staff,patient,fromNumber,
       scheduledStartAt:timing.scheduledStartAt,scheduledEndAt:timing.scheduledEndAt,language:String(staff.language||patient.language||"ta").trim().toLowerCase(),sourceStatus:status,requireCurrentSource:true,onlyIfNoHistory:true,
-      metadata:{careManagerId:String(raw.care_manager_id||"").trim(),careManagerName:String(raw.care_manager_name||"").trim(),careManagerPhone:String(raw.care_manager_phone||"").trim(),noCaregiverAssigned:false,athulyaScheduleDate:item.scheduleDate,branch:String(raw.branch||"").trim(),serviceName:String(raw.service_name||"").trim(),vendorCompany:String(raw.vendor_company||"ATHULYA").trim()||"ATHULYA"}});
+      metadata:{careManagerId:String(raw.care_manager_id||"").trim(),careManagerName:String(raw.care_manager_name||"").trim(),careManagerPhone:String(raw.care_manager_phone||"").trim(),noCaregiverAssigned:false,athulyaScheduleDate:item.scheduleDate,...(connection?{athulyaConnectionMode:connection.mode}:{}),branch:String(raw.branch||"").trim(),serviceName:String(raw.service_name||"").trim(),vendorCompany:String(raw.vendor_company||"ATHULYA").trim()||"ATHULYA"}});
     const task=stage==="check_in"?result.session?.checkInTask:result.session?.checkOutTask;
     if(!task?.id) throw conflict("An attendance session already exists or the source changed. Refresh or review attendance history before retrying.");
     return task.id;
@@ -1477,8 +1495,8 @@ class PostgresRepository {
     if(other.rowCount) return blocked("manual_verification_multiple_sessions");
     const attempts=await client.query(
       `SELECT a.id,a.stage,a.call_target_role,a.attempt_number,a.status,a.provider_call_id,
-         EXISTS(SELECT 1 FROM outbound_call_slots slot WHERE slot.call_attempt_id=a.id AND slot.expires_at>NOW()) AS reserved
-       FROM attendance_call_attempts a WHERE a.session_id=$1 ORDER BY a.attempt_number DESC`,[row.id]);
+         EXISTS(SELECT 1 FROM outbound_call_slots slot WHERE slot.call_attempt_id=a.id AND ($2::boolean OR slot.expires_at>NOW())) AS reserved
+       FROM attendance_call_attempts a WHERE a.session_id=$1 ORDER BY a.attempt_number DESC`,[row.id,process.env.NATIVE_TASKS_ENABLED==="true"]);
     const pending=attempts.rows.some(a=>a.id!==ignoreAttemptId && (a.reserved ||
       ["scheduled","placing","starting","calling","ringing","answered","inprogress","timeoutunknown"].includes(String(a.status).toLowerCase().replace(/[ _-]/g,""))
       || (a.status==="placement_failed")));
@@ -1538,7 +1556,7 @@ class PostgresRepository {
       const taskResult = await client.query(
         `SELECT t.id,t.assignment_session_id,t.stage,t.status,t.scheduled_at,
                 NULLIF(t.active_context->>'nextCallAt','')::timestamptz AS next_call_at,
-                s.session_status,s.organization_id,s.external_assignment_id,s.assignment_metadata,s.scheduled_start_at,s.scheduled_end_at,t.dispatch_generation
+                s.session_status,s.organization_id,s.external_assignment_id,s.assignment_metadata,s.scheduled_start_at,s.scheduled_end_at,s.employee,s.patient,s.check_in_status,s.active_context,t.dispatch_generation
          FROM attendance_stage_tasks t
          JOIN attendance_sessions s ON s.id=t.assignment_session_id
          WHERE t.id=$1 AND t.organization_id=$2 AND s.organization_id=$2
@@ -2513,7 +2531,8 @@ class PostgresRepository {
       // A provider-scoped transaction lock serializes capacity checks across
       // replicas without coupling separate provider accounts to one quota.
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [providerKey]);
-      await client.query("DELETE FROM outbound_call_slots WHERE expires_at <= NOW()");
+      // In native mode an expired TTL is not proof the provider call ended.
+      if (process.env.NATIVE_TASKS_ENABLED !== "true") await client.query("DELETE FROM outbound_call_slots WHERE expires_at <= NOW()");
       await client.query("DELETE FROM provider_dispatch_leases WHERE expires_at <= NOW()");
       const existing = await client.query("SELECT 1 FROM outbound_call_slots WHERE call_attempt_id=$1 AND provider_key=$2", [callAttemptId, providerKey]);
       if (existing.rowCount) {
@@ -2568,7 +2587,7 @@ class PostgresRepository {
          SET provider_key=EXCLUDED.provider_key,expires_at=EXCLUDED.expires_at`, [callAttemptId, providerKey],
       );
       await client.query("COMMIT");
-      return { reserved: true };
+      return process.env.NATIVE_TASKS_ENABLED === "true" ? { reserved: true, newReservation: true } : { reserved: true };
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   }
@@ -2586,20 +2605,58 @@ class PostgresRepository {
     );
     return { activeCalls: result.rows[0]?.active_calls || 0, activeDispatches: result.rows[0]?.active_dispatches || 0 };
   }
-  async expireStaleSarvamCalls({ olderThanMinutes = 20, limit = 100, client }) {
+  async listNativeCallsNeedingVerification(limit=100) {
+    const result=await this.pool.query(
+      `SELECT a.id FROM attendance_call_attempts a JOIN outbound_call_slots s ON s.call_attempt_id=a.id
+       WHERE a.provider='sarvam' AND a.ended_at IS NULL AND a.updated_at<NOW()-INTERVAL '20 minutes'
+         AND NOT EXISTS (SELECT 1 FROM attendance_jobs j WHERE j.job_type='verify_call' AND j.payload->>'callAttemptId'=a.id::text)
+       ORDER BY a.updated_at LIMIT $1`,[limit]);
+    return result.rows;
+  }
+  async verifyNativeCallEnd({attemptId,providerCallId,endedAt},client) {
+    // A real terminal webhook may win this race. Lock the attempt and never
+    // fabricate a post-call outcome from analytics data alone.
+    const result=await client.query(
+      `UPDATE attendance_call_attempts SET status='timeout_unknown',ended_at=$3,
+        raw_provider_event=COALESCE(raw_provider_event,'{}'::jsonb)||jsonb_build_object('analyticsEndVerified',true),
+        updated_at=NOW()
+        WHERE id=$1 AND provider='sarvam' AND provider_call_id=$2 AND ended_at IS NULL
+        RETURNING id,session_id,stage`,[attemptId,providerCallId,endedAt]);
+    if (!result.rowCount) return false;
+    await this.releaseOutboundCallSlot(attemptId,client);
+    await this.releaseProviderDispatchLease(attemptId,client);
+    const row=result.rows[0];
+    const session=await this.getAttendanceSession(row.session_id,client);
+    const context=session?.activeContext?.[row.stage==="check_in"?"checkIn":"checkOut"];
+    const stageStatus=row.stage==="check_in"?session?.checkInStatus:session?.checkOutStatus;
+    if (context?.currentCallAttemptId===attemptId && ["calling","escalated"].includes(stageStatus)) {
+      await this.setStageStatus(row.session_id,row.stage,"review",{reason:"sarvam_terminal_webhook_missing",callAttemptId:attemptId,nextCallAt:null},client);
+    }
+    return true;
+  }
+
+  async releaseUnusedNativeSlot(attemptId) {
+    // A placement that never transitioned out of scheduled cannot own a
+    // provider call. Never delete a placing/accepted/ambiguous reservation.
+    await this.pool.query(`DELETE FROM outbound_call_slots s USING attendance_call_attempts a
+      WHERE s.call_attempt_id=$1 AND a.id=s.call_attempt_id AND a.status='scheduled' AND a.provider_call_id IS NULL`,[attemptId]);
+  }
+
+  async expireStaleSarvamCalls({ olderThanMinutes = 20, limit = 100, client, callAttemptId = null }) {
     if (!client) throw new Error("A transaction is required for Sarvam timeout reconciliation");
     const result = await client.query(
       `WITH stale AS (
          SELECT id FROM attendance_call_attempts
          WHERE provider='sarvam' AND status IN ('starting','ringing') AND ended_at IS NULL
            AND updated_at<=NOW()-($1*INTERVAL '1 minute')
+           AND ($3::uuid IS NULL OR id=$3)
          ORDER BY updated_at FOR UPDATE SKIP LOCKED LIMIT $2
        )
        UPDATE attendance_call_attempts a SET status='timeout_unknown',
          raw_provider_event=COALESCE(a.raw_provider_event,'{}'::jsonb)
            || jsonb_build_object('staleCallTimeout',true,'requiresReconciliation',true),updated_at=NOW()
        FROM stale WHERE a.id=stale.id
-       RETURNING a.id,a.session_id,a.stage,a.organization_id`, [olderThanMinutes, limit],
+       RETURNING a.id,a.session_id,a.stage,a.organization_id`, [olderThanMinutes, limit, callAttemptId],
     );
     for (const attempt of result.rows) {
       // Only the currently tracked attempt may change its attendance stage.

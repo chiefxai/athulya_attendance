@@ -2,6 +2,7 @@
 
 const os = require("node:os");
 const crypto = require("node:crypto");
+const {runNativeCall} = require("./native-call-execution");
 
 function startWorkers({ queue, handlers, dispatchCall = null, concurrency = 4, pollMs = 500, workerPrefix = os.hostname() } = {}) {
   if (!queue || !handlers) throw new Error("queue and handlers are required");
@@ -57,13 +58,13 @@ function startWorkers({ queue, handlers, dispatchCall = null, concurrency = 4, p
   };
 }
 
-async function processDueJobs({ queue, handlers, dispatchCall = null, maxJobs = 10, jobTypes = null, workerId = `http-${crypto.randomUUID()}` } = {}) {
+async function processDueJobs({ queue, handlers, dispatchCall = null, maxJobs = 10, jobTypes = null, jobId = null, generation = null, workerId = `http-${crypto.randomUUID()}` } = {}) {
   if (!queue || !handlers) throw new Error("queue and handlers are required");
   const limit = Math.max(1, Math.min(100, Number(maxJobs) || 10));
   const result = { processed: 0, failed: 0, maxJobs: limit };
 
   while (result.processed < limit) {
-    const job = await queue.claim(workerId, { jobTypes });
+    const job = await queue.claim(workerId, { jobTypes, ...(jobId ? {jobId,generation} : {}) });
     if (!job) break;
     const heartbeat = setInterval(() => {
       queue.heartbeat(job.id, workerId).catch((error) => {
@@ -72,7 +73,10 @@ async function processDueJobs({ queue, handlers, dispatchCall = null, maxJobs = 
     }, Math.max(1000, Math.floor((queue.leaseMs || 60_000) / 3)));
     heartbeat.unref?.();
     try {
-      if (job.job_type === "place_call" && dispatchCall) {
+      if (jobId && queue.nativePublisher && job.job_type === "place_call") {
+        const result = await runNativeCall({queue,job,workerId,placeCallHandler:handlers.place_call});
+        if (result === "deferred") continue;
+      } else if (job.job_type === "place_call" && dispatchCall) {
         const action = await queue.beginCallDispatch(job.id, workerId);
         if (action === "deferred") continue;
         if (action === "dispatch") await dispatchCall(job);
@@ -86,7 +90,7 @@ async function processDueJobs({ queue, handlers, dispatchCall = null, maxJobs = 
       result.failed += 1;
       console.error(`[attendance-worker] ${job.job_type} failed`, error.message);
       try { await queue.fail(job, workerId, error); }
-      catch (queueError) { console.error("[attendance-worker] could not update failed job", queueError.message); }
+      catch (queueError) { console.error("[attendance-worker] could not update failed job", queueError.message); if (jobId) throw queueError; }
     } finally {
       clearInterval(heartbeat);
       result.processed += 1;

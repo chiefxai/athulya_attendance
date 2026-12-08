@@ -44,7 +44,7 @@ jobs:
     concurrency:
       group: attendance-dev-terraform-state
       cancel-in-progress: false
-    if: github.ref == 'refs/heads/dev'
+    if: github.ref == 'refs/heads/dev' && vars.DEV_NATIVE_CUTOVER != 'true'
     needs: approve
     runs-on: ubuntu-latest
     environment: dev

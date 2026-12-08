@@ -25,7 +25,9 @@ function loadConfig() {
       maxMinutes: number("CALL_RETRY_MAX_MINUTES", 30),
     },
     callCapacity: {
-      maxConcurrentCalls: number("MAX_CONCURRENT_CALLS", process.env.CALL_PROVIDER === "chiefvoice" ? 20 : 3),
+      maxConcurrentCalls: process.env.NATIVE_TASKS_ENABLED === "true"
+        ? Math.min(number("MAX_CONCURRENT_CALLS",4),number("SARVAM_PROVIDER_MAX_CONCURRENT_CALLS",4))
+        : number("MAX_CONCURRENT_CALLS", process.env.CALL_PROVIDER === "chiefvoice" ? 20 : 3),
       maxCallsPerSecond: number("CALL_TASK_MAX_DISPATCHES_PER_SECOND", 0.25),
       capacityPollMs: number("CALL_CAPACITY_POLL_MS", 2_000),
       slotTtlMinutes: number("CALL_SLOT_TTL_MINUTES", 180),

@@ -31,29 +31,29 @@ provider "google-beta" {
 }
 
 resource "random_password" "mock_platform_api_key" {
-  count   = var.environment == "dev" ? 1 : 0
+  count   = contains(["dev", "qa"], var.environment) ? 1 : 0
   length  = 48
   special = false
 }
 
 resource "google_secret_manager_secret" "mock_platform_api_key" {
-  count     = var.environment == "dev" ? 1 : 0
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
   project   = var.project_id
-  secret_id = "attendance-dev-mock-platform-api-key"
+  secret_id = "attendance-${var.environment}-mock-platform-api-key"
   replication {
     auto {}
   }
-  labels = { environment = "dev", purpose = "mock-platform" }
+  labels = { environment = var.environment, purpose = "mock-platform" }
 }
 
 resource "google_secret_manager_secret_version" "mock_platform_api_key" {
-  count       = var.environment == "dev" ? 1 : 0
+  count       = contains(["dev", "qa"], var.environment) ? 1 : 0
   secret      = google_secret_manager_secret.mock_platform_api_key[0].id
   secret_data = random_password.mock_platform_api_key[0].result
 }
 
 resource "google_secret_manager_secret_iam_member" "mock_platform_api_key" {
-  count     = var.environment == "dev" ? 1 : 0
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
   project   = var.project_id
   secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
   role      = "roles/secretmanager.secretAccessor"
@@ -61,7 +61,7 @@ resource "google_secret_manager_secret_iam_member" "mock_platform_api_key" {
 }
 
 resource "google_secret_manager_secret_iam_member" "mock_platform_api_key_worker" {
-  count     = var.environment == "dev" ? 1 : 0
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
   project   = var.project_id
   secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
   role      = "roles/secretmanager.secretAccessor"
@@ -71,34 +71,72 @@ resource "google_secret_manager_secret_iam_member" "mock_platform_api_key_worker
 variable "project_id" { type = string }
 variable "aws_account_id" {
   type        = string
-  description = "AWS account allowed to federate the EventBridge Lambda execution roles into this project."
+  default     = ""
+  description = "AWS account for legacy scheduling only. Leave empty for native QA."
   validation {
-    condition     = can(regex("^[0-9]{12}$", var.aws_account_id))
+    condition     = var.aws_account_id == "" || can(regex("^[0-9]{12}$", var.aws_account_id))
     error_message = "aws_account_id must be a 12-digit AWS account ID."
   }
 }
 variable "aws_lambda_secret_env" {
   type        = map(string)
-  description = "GCP Secret Manager secret IDs consumed by AWS Lambdas: API_GATEWAY_KEY, EVENTBRIDGE_SCHEDULER_TOKEN, EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN."
+  default     = {}
+  description = "GCP Secret Manager secret IDs consumed by legacy AWS Lambdas."
 }
-# Enable production-like recipient handling in this Dev environment while
-# retaining a reversible test-only allowlist mode.
-variable "dev_call_recipient_mode" {
+variable "dev_native_tasks_enabled" {
+  type        = bool
+  default     = false
+  description = "Opt in to native scheduling in Dev only after the reviewed cutover."
+}
+
+variable "dev_enable_native_maintenance" {
+  type        = bool
+  default     = false
+  description = "Enable native Dev reconciliation and retention after cutover validation."
+}
+
+variable "dev_enable_native_auto_sync" {
+  type        = bool
+  default     = false
+  description = "Enable the Dev twice-daily sync after native cutover validation."
+}
+
+variable "qa_native_tasks_enabled" {
+  type        = bool
+  default     = false
+  description = "Use the native Cloud Tasks architecture in isolated QA only."
+}
+
+variable "qa_enable_native_maintenance" {
+  type        = bool
+  default     = false
+  description = "Enable native QA reconciliation and retention after database migrations."
+}
+
+variable "qa_reconcile_cron" {
   type        = string
-  default     = "live"
-  description = "Dev recipient policy: live permits valid assignment recipients; allowlist restricts calls to test numbers."
-  validation {
-    condition     = contains(["live", "allowlist"], var.dev_call_recipient_mode)
-    error_message = "dev_call_recipient_mode must be live or allowlist."
-  }
+  default     = "*/15 * * * *"
+  description = "Fallback reconciliation cadence, not the normal call trigger."
+}
+
+variable "qa_enable_auto_sync" {
+  type        = bool
+  default     = false
+  description = "Enable the QA twice-daily sync only after configuring an isolated test Athulya integration."
+}
+
+variable "call_dispatch_to_worker" {
+  type        = bool
+  default     = false
+  description = "Move Cloud Tasks call execution to Worker. Always enabled in QA; enable in Dev/Prod only after reconciling legacy API-targeted tasks."
 }
 
 variable "environment" {
   type        = string
-  description = "Isolated deployment name; use dev or prod."
+  description = "Isolated deployment name; use dev, qa, or prod."
   validation {
-    condition     = contains(["dev", "prod"], var.environment)
-    error_message = "environment must be dev or prod."
+    condition     = contains(["dev", "qa", "prod"], var.environment)
+    error_message = "environment must be dev, qa, or prod."
   }
 }
 variable "region" {
@@ -291,15 +329,18 @@ variable "sarvam_webhook_min_instances" {
 }
 
 locals {
-  postgres_private_ip = google_compute_address.postgres.address
-  api_gateway_host    = "${var.api_gateway_api_id}.apigateway.${var.project_id}.cloud.goog"
+  native_tasks_enabled = (var.environment == "qa" && var.qa_native_tasks_enabled) || (var.environment == "dev" && var.dev_native_tasks_enabled)
+  legacy_aws           = !local.native_tasks_enabled
+  keep_legacy_aws      = local.legacy_aws || var.environment == "dev"
+  postgres_private_ip  = google_compute_address.postgres.address
+  api_gateway_host     = "${var.api_gateway_api_id}.apigateway.${var.project_id}.cloud.goog"
   api_runtime_secret_env = {
     for name, secret_id in var.api_secret_env : name => secret_id
-    if var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name)
+    if(var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name)) && (local.legacy_aws || !startswith(name, "EVENTBRIDGE_"))
   }
   worker_runtime_secret_env = {
     for name, secret_id in var.worker_secret_env : name => secret_id
-    if var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name)
+    if(var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name)) && (local.legacy_aws || !startswith(name, "EVENTBRIDGE_"))
   }
   api_gateway_spec = templatefile("${path.module}/openapi.yaml.template", {
     api_gateway_host    = local.api_gateway_host
@@ -307,7 +348,12 @@ locals {
     worker_backend_url  = coalesce(google_cloud_run_v2_service.worker.uri, "https://pending.invalid")
     sarvam_function_url = coalesce(try(google_cloudfunctions2_function.sarvam_webhook.service_config[0].uri, null), "https://pending.invalid")
   })
-  call_task_url = "${coalesce(google_cloud_run_v2_service.api.uri, "https://pending.invalid")}/api/call-service/internal/tasks/place-call"
+  worker_executes_calls = local.native_tasks_enabled || var.environment == "qa" || var.call_dispatch_to_worker
+  # Use the documented deterministic Cloud Run URL to avoid a reference from
+  # the worker service's own environment back to its computed service URI.
+  worker_task_origin = "https://attendance-${var.environment}-worker-${data.google_project.current.number}.${var.region}.run.app"
+  call_task_origin   = local.worker_executes_calls ? local.worker_task_origin : coalesce(google_cloud_run_v2_service.api.uri, "https://pending.invalid")
+  call_task_url      = "${local.call_task_origin}/api/call-service/internal/tasks/place-call"
 }
 
 data "google_project" "current" {
@@ -318,7 +364,7 @@ data "google_project" "current" {
 # Artifact Registry, and logging roles by a project administrator. The deployment
 # identity intentionally cannot change project-level IAM policy.
 resource "google_storage_bucket_iam_member" "function_build_source_reader" {
-  bucket = "gcf-v2-sources-${data.google_project.current.number}-${var.region}"
+  bucket = var.environment == "qa" && local.native_tasks_enabled ? google_storage_bucket.function_source.name : "gcf-v2-sources-${data.google_project.current.number}-${var.region}"
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${data.google_project.current.number}-compute@developer.gserviceaccount.com"
 }
@@ -351,6 +397,7 @@ resource "google_project_service" "required" {
 }
 
 resource "google_iam_workload_identity_pool" "aws_lambdas" {
+  count                     = local.keep_legacy_aws ? 1 : 0
   project                   = var.project_id
   workload_identity_pool_id = "attendance-${var.environment}-aws"
   display_name              = "Attendance ${var.environment} AWS"
@@ -359,8 +406,9 @@ resource "google_iam_workload_identity_pool" "aws_lambdas" {
 }
 
 resource "google_iam_workload_identity_pool_provider" "aws_lambdas" {
+  count                              = local.keep_legacy_aws ? 1 : 0
   project                            = var.project_id
-  workload_identity_pool_id          = google_iam_workload_identity_pool.aws_lambdas.workload_identity_pool_id
+  workload_identity_pool_id          = google_iam_workload_identity_pool.aws_lambdas[0].workload_identity_pool_id
   workload_identity_pool_provider_id = "aws-lambda"
   display_name                       = "Attendance ${var.environment} AWS Lambda"
   attribute_mapping = {
@@ -374,6 +422,7 @@ resource "google_iam_workload_identity_pool_provider" "aws_lambdas" {
 }
 
 resource "google_secret_manager_secret" "aws_api_gateway_key" {
+  count     = local.keep_legacy_aws ? 1 : 0
   project   = var.project_id
   secret_id = var.aws_lambda_secret_env["API_GATEWAY_KEY"]
   replication {
@@ -383,6 +432,7 @@ resource "google_secret_manager_secret" "aws_api_gateway_key" {
 }
 
 resource "google_secret_manager_secret" "aws_schedule_manager_token" {
+  count     = local.keep_legacy_aws ? 1 : 0
   project   = var.project_id
   secret_id = var.aws_lambda_secret_env["EVENTBRIDGE_SCHEDULE_MANAGER_TOKEN"]
   replication {
@@ -392,19 +442,20 @@ resource "google_secret_manager_secret" "aws_schedule_manager_token" {
 }
 
 resource "google_secret_manager_secret_iam_member" "aws_worker_secrets" {
-  for_each   = toset([var.aws_lambda_secret_env["API_GATEWAY_KEY"], var.aws_lambda_secret_env["EVENTBRIDGE_SCHEDULER_TOKEN"]])
+  for_each   = local.keep_legacy_aws ? toset([var.aws_lambda_secret_env["API_GATEWAY_KEY"], var.aws_lambda_secret_env["EVENTBRIDGE_SCHEDULER_TOKEN"]]) : toset([])
   project    = var.project_id
   secret_id  = each.value
   role       = "roles/secretmanager.secretAccessor"
-  member     = "principalSet://iam.googleapis.com/projects/${data.google_project.current.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.aws_lambdas.workload_identity_pool_id}/attribute.aws_role/attendance-${var.environment}-sqs-worker-bridge"
+  member     = "principalSet://iam.googleapis.com/projects/${data.google_project.current.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.aws_lambdas[0].workload_identity_pool_id}/attribute.aws_role/attendance-${var.environment}-sqs-worker-bridge"
   depends_on = [google_secret_manager_secret.aws_api_gateway_key]
 }
 
 resource "google_secret_manager_secret_iam_member" "aws_schedule_manager_secret" {
+  count      = local.keep_legacy_aws ? 1 : 0
   project    = var.project_id
-  secret_id  = google_secret_manager_secret.aws_schedule_manager_token.secret_id
+  secret_id  = google_secret_manager_secret.aws_schedule_manager_token[0].secret_id
   role       = "roles/secretmanager.secretAccessor"
-  member     = "principalSet://iam.googleapis.com/projects/${data.google_project.current.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.aws_lambdas.workload_identity_pool_id}/attribute.aws_role/attendance-${var.environment}-eventbridge-schedule-manager"
+  member     = "principalSet://iam.googleapis.com/projects/${data.google_project.current.number}/locations/global/workloadIdentityPools/${google_iam_workload_identity_pool.aws_lambdas[0].workload_identity_pool_id}/attribute.aws_role/attendance-${var.environment}-eventbridge-schedule-manager"
   depends_on = [google_secret_manager_secret.aws_schedule_manager_token]
 }
 
@@ -745,7 +796,7 @@ resource "google_secret_manager_secret_version" "recordings_secret_key" {
 }
 
 resource "google_secret_manager_secret_iam_member" "api_secrets" {
-  for_each  = toset(values(local.api_runtime_secret_env))
+  for_each  = toset(values(var.environment == "dev" ? { for name, secret_id in var.api_secret_env : name => secret_id if var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name) } : local.api_runtime_secret_env))
   project   = var.project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -753,7 +804,7 @@ resource "google_secret_manager_secret_iam_member" "api_secrets" {
 }
 
 resource "google_secret_manager_secret_iam_member" "worker_secrets" {
-  for_each  = toset(values(local.worker_runtime_secret_env))
+  for_each  = toset(values(var.environment == "dev" ? { for name, secret_id in var.worker_secret_env : name => secret_id if var.object_storage_mode != "gcs" || !contains(["OBJECT_STORAGE_ACCESS_KEY", "OBJECT_STORAGE_SECRET_KEY"], name) } : local.worker_runtime_secret_env))
   project   = var.project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -765,7 +816,7 @@ resource "google_secret_manager_secret_iam_member" "worker_secrets" {
 }
 
 resource "google_secret_manager_secret_iam_member" "sarvam_webhook_secrets" {
-  for_each  = toset([var.api_secret_env["DATABASE_URL"], var.api_secret_env["SARVAM_CONTEXT_TOKEN"]])
+  for_each  = toset(concat([var.api_secret_env["DATABASE_URL"], var.api_secret_env["SARVAM_CONTEXT_TOKEN"]], values(local.native_function_secret)))
   project   = var.project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -827,13 +878,22 @@ resource "google_cloudfunctions2_function" "sarvam_webhook" {
       tags       = ["attendance-${var.environment}-postgres-client"]
     }
     direct_vpc_egress = "VPC_EGRESS_PRIVATE_RANGES_ONLY"
-    environment_variables = {
+    environment_variables = merge(local.native_function_env, {
       FUNCTION_DB_POOL_MAX  = "1"
       NODE_ENV              = "production"
       ENVIRONMENT           = var.environment
       APP_ENV               = var.environment == "dev" ? "development" : "production"
       DATA_RETENTION_DAYS   = tostring(var.data_retention_days)
       BACKEND_SOURCE_SHA256 = data.archive_file.sarvam_webhook.output_sha256
+    })
+    dynamic "secret_environment_variables" {
+      for_each = local.native_function_secret
+      content {
+        key        = secret_environment_variables.key
+        project_id = var.project_id
+        secret     = secret_environment_variables.value
+        version    = "latest"
+      }
     }
     secret_environment_variables {
       key        = "DATABASE_URL"
@@ -890,18 +950,23 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     max_instance_request_concurrency = 1
     ingress_settings                 = "ALLOW_ALL"
     all_traffic_on_latest_revision   = true
-    environment_variables = {
+    environment_variables = merge(local.native_function_env, {
       NODE_ENV              = "production"
       ENVIRONMENT           = var.environment
       APP_ENV               = var.environment == "dev" ? "development" : "production"
       APP_TIMEZONE          = "Asia/Kolkata"
       BACKEND_SOURCE_SHA256 = data.archive_file.sarvam_webhook.output_sha256
-    }
+      }, contains(["dev", "qa"], var.environment) ? {
+      MOCK_PLATFORM_UPSTREAM_URL   = google_cloud_run_v2_service.mock_athulya[0].uri
+      MOCK_PLATFORM_CLOUD_RUN_AUTH = "true"
+    } : {})
     dynamic "secret_environment_variables" {
-      for_each = {
+      for_each = merge(local.native_function_secret, {
         DATABASE_URL                       = var.worker_secret_env["DATABASE_URL"]
         ATHULYA_CREDENTIALS_ENCRYPTION_KEY = var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"]
-      }
+        }, contains(["dev", "qa"], var.environment) ? {
+        ATHULYA_MOCK_API_KEY = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+      } : {})
       content {
         key        = secret_environment_variables.key
         project_id = var.project_id
@@ -922,13 +987,15 @@ resource "google_cloudfunctions2_function" "athulya_schedule_sync" {
     google_artifact_registry_repository_iam_member.function_build_image_writer,
     google_storage_bucket_object.sarvam_webhook_source,
     google_secret_manager_secret_iam_member.athulya_sync_secrets,
+    google_secret_manager_secret_iam_member.mock_platform_api_key_sync,
+    google_cloud_run_v2_service_iam_member.mock_athulya_invoker,
     google_compute_instance.postgres,
     google_cloudfunctions2_function.sarvam_webhook,
   ]
 }
 
 resource "google_secret_manager_secret_iam_member" "athulya_sync_secrets" {
-  for_each  = toset([var.worker_secret_env["DATABASE_URL"], var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"]])
+  for_each  = toset(concat([var.worker_secret_env["DATABASE_URL"], var.worker_secret_env["ATHULYA_CREDENTIALS_ENCRYPTION_KEY"]], values(local.native_function_secret)))
   project   = var.project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -950,7 +1017,7 @@ resource "google_cloud_scheduler_job" "athulya_schedule_sync" {
   schedule         = "0 */12 * * *"
   time_zone        = "Asia/Kolkata"
   attempt_deadline = "600s"
-  paused           = var.aws_schedule_manager_url == ""
+  paused           = (!local.native_tasks_enabled && var.aws_schedule_manager_url == "") || (var.environment == "qa" && !var.qa_enable_auto_sync) || (var.environment == "dev" && local.native_tasks_enabled && !var.dev_enable_native_auto_sync)
   retry_config {
     retry_count          = 3
     max_retry_duration   = "3600s"
@@ -970,9 +1037,19 @@ resource "google_cloud_scheduler_job" "athulya_schedule_sync" {
   depends_on = [google_cloud_run_v2_service_iam_member.scheduler_invokes_athulya_sync]
 }
 
+# Keep the existing API grant until the legacy queue is drained. The API
+# execution flag prevents new placements there after the reviewed cutover.
 resource "google_cloud_run_v2_service_iam_member" "cloud_tasks_invokes_api" {
   name     = google_cloud_run_v2_service.api.name
   location = google_cloud_run_v2_service.api.location
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.worker.email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "cloud_tasks_invokes_worker" {
+  count    = local.worker_executes_calls ? 1 : 0
+  name     = google_cloud_run_v2_service.worker.name
+  location = google_cloud_run_v2_service.worker.location
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.worker.email}"
 }
@@ -1013,13 +1090,137 @@ resource "google_cloud_run_v2_job" "migrate" {
   depends_on = [google_project_service.required, google_compute_instance.postgres]
 }
 
+
+# Dev and QA standalone Athulya mock. IAM authentication is mandatory; the API key is
+# retained as application-level authentication and fixture state stays in Postgres.
+resource "google_service_account" "mock_athulya" {
+  count        = contains(["dev", "qa"], var.environment) ? 1 : 0
+  account_id   = "attendance-${var.environment}-mock-athulya"
+  display_name = "Attendance ${var.environment} mock Athulya runtime"
+}
+
+resource "google_secret_manager_secret_iam_member" "mock_athulya_database" {
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
+  project   = var.project_id
+  secret_id = var.api_secret_env["DATABASE_URL"]
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.mock_athulya[0].email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "mock_athulya_key" {
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.mock_athulya[0].email}"
+}
+
+resource "google_cloud_run_v2_service" "mock_athulya" {
+  count    = contains(["dev", "qa"], var.environment) ? 1 : 0
+  name     = "attendance-${var.environment}-mock-athulya"
+  project  = var.project_id
+  location = var.region
+  # Publicly routable HTTPS endpoint, but only explicitly authorized IAM
+  # identities can invoke it. No allUsers binding or API Gateway route.
+  ingress = "INGRESS_TRAFFIC_ALL"
+  template {
+    service_account                  = google_service_account.mock_athulya[0].email
+    max_instance_request_concurrency = 10
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 1
+    }
+    containers {
+      image   = var.api_image
+      command = ["node", "src/mock-platform/server.js"]
+      ports { container_port = 4000 }
+      env {
+        name  = "ENVIRONMENT"
+        value = var.environment
+      }
+      env {
+        name  = "MOCK_PLATFORM_STATE_KEY"
+        value = var.default_organization_id
+      }
+      env {
+        name  = "APP_TIMEZONE"
+        value = "Asia/Kolkata"
+      }
+      env {
+        name = "DATABASE_URL"
+        value_source {
+          secret_key_ref {
+            secret  = var.api_secret_env["DATABASE_URL"]
+            version = "latest"
+          }
+        }
+      }
+      env {
+        name = "ATHULYA_MOCK_API_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+            version = "latest"
+          }
+        }
+      }
+      resources {
+        limits   = { cpu = "1", memory = "256Mi" }
+        cpu_idle = true
+      }
+      startup_probe {
+        tcp_socket { port = 4000 }
+        period_seconds    = 5
+        timeout_seconds   = 2
+        failure_threshold = 12
+      }
+    }
+    vpc_access {
+      egress = "PRIVATE_RANGES_ONLY"
+      network_interfaces {
+        network    = google_compute_network.postgres.name
+        subnetwork = google_compute_subnetwork.postgres.name
+        tags       = ["attendance-${var.environment}-postgres-client"]
+      }
+    }
+  }
+  depends_on = [
+    google_project_service.required,
+    google_compute_instance.postgres,
+    google_secret_manager_secret_version.mock_platform_api_key,
+    google_secret_manager_secret_iam_member.mock_athulya_database,
+    google_secret_manager_secret_iam_member.mock_athulya_key,
+  ]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "mock_athulya_invoker" {
+  for_each = contains(["dev", "qa"], var.environment) ? {
+    api    = google_service_account.api.email
+    worker = google_service_account.worker.email
+    sync   = google_service_account.athulya_sync.email
+  } : {}
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.mock_athulya[0].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${each.value}"
+}
+
+resource "google_secret_manager_secret_iam_member" "mock_platform_api_key_sync" {
+  count     = contains(["dev", "qa"], var.environment) ? 1 : 0
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.mock_platform_api_key[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.athulya_sync.email}"
+}
+
 resource "google_cloud_run_v2_service" "api" {
   name     = "attendance-${var.environment}-api"
   location = var.region
   ingress  = "INGRESS_TRAFFIC_ALL"
   template {
     service_account = google_service_account.api.email
-    scaling { max_instance_count = var.environment == "dev" ? 3 : 10 }
+    scaling { max_instance_count = var.environment == "dev" ? 3 : var.environment == "qa" ? 1 : 10 }
     containers {
       image = var.api_image
       ports { container_port = 3000 }
@@ -1034,20 +1235,6 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "ENVIRONMENT"
         value = var.environment
-      }
-      dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
-        content {
-          name  = "DEV_CALL_ALLOWED_PHONES"
-          value = "+916384670687,+919999900001"
-        }
-      }
-      dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
-        content {
-          name  = "DEV_CALL_RECIPIENT_MODE"
-          value = var.dev_call_recipient_mode
-        }
       }
       env {
         name  = "APP_ENV"
@@ -1086,14 +1273,21 @@ resource "google_cloud_run_v2_service" "api" {
         value = "sarvam"
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name  = "MOCK_PLATFORM_UPSTREAM_URL"
-          value = "http://localhost:4000"
+          value = google_cloud_run_v2_service.mock_athulya[0].uri
         }
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
+        content {
+          name  = "MOCK_PLATFORM_CLOUD_RUN_AUTH"
+          value = "true"
+        }
+      }
+      dynamic "env" {
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name = "ATHULYA_MOCK_API_KEY"
           value_source {
@@ -1172,6 +1366,17 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "CALL_TASK_INVOKER_SERVICE_ACCOUNT"
         value = google_service_account.worker.email
       }
+      env {
+        name  = "CALL_TASK_EXECUTION_OWNER"
+        value = local.worker_executes_calls ? "worker" : "api"
+      }
+      dynamic "env" {
+        for_each = local.native_task_env
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
       dynamic "env" {
         for_each = local.api_runtime_secret_env
         content {
@@ -1184,51 +1389,9 @@ resource "google_cloud_run_v2_service" "api" {
           }
         }
       }
-      resources { limits = { cpu = "1", memory = "1Gi" } }
-    }
-    dynamic "containers" {
-      for_each = var.environment == "dev" ? [1] : []
-      content {
-        name    = "mock-athulya"
-        image   = var.api_image
-        command = ["node", "src/mock-platform/server.js"]
-        env {
-          name  = "PORT"
-          value = "4000"
-        }
-        env {
-          name = "DATABASE_URL"
-          value_source {
-            secret_key_ref {
-              secret  = local.api_runtime_secret_env["DATABASE_URL"]
-              version = "latest"
-            }
-          }
-        }
-        env {
-          name  = "MOCK_PLATFORM_STATE_KEY"
-          value = var.default_organization_id
-        }
-        env {
-          name  = "APP_TIMEZONE"
-          value = "Asia/Kolkata"
-        }
-        env {
-          name = "ATHULYA_MOCK_API_KEY"
-          value_source {
-            secret_key_ref {
-              secret  = google_secret_manager_secret.mock_platform_api_key[0].secret_id
-              version = "latest"
-            }
-          }
-        }
-        startup_probe {
-          tcp_socket { port = 4000 }
-          period_seconds    = 5
-          timeout_seconds   = 2
-          failure_threshold = 12
-        }
-        resources { limits = { cpu = "0.5", memory = "256Mi" } }
+      resources {
+        limits   = { cpu = "1", memory = "1Gi" }
+        cpu_idle = true
       }
     }
     vpc_access {
@@ -1250,20 +1413,22 @@ resource "google_cloud_run_v2_service" "api" {
     google_secret_manager_secret_version.recordings_secret_key,
     google_secret_manager_secret_iam_member.mock_platform_api_key,
     google_secret_manager_secret_version.mock_platform_api_key,
+    google_cloud_run_v2_service_iam_member.mock_athulya_invoker,
   ]
 }
 
 resource "google_cloud_run_v2_service" "worker" {
-  name     = "attendance-${var.environment}-worker"
-  location = var.region
-  project  = var.project_id
-  ingress  = "INGRESS_TRAFFIC_ALL"
+  name             = "attendance-${var.environment}-worker"
+  location         = var.region
+  project          = var.project_id
+  ingress          = "INGRESS_TRAFFIC_ALL"
+  custom_audiences = local.worker_executes_calls ? [local.worker_task_origin] : []
   template {
-    timeout                          = "110s"
-    max_instance_request_concurrency = 1
+    timeout                          = local.native_tasks_enabled ? "540s" : "110s"
+    max_instance_request_concurrency = local.native_tasks_enabled ? 12 : 1
     scaling {
       min_instance_count = 0
-      max_instance_count = var.environment == "dev" ? 2 : 5
+      max_instance_count = local.native_tasks_enabled ? 5 : var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5
     }
     service_account = google_service_account.worker.email
     containers {
@@ -1282,20 +1447,6 @@ resource "google_cloud_run_v2_service" "worker" {
         name  = "ENVIRONMENT"
         value = var.environment
       }
-      dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
-        content {
-          name  = "DEV_CALL_ALLOWED_PHONES"
-          value = "+916384670687,+919999900001"
-        }
-      }
-      dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
-        content {
-          name  = "DEV_CALL_RECIPIENT_MODE"
-          value = var.dev_call_recipient_mode
-        }
-      }
       env {
         name  = "APP_ENV"
         value = var.environment == "dev" ? "development" : "production"
@@ -1310,17 +1461,24 @@ resource "google_cloud_run_v2_service" "worker" {
       }
       env {
         name  = "AWS_SCHEDULE_MANAGER_URL"
-        value = var.aws_schedule_manager_url
+        value = local.native_tasks_enabled ? "" : var.aws_schedule_manager_url
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name  = "MOCK_PLATFORM_UPSTREAM_URL"
-          value = "http://localhost:4000"
+          value = google_cloud_run_v2_service.mock_athulya[0].uri
         }
       }
       dynamic "env" {
-        for_each = var.environment == "dev" ? [1] : []
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
+        content {
+          name  = "MOCK_PLATFORM_CLOUD_RUN_AUTH"
+          value = "true"
+        }
+      }
+      dynamic "env" {
+        for_each = contains(["dev", "qa"], var.environment) ? [1] : []
         content {
           name = "ATHULYA_MOCK_API_KEY"
           value_source {
@@ -1424,8 +1582,19 @@ resource "google_cloud_run_v2_service" "worker" {
         value = google_service_account.worker.email
       }
       env {
+        name  = "CALL_TASK_EXECUTION_OWNER"
+        value = local.worker_executes_calls ? "worker" : "api"
+      }
+      env {
         name  = "CALL_TASK_TARGET_URL"
         value = local.call_task_url
+      }
+      dynamic "env" {
+        for_each = local.native_task_env
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
       dynamic "env" {
         for_each = local.worker_runtime_secret_env
@@ -1439,51 +1608,9 @@ resource "google_cloud_run_v2_service" "worker" {
           }
         }
       }
-      resources { limits = { cpu = "1", memory = "1Gi" } }
-    }
-    dynamic "containers" {
-      for_each = var.environment == "dev" ? [1] : []
-      content {
-        name    = "mock-athulya"
-        image   = var.api_image
-        command = ["node", "src/mock-platform/server.js"]
-        env {
-          name  = "PORT"
-          value = "4000"
-        }
-        env {
-          name = "DATABASE_URL"
-          value_source {
-            secret_key_ref {
-              secret  = local.worker_runtime_secret_env["DATABASE_URL"]
-              version = "latest"
-            }
-          }
-        }
-        env {
-          name  = "MOCK_PLATFORM_STATE_KEY"
-          value = var.default_organization_id
-        }
-        env {
-          name  = "APP_TIMEZONE"
-          value = "Asia/Kolkata"
-        }
-        env {
-          name = "ATHULYA_MOCK_API_KEY"
-          value_source {
-            secret_key_ref {
-              secret  = google_secret_manager_secret.mock_platform_api_key[0].secret_id
-              version = "latest"
-            }
-          }
-        }
-        startup_probe {
-          tcp_socket { port = 4000 }
-          period_seconds    = 5
-          timeout_seconds   = 2
-          failure_threshold = 12
-        }
-        resources { limits = { cpu = "0.5", memory = "256Mi" } }
+      resources {
+        limits   = { cpu = "1", memory = "1Gi" }
+        cpu_idle = true
       }
     }
     vpc_access {
@@ -1506,6 +1633,7 @@ resource "google_cloud_run_v2_service" "worker" {
     google_secret_manager_secret_version.recordings_secret_key,
     google_secret_manager_secret_iam_member.mock_platform_api_key,
     google_secret_manager_secret_version.mock_platform_api_key,
+    google_cloud_run_v2_service_iam_member.mock_athulya_invoker,
   ]
 }
 
@@ -1516,9 +1644,9 @@ resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker" {
   member   = "serviceAccount:${google_service_account.api_gateway.email}"
 }
 
-# Dev-only manual-import wakeup. No EventBridge dependency and no call dispatch.
+# Dev/QA manual-import wakeup. No EventBridge dependency and no call dispatch.
 resource "google_cloud_run_v2_service_iam_member" "scheduler_invokes_import_worker" {
-  count    = var.environment == "dev" ? 1 : 0
+  count    = contains(["dev", "qa"], var.environment) ? 1 : 0
   project  = var.project_id
   name     = google_cloud_run_v2_service.worker.name
   location = google_cloud_run_v2_service.worker.location
@@ -1527,10 +1655,11 @@ resource "google_cloud_run_v2_service_iam_member" "scheduler_invokes_import_work
 }
 
 resource "google_cloud_scheduler_job" "import_worker" {
-  count            = var.environment == "dev" ? 1 : 0
+  count            = var.environment == "dev" || (var.environment == "qa" && !local.native_tasks_enabled) ? 1 : 0
   project          = var.project_id
   name             = "attendance-${var.environment}-import-worker"
   description      = "Drain due manual Athulya import jobs without running outbound call dispatch or maintenance."
+  paused           = local.native_tasks_enabled
   region           = var.region
   schedule         = "* * * * *"
   time_zone        = "Asia/Kolkata"
@@ -1593,7 +1722,7 @@ resource "google_cloud_run_v2_service" "frontend" {
   ingress             = "INGRESS_TRAFFIC_ALL"
   deletion_protection = false
   template {
-    scaling { max_instance_count = var.environment == "dev" ? 3 : 10 }
+    scaling { max_instance_count = var.environment == "dev" ? 3 : var.environment == "qa" ? 1 : 10 }
     containers {
       image = var.frontend_image
       ports { container_port = 4173 }
