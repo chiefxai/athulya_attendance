@@ -3,6 +3,8 @@
 const { Pool } = require("pg");
 const { createNativeTaskPublisher } = require("../infrastructure/queue/native-task-publisher");
 const { runNativeOutboxWakeup } = require("../infrastructure/queue/native-outbox-wakeup");
+const { createNativeDeliveryRecovery } = require("../infrastructure/queue/native-delivery-recovery");
+const { repairMissingNativeVerification } = require("../infrastructure/queue/native-verification-repair");
 
 // Standalone publisher, never an HTTP worker or a call execution loop.
 // Explicitly restricted to native Dev; deployment remains opt-in.
@@ -51,7 +53,15 @@ async function main(env = process.env) {
       throw new Error("Dev database or outbox wakeup migration is not ready");
     }
     console.info("[native-outbox] Dev publisher starting");
-    await runNativeOutboxWakeup({ listenerPool, pool, publisher, signal: signal.signal });
+    const delivery = createNativeDeliveryRecovery({ pool, env });
+    const recovery = {
+      nextDelay: delivery.nextDelay,
+      async recover() {
+        await repairMissingNativeVerification(pool);
+        return delivery.recover();
+      }
+    };
+    await runNativeOutboxWakeup({ listenerPool, pool, publisher, recovery, signal: signal.signal });
   } finally {
     process.removeListener("SIGTERM", stop);
     process.removeListener("SIGINT", stop);

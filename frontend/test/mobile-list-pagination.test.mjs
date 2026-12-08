@@ -41,7 +41,7 @@ test("directory lists share caregiver layout and stack primary name and identifi
   assert.ok(source.includes("<Card sx={operationsListCardSx}>"),page);
   assert.ok(source.includes("<OperationsTable sx={operationsListTableSx}>"),page);
   assert.ok(source.includes("sx={{ minWidth: 850 }}"),page);
-  assert.match(source, /<DirectoryNameLink[^>]+\/>\s*<Typography variant="caption" color="text.secondary" display="block">/,page);
+  assert.match(source, /<DirectoryNameLink[^\n]*?\/>\s*<Typography variant="caption" color="text.secondary" display="block">/,page);
   assert.ok(source.includes("{query.isLoading && <LinearProgress />}"),page);
   assert.ok(source.includes("sx={operationsListPaginationSx}"),page);
   assert.doesNotMatch(source, /<CardContent sx=\{\{ display: "flex"/,page);
