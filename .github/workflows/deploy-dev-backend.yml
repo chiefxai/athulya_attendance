@@ -132,7 +132,7 @@ jobs:
             -target=google_cloudfunctions2_function.athulya_schedule_sync \
             -out="$RUNNER_TEMP/backend.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/backend.tfplan" > "$RUNNER_TEMP/backend-plan.json"
-          jq -e 'all(.resource_changes[]?; ((.address | test("^google_.*\\\\.frontend(_[a-z_]+)?(\\\\[0\\\\])?$")) | not) or (.change.actions == ["no-op"] or .change.actions == ["read"]))' "$RUNNER_TEMP/backend-plan.json" >/dev/null
+          jq -e 'all(.resource_changes[]?; ((.address | contains(".frontend")) | not) or (.change.actions == ["no-op"] or .change.actions == ["read"]))' "$RUNNER_TEMP/backend-plan.json" >/dev/null
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/backend-plan.json" --provider gcp --environment dev
           terraform -chdir=infra/gcp apply -lock-timeout=10m -input=false -auto-approve "$RUNNER_TEMP/backend.tfplan"
       - name: Verify backend functions use the released source
