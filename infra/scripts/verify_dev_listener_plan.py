@@ -33,7 +33,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def vm_update(before, after, actions):
+def vm_update(before, after, actions, *, enabled=False, image=""):
     require(actions == ["update"], "Listener preparation cannot create, delete or replace the database VM")
     require(before.get("name") == after.get("name") == "attendance-dev-postgres"
             and before.get("zone") == after.get("zone") == REGION + "-a",
@@ -70,8 +70,8 @@ def vm_update(before, after, actions):
         config = json.loads(base64.b64decode(match.group(1), validate=True))
     except (ValueError, TypeError, binascii.Error):
         raise ValueError("Invalid embedded listener configuration") from None
-    require(config.get("enabled") is False and config.get("image") == "",
-            "Listener must remain disabled during preparation")
+    require(config.get("enabled") is enabled and config.get("image") == image,
+            "Listener configuration does not match the reviewed activation state")
     require(config.get("env", {}).get("ENVIRONMENT") == "dev"
             and config.get("env", {}).get("GOOGLE_CLOUD_PROJECT") == PROJECT,
             "Wrong embedded listener environment")

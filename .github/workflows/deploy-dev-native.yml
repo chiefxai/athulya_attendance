@@ -10,7 +10,7 @@ on:
       phase:
         description: "Prepare queues or disabled listener, fence legacy ingress, activate runtime, or enable schedulers"
         type: choice
-        options: [prepare, fence, activate, enable, listener-prepare]
+        options: [prepare, fence, activate, enable, listener-prepare, listener-activate]
         default: prepare
       operation:
         description: "Review only, or apply a reviewed action/state token"
@@ -59,7 +59,7 @@ jobs:
             token="$(jq -r '.review_token // ""' "$request")"
             confirmed="$(jq -r '.cutover_confirmed // false' "$request")"
           fi
-          [[ "$phase" =~ ^(prepare|fence|activate|enable|listener-prepare)$ ]]
+          [[ "$phase" =~ ^(prepare|fence|activate|enable|listener-prepare|listener-activate)$ ]]
           [[ "$operation" =~ ^(plan|apply)$ ]]
           [[ "$confirmed" =~ ^(true|false)$ ]]
           if [[ "$phase" == listener-prepare && "$operation" == apply ]]; then
@@ -68,6 +68,11 @@ jobs:
               echo "Listener preparation apply requires manual dispatch and explicit readiness confirmation." >&2
               exit 1
             }
+          fi
+          # Activation is preview-only until the exact live plan and guest/network readiness are reviewed.
+          if [[ "$phase" == listener-activate && "$operation" != plan ]]; then
+            echo "Listener activation is plan-only pending review of the exact VM and OS policy update." >&2
+            exit 1
           fi
           # Do not activate delivery while event-driven recovery is incomplete.
           if [[ "$phase" == enable && "$operation" == apply ]]; then
@@ -174,6 +179,22 @@ jobs:
             jq -e '.dev_outbox_listener_managed==true and .dev_outbox_listener_enabled==false and .dev_outbox_listener_image==""' infra/environments/dev/native-listener-settings.json >/dev/null
             jq '.dev_outbox_listener_managed=true | .dev_outbox_listener_enabled=false | .dev_outbox_listener_image=""' "$RUNNER_TEMP/dev-native.json" > "$RUNNER_TEMP/dev-native-normalized.json"
             mv "$RUNNER_TEMP/dev-native-normalized.json" "$RUNNER_TEMP/dev-native.json"
+          elif [[ "$PHASE" == listener-activate ]]; then
+            release=infra/environments/dev/native-listener-release.json
+            jq -e '.dev_outbox_listener_managed==true and .dev_outbox_listener_enabled==false and .dev_outbox_listener_image==""' infra/environments/dev/native-listener-settings.json >/dev/null
+            expected_tag="$(jq -er .image_tag "$release")"
+            expected_digest="$(jq -er .image_digest "$release")"
+            test "$api" = "$expected_tag"
+            [[ "$expected_digest" =~ ^asia-south1-docker\.pkg\.dev/chief-voice-515315/attendance-dev-images/attendance-api@sha256:[a-f0-9]{64}$ ]]
+            digest="$(gcloud artifacts docker images describe "$api" --project "$PROJECT" --format='value(image_summary.digest)')"
+            test "${api%:*}@$digest" = "$expected_digest"
+            for svc in attendance-dev-api attendance-dev-worker; do
+              gcloud run services describe "$svc" --project "$PROJECT" --region "$REGION" --format=json |
+                jq -e '.status.latestReadyRevisionName==.status.latestCreatedRevisionName and any(.spec.template.spec.containers[0].env[]; .name=="NATIVE_TASKS_ENABLED" and .value=="true")' >/dev/null
+            done
+            jq --arg image "$expected_digest" '.dev_outbox_listener_enabled=true | .dev_outbox_listener_image=$image' "$RUNNER_TEMP/dev-native.json" > "$RUNNER_TEMP/dev-native-normalized.json"
+            mv "$RUNNER_TEMP/dev-native-normalized.json" "$RUNNER_TEMP/dev-native.json"
+            echo "Reviewed backend release digest verified; activation is plan-only."
           fi
       - name: Create and review guarded GCP plan
         run: |
@@ -184,7 +205,7 @@ jobs:
             extra=(-target=google_cloud_tasks_queue.native_background -target=google_cloud_tasks_queue_iam_member.native_publishers -target=google_service_account_iam_member.native_publishers_attach_worker_identity)
           elif [[ "$PHASE" == fence ]]; then
             extra=(-target=google_cloud_run_v2_service_iam_member.gateway_invokes_worker)
-          elif [[ "$PHASE" == listener-prepare ]]; then
+          elif [[ "$PHASE" == listener-prepare || "$PHASE" == listener-activate ]]; then
             bash infra/scripts/check_dev_listener_prerequisites.sh "$PROJECT" "$REGION"
             extra=(-target=google_os_config_os_policy_assignment.dev_outbox_listener)
           elif [[ "$PHASE" == enable ]]; then
@@ -201,7 +222,7 @@ jobs:
           jq -r ' .resource_changes[] | select(.mode=="managed" and .change.actions!=["no-op"]) | "\(.address) : \(.change.actions|join(",")) (deposed=\(has("deposed")))" ' "$RUNNER_TEMP/dev-native-plan.json"
           terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-after.json"
           test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-before.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-after.json")"
-          source_digest="$(git rev-parse HEAD:infra/gcp HEAD:backend HEAD:infra/scripts HEAD:infra/environments/dev/native-listener-settings.json HEAD:.github/workflows | sha256sum | cut -d ' ' -f 1)"
+          source_digest="$(git rev-parse HEAD:infra/gcp HEAD:backend HEAD:infra/scripts HEAD:infra/environments/dev/native-listener-settings.json HEAD:infra/environments/dev/native-listener-release.json HEAD:.github/workflows | sha256sum | cut -d ' ' -f 1)"
           token="$(python infra/scripts/verify_dev_native_plan.py --plan "$RUNNER_TEMP/dev-native-plan.json" --state "$RUNNER_TEMP/dev-native-after.json" --inputs "$RUNNER_TEMP/dev-native.json" --phase "$PHASE" --project "$PROJECT" --commit "$source_digest")"
           echo "Review token: $token"
           echo "Review token: $token" >> "$GITHUB_STEP_SUMMARY"
@@ -209,7 +230,7 @@ jobs:
             test "$token" = "$REVIEW" || { echo "Review token mismatch: run a fresh plan before applying."; exit 1; }
           fi
       - name: Verify effective GCP worker isolation before activation plan is accepted
-        if: needs.request.outputs.operation == 'plan' && (needs.request.outputs.phase == 'activate' || needs.request.outputs.phase == 'enable')
+        if: needs.request.outputs.operation == 'plan' && (needs.request.outputs.phase == 'activate' || needs.request.outputs.phase == 'enable' || needs.request.outputs.phase == 'listener-activate')
         run: |
           set -euo pipefail
           bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")" plan

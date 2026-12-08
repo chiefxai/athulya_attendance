@@ -1,7 +1,7 @@
 {
-  "phase": "listener-prepare",
+  "phase": "listener-activate",
   "operation": "plan",
   "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "listener-prepare-after-partial-apply-diagnostics"
+  "request_id": "listener-activation-preview-pinned-tested-release"
 }
