@@ -250,6 +250,21 @@ class WorkflowSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check({"resource_changes": [resource]}, "enable", "dev-project")
 
+    def test_native_fence_requires_effective_iam_denial_before_http_acceptance(self):
+        script = (ROOT / "infra/scripts/verify_dev_worker_fence.sh").read_text()
+        workflow = (ROOT / ".github/workflows/deploy-dev-native.yml").read_text()
+        self.assertIn("gcloud api-gateway gateways describe", script)
+        self.assertIn(".gatewayConfig.backendConfig.googleServiceAccount==$principal", script)
+        self.assertIn("gcloud policy-intelligence troubleshoot-policy iam", script)
+        self.assertIn('.allowPolicyExplanation.allowAccessState=="ALLOW_ACCESS_STATE_NOT_GRANTED"', script)
+        self.assertIn('.overallAccessState=="CANNOT_ACCESS"', script)
+        self.assertLess(script.index('exit 1'), script.index('case "$status" in 401|403)'))
+        self.assertIn('for origin in "https://$gateway" "$worker"', script)
+        self.assertIn('"$worker/health-check"', script)
+        self.assertIn('test "$failed" = 0', script)
+        self.assertNotIn("gcloud services enable", script)
+        self.assertIn("Verify effective GCP worker isolation before activation plan is accepted", workflow)
+
     def test_dev_native_workflow_requires_review_and_starts_plan_only(self):
         import json
         workflow = (ROOT / ".github/workflows/deploy-dev-native.yml").read_text()
