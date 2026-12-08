@@ -374,7 +374,7 @@ gcloud() { printf '123456789012345678901\\n'; }
         workflow = (ROOT / ".github/workflows/deploy-dev-native.yml").read_text()
         request = json.loads((ROOT / "infra/environments/dev/native-cutover-request.json").read_text())
         self.assertIn(request["operation"], ("plan", "apply"))
-        self.assertIn(request["phase"], ("prepare", "fence", "activate", "enable"))
+        self.assertIn(request["phase"], ("prepare", "fence", "activate", "enable", "listener-prepare"))
         self.assertIn("default: plan", workflow)
         if request["operation"] == "apply":
             self.assertRegex(request["review_token"], r"^[a-f0-9]{64}$")

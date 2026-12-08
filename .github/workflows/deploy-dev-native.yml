@@ -10,7 +10,7 @@ on:
       phase:
         description: "Prepare queues, fence legacy worker ingress, activate runtime, or enable schedulers"
         type: choice
-        options: [prepare, fence, activate, enable]
+        options: [prepare, fence, activate, enable, listener-prepare]
         default: prepare
       operation:
         description: "Review only, or apply a reviewed action/state token"
@@ -59,9 +59,13 @@ jobs:
             token="$(jq -r '.review_token // ""' "$request")"
             confirmed="$(jq -r '.cutover_confirmed // false' "$request")"
           fi
-          [[ "$phase" =~ ^(prepare|fence|activate|enable)$ ]]
+          [[ "$phase" =~ ^(prepare|fence|activate|enable|listener-prepare)$ ]]
           [[ "$operation" =~ ^(plan|apply)$ ]]
           [[ "$confirmed" =~ ^(true|false)$ ]]
+          if [[ "$phase" == listener-prepare && "$operation" != plan ]]; then
+            echo "Listener preparation is plan-only until live readiness is verified." >&2
+            exit 1
+          fi
           # Do not activate delivery while event-driven recovery is incomplete.
           if [[ "$phase" == enable && "$operation" == apply ]]; then
             echo "Dev scheduler activation blocked until event-driven recovery is implemented and validated." >&2
@@ -160,6 +164,12 @@ jobs:
             .sarvam_provider_max_concurrent_calls=4 | .sarvam_provider_max_calls_per_second=0.333333 |
             .call_tasks_max_dispatches_per_second=0.25 | .call_tasks_max_concurrent_dispatches=4
           ' "$RUNNER_TEMP/dev-native-input.json" > "$RUNNER_TEMP/dev-native.json"
+          jq -s '.[0] * .[1]' "$RUNNER_TEMP/dev-native.json" infra/environments/dev/native-listener-settings.json > "$RUNNER_TEMP/dev-native-normalized.json"
+          mv "$RUNNER_TEMP/dev-native-normalized.json" "$RUNNER_TEMP/dev-native.json"
+          if [[ "$PHASE" == listener-prepare ]]; then
+            jq '.dev_outbox_listener_managed=true | .dev_outbox_listener_enabled=false | .dev_outbox_listener_image=""' "$RUNNER_TEMP/dev-native.json" > "$RUNNER_TEMP/dev-native-normalized.json"
+            mv "$RUNNER_TEMP/dev-native-normalized.json" "$RUNNER_TEMP/dev-native.json"
+          fi
       - name: Create and review guarded GCP plan
         run: |
           set -euo pipefail
@@ -169,6 +179,15 @@ jobs:
             extra=(-target=google_cloud_tasks_queue.native_background -target=google_cloud_tasks_queue_iam_member.native_publishers -target=google_service_account_iam_member.native_publishers_attach_worker_identity)
           elif [[ "$PHASE" == fence ]]; then
             extra=(-target=google_cloud_run_v2_service_iam_member.gateway_invokes_worker)
+          elif [[ "$PHASE" == listener-prepare ]]; then
+            for q in attendance-dev-sarvam-call-dispatch attendance-dev-native-jobs attendance-dev-native-verify; do
+              test "$(gcloud tasks queues describe "$q" --project "$PROJECT" --location "$REGION" --format='value(state)')" = PAUSED
+            done
+            for name in attendance-dev-import-worker attendance-dev-athulya-twice-daily-sync attendance-dev-native-reconcile attendance-dev-native-retention; do
+              test "$(gcloud scheduler jobs describe "$name" --project "$PROJECT" --location "$REGION" --format='value(state)')" = PAUSED
+            done
+            gcloud compute instances describe attendance-dev-postgres --project "$PROJECT" --zone "$REGION-a" --format=json | jq -e '.status=="RUNNING" and .deletionProtection==true' >/dev/null
+            extra=(-target=google_os_config_os_policy_assignment.dev_outbox_listener)
           elif [[ "$PHASE" == enable ]]; then
             extra=(-target=google_cloud_scheduler_job.athulya_schedule_sync -target=google_cloud_scheduler_job.native_maintenance)
           fi
@@ -179,7 +198,7 @@ jobs:
           jq -r ' .resource_changes[] | select(.mode=="managed" and .change.actions!=["no-op"]) | "\(.address) : \(.change.actions|join(",")) (deposed=\(has("deposed")))" ' "$RUNNER_TEMP/dev-native-plan.json"
           terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-after.json"
           test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-before.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-after.json")"
-          source_digest="$(git rev-parse HEAD:infra/gcp HEAD:backend HEAD:infra/scripts HEAD:.github/workflows | sha256sum | cut -d ' ' -f 1)"
+          source_digest="$(git rev-parse HEAD:infra/gcp HEAD:backend HEAD:infra/scripts HEAD:infra/environments/dev/native-listener-settings.json HEAD:.github/workflows | sha256sum | cut -d ' ' -f 1)"
           token="$(python infra/scripts/verify_dev_native_plan.py --plan "$RUNNER_TEMP/dev-native-plan.json" --state "$RUNNER_TEMP/dev-native-after.json" --inputs "$RUNNER_TEMP/dev-native.json" --phase "$PHASE" --project "$PROJECT" --commit "$source_digest")"
           echo "Review token: $token"
           echo "Review token: $token" >> "$GITHUB_STEP_SUMMARY"

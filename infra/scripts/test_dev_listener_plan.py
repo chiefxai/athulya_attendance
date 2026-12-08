@@ -1,0 +1,49 @@
+import base64
+import json
+import unittest
+from verify_dev_listener_plan import check_listener_plan, PROJECT, REGION, VM, MEMBER
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+def resource(address, before, after, actions):
+    return {"address": address, "mode": "managed", "change": {"before": before, "after": after, "actions": actions}}
+
+class DevListenerPlanTests(unittest.TestCase):
+    def test_metadata_only_vm_preparation(self):
+        config = {"enabled": False, "image": "", "env": {"ENVIRONMENT": "dev", "GOOGLE_CLOUD_PROJECT": PROJECT}}
+        encoded = base64.b64encode(json.dumps(config).encode()).decode()
+        script = (ROOT / "infra/gcp/native-outbox-vm.sh.tftpl").read_text().replace("${config_b64}", encoded)
+        before = {"name": "attendance-dev-postgres", "zone": REGION + "-a",
+                  "deletion_protection": True, "machine_type": "e2-medium",
+                  "metadata": {"enable-oslogin": "TRUE"}, "labels": {}, "metadata_startup_script": "unchanged"}
+        after = {**before, "labels": {"attendance-outbox": "dev-postgres"},
+                 "metadata": {**before["metadata"], "enable-osconfig": "TRUE",
+                              "attendance-outbox-script": base64.b64encode(script.encode()).decode()}}
+        self.assertEqual(check_listener_plan({"resource_changes": [resource(VM,before,after,["update"])]},PROJECT),
+                         [(VM,["update"])])
+        with self.assertRaisesRegex(ValueError,"Unexpected database VM attribute"):
+            check_listener_plan({"resource_changes":[resource(VM,before,{**after,"machine_type":"e2-standard-4"},["update"])]},PROJECT)
+        with self.assertRaises(ValueError):
+            check_listener_plan({"resource_changes":[resource(VM,before,after,["delete","create"])]},PROJECT)
+    def test_does_not_allow_queue_changes(self):
+        for address in ["google_cloud_tasks_queue.sarvam_call_dispatch","google_compute_disk.postgres_boot",
+                        "google_cloud_run_v2_service.worker","google_cloud_scheduler_job.athulya_schedule_sync"]:
+            with self.assertRaises(ValueError):
+                check_listener_plan({"resource_changes":[resource(address,{},{"paused":False},["update"])]},PROJECT)
+    def test_scope_of_task_reader(self):
+        address='google_cloud_tasks_queue_iam_member.dev_outbox_delivery_reader["calls"]'
+        after={"project":PROJECT,"name":"attendance-dev-sarvam-call-dispatch","location":REGION,
+               "role":f"projects/{PROJECT}/roles/attendanceDevOutboxDeliveryReader","member":MEMBER}
+        self.assertEqual(len(check_listener_plan({"resource_changes":[resource(address,None,after,["create"])]},PROJECT)),1)
+        with self.assertRaises(ValueError):
+            check_listener_plan({"resource_changes":[resource(address,None,{**after,"role":"roles/cloudtasks.admin"},["create"])]},PROJECT)
+    def test_settings_and_plan_only_guard(self):
+        settings=json.loads((ROOT/"infra/environments/dev/native-listener-settings.json").read_text())
+        self.assertFalse(settings["dev_outbox_listener_managed"])
+        self.assertFalse(settings["dev_outbox_listener_enabled"])
+        workflow=(ROOT/".github/workflows/deploy-dev-native.yml").read_text()
+        self.assertIn('if [[ "$phase" == listener-prepare && "$operation" != plan ]]',workflow)
+        backend=(ROOT/".github/workflows/deploy-dev-backend.yml").read_text()
+        self.assertIn('native-listener-settings.json',backend)
+        self.assertIn('google_compute_instance.postgres',backend)

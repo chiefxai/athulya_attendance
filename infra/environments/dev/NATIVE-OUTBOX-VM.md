@@ -40,3 +40,22 @@ Do not remove the scheduler activation hold until missing/exhausted delivery,
 capacity recovery, stale calls and due follow-up recovery are implemented and
 validated. The Terraform workflow must also persist these opt-in settings
 before any live use. This change is deliberately disabled by default.
+
+## Guarded preparation plan
+
+The repository now tracks the three listener settings in `native-listener-settings.json`.
+Ordinary Dev backend deployments and the native cutover workflow read that file.
+The `listener-prepare` phase constructs a prospective managed-but-disabled configuration;
+it checks paused queues/schedulers and the exact existing VM, and allows only scoped
+metadata, OS policy and IAM changes. It is deliberately plan-only. The plan token
+is not authorization to start the listener. No secret changes or queue activation.
+
+Before implementing a protected apply: inspect the actual plan, verify OS Config
+agent and API, database/VM capacity, backup, migration 040 and fresh IAM evidence;
+confirm job/task identities again (past snapshots are insufficient). Keep flags false
+until that review. Test the listener against a disposable PostgreSQL and Cloud Tasks
+fixture, including expired running delivery races, ambiguous call reservation handling,
+notification loss, and shutdown/reconnect. Existing active dispatch can race lease
+recovery; do not enable queues until the native claim path and listener use a consistent
+fence. Confirm slot release for definitively rejected placement, and operator handling
+of ambiguous placement. The scheduler enable hold remains in force.

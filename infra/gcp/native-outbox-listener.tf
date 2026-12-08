@@ -97,7 +97,7 @@ resource "google_cloud_tasks_queue_iam_member" "dev_outbox_delivery_reader" {
   project  = var.project_id
   location = var.region
   name     = each.value
-  role     = google_project_iam_custom_role.dev_outbox_delivery_reader[0].name
+  role     = "projects/${var.project_id}/roles/${google_project_iam_custom_role.dev_outbox_delivery_reader[0].role_id}"
   member   = "serviceAccount:${google_service_account.postgres_vm.email}"
 }
 

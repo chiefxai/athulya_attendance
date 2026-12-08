@@ -7,6 +7,7 @@ import re
 import sys
 from pathlib import Path
 from verify_plan_resources import validate
+from verify_dev_listener_plan import check_listener_plan
 
 PREPARE = {
     "google_cloud_tasks_queue.native_background",
@@ -87,6 +88,8 @@ def obsolete_source_zip(plan, resource, project):
 
 def check(plan, phase, project):
     validate(plan, "gcp", "dev")
+    if phase == "listener-prepare":
+        return check_listener_plan(plan, project)
     allowed = PREPARE if phase == "prepare" else {FENCE} if phase == "fence" else ENABLE if phase == "enable" else RUNTIME
     changes = []
     for resource in plan.get("resource_changes", []):
@@ -157,7 +160,7 @@ def main():
     p.add_argument("--plan", required=True)
     p.add_argument("--state", required=True)
     p.add_argument("--inputs", required=True)
-    p.add_argument("--phase", choices=["prepare", "fence", "activate", "enable"], required=True)
+    p.add_argument("--phase", choices=["prepare", "fence", "activate", "enable", "listener-prepare"], required=True)
     p.add_argument("--project", required=True)
     p.add_argument("--commit", required=True)
     args = p.parse_args()

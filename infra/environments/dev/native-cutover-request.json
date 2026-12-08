@@ -1,7 +1,7 @@
 {
-  "phase": "enable",
+  "phase": "listener-prepare",
   "operation": "plan",
   "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "enable-native-schedulers-plan-after-113"
+  "request_id": "prepare-disabled-outbox-listener-plan"
 }

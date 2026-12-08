@@ -90,6 +90,8 @@ jobs:
           mv "$RUNNER_TEMP/gcp.normalized.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           printf 'bucket = "%s"\nprefix = "attendance/dev/gcp"\n' "$GCP_STATE_BUCKET" > "$RUNNER_TEMP/gcp.backend.hcl"
           terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/gcp.backend.hcl"
+          jq -s '.[0] * .[1]' "$RUNNER_TEMP/gcp.auto.tfvars.json" infra/environments/dev/native-listener-settings.json > "$RUNNER_TEMP/gcp.normalized.json"
+          mv "$RUNNER_TEMP/gcp.normalized.json" "$RUNNER_TEMP/gcp.auto.tfvars.json"
           GATEWAY_HOST="$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
           test -n "$GATEWAY_HOST"
           jq --arg origin "https://$GATEWAY_HOST" '.sarvam_gateway_origin=$origin' "$RUNNER_TEMP/gcp.auto.tfvars.json" > "$RUNNER_TEMP/gcp.normalized.json"
@@ -133,6 +135,9 @@ jobs:
             -target=google_cloudfunctions2_function.athulya_schedule_sync \
             -out="$RUNNER_TEMP/backend.tfplan"
           terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/backend.tfplan" > "$RUNNER_TEMP/backend-plan.json"
+          # The database VM is a backend dependency, but VM listener changes
+          # are reserved for the separately reviewed native listener workflow.
+          jq -e 'all(.resource_changes[]?; ((.address == "google_compute_instance.postgres" or (.address | contains(".dev_outbox_"))) | not) or (.change.actions == ["no-op"] or .change.actions == ["read"]))' "$RUNNER_TEMP/backend-plan.json" >/dev/null
           # Backend releases must never update, create or delete a legacy frontend.
           jq -e 'all(.resource_changes[]?; ((.address | contains(".frontend")) | not) or (.change.actions == ["no-op"] or .change.actions == ["read"]))' "$RUNNER_TEMP/backend-plan.json" >/dev/null
           python infra/scripts/verify_plan_resources.py --plan-json "$RUNNER_TEMP/backend-plan.json" --provider gcp --environment dev
