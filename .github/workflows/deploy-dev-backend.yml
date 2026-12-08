@@ -35,7 +35,7 @@ jobs:
         working-directory: backend
         run: npm audit --audit-level=high
       - name: Test GCP-only Dev deployment guards
-        run: python -m unittest infra/scripts/test_verify_dev_gcp_environment.py
+        run: python -m unittest discover -s infra/scripts -p 'test_verify_dev_gcp_environment.py' -v
 
   approve:
     if: github.ref == 'refs/heads/dev'
@@ -77,7 +77,9 @@ jobs:
           GCP_TFVARS_JSON: ${{ secrets.GCP_DEV_TFVARS_JSON }}
         run: |
           set -euo pipefail
-          test -n "$GCP_PROJECT_ID" && test -n "$GCP_REGION" && test -n "$GCP_STATE_BUCKET"
+          test "$GCP_PROJECT_ID" = "chief-voice-515315"
+          test "$GCP_REGION" = "asia-south1"
+          test "$GCP_STATE_BUCKET" = "chief-voice-515315-attendance-dev-tfstate"
           test -n "$GCP_TFVARS_JSON" || { echo "Set GCP_DEV_TFVARS_JSON in the dev environment." >&2; exit 1; }
           printf '%s' "$GCP_TFVARS_JSON" > "$RUNNER_TEMP/gcp.auto.tfvars.json"
           jq --arg region "$GCP_REGION" '
