@@ -10,7 +10,7 @@ on:
       phase:
         description: "Prepare queues or listener, fence legacy ingress, activate runtime or listener, or enable schedulers"
         type: choice
-        options: [prepare, fence, activate, enable, listener-prepare, listener-activate, queues-resume]
+        options: [prepare, fence, activate, enable, listener-prepare, listener-activate, queues-resume, sync-enable]
         default: prepare
       operation:
         description: "Review only, or apply a reviewed action/state token"
@@ -59,7 +59,7 @@ jobs:
             token="$(jq -r '.review_token // ""' "$request")"
             confirmed="$(jq -r '.cutover_confirmed // false' "$request")"
           fi
-          [[ "$phase" =~ ^(prepare|fence|activate|enable|listener-prepare|listener-activate|queues-resume)$ ]]
+          [[ "$phase" =~ ^(prepare|fence|activate|enable|listener-prepare|listener-activate|queues-resume|sync-enable)$ ]]
           [[ "$operation" =~ ^(plan|apply)$ ]]
           [[ "$confirmed" =~ ^(true|false)$ ]]
           if [[ "$phase" == listener-prepare && "$operation" == apply ]]; then
@@ -79,6 +79,12 @@ jobs:
           if [[ "$phase" == queues-resume && "$operation" == apply ]]; then
             [[ "$EVENT" == workflow_dispatch && "$confirmed" == true ]] || {
               echo "Queue resumption requires manual dispatch and explicit readiness confirmation." >&2
+              exit 1
+            }
+          fi
+          if [[ "$phase" == sync-enable && "$operation" == apply ]]; then
+            [[ "$EVENT" == workflow_dispatch && "$confirmed" == true ]] || {
+              echo "Athulya sync activation requires manual dispatch and explicit readiness confirmation." >&2
               exit 1
             }
           fi
@@ -256,6 +262,10 @@ jobs:
           elif [[ "$PHASE" == listener-prepare || "$PHASE" == listener-activate ]]; then
             bash infra/scripts/check_dev_listener_prerequisites.sh "$PROJECT" "$REGION"
             extra=(-target=google_os_config_os_policy_assignment.dev_outbox_listener)
+          elif [[ "$PHASE" == sync-enable ]]; then
+            jq -e '.dev_enable_native_auto_sync==true and .dev_enable_native_retention==false and .dev_enable_native_maintenance==false and .dev_outbox_listener_enabled==true' "$RUNNER_TEMP/dev-native.json" >/dev/null
+            bash infra/scripts/check_dev_sync_readiness.sh "$PROJECT" "$REGION" PAUSED
+            extra=(-target=google_cloud_scheduler_job.athulya_schedule_sync)
           elif [[ "$PHASE" == enable ]]; then
             extra=(-target=google_cloud_scheduler_job.athulya_schedule_sync -target=google_cloud_scheduler_job.native_maintenance)
           fi
@@ -278,7 +288,7 @@ jobs:
             test "$token" = "$REVIEW" || { echo "Review token mismatch: run a fresh plan before applying."; exit 1; }
           fi
       - name: Verify effective GCP worker isolation before activation plan is accepted
-        if: needs.request.outputs.operation == 'plan' && (needs.request.outputs.phase == 'activate' || needs.request.outputs.phase == 'enable' || needs.request.outputs.phase == 'listener-activate')
+        if: needs.request.outputs.operation == 'plan' && (needs.request.outputs.phase == 'activate' || needs.request.outputs.phase == 'enable' || needs.request.outputs.phase == 'listener-activate' || needs.request.outputs.phase == 'sync-enable')
         run: |
           set -euo pipefail
           bash infra/scripts/verify_dev_worker_fence.sh "$PROJECT" "$REGION" "$(terraform -chdir=infra/gcp output -raw api_gateway_url)" "$(jq -r '.api_gateway_region // "asia-northeast1"' "$RUNNER_TEMP/dev-native.json")" plan
@@ -327,6 +337,9 @@ jobs:
             gcloud compute os-config os-policy-assignments describe attendance-dev-outbox-listener --project "$PROJECT" --location "$REGION-a" --format=json |
               jq -e '.rolloutState=="SUCCEEDED" and .deleted!=true' >/dev/null
           fi
+          if [[ "$PHASE" == sync-enable ]]; then
+            bash infra/scripts/check_dev_sync_readiness.sh "$PROJECT" "$REGION" PAUSED
+          fi
           terraform -chdir=infra/gcp state pull > "$RUNNER_TEMP/dev-native-current.json"
           test "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-current.json")" = "$(jq -c '[.lineage,.serial]' "$RUNNER_TEMP/dev-native-after.json")"
           if ! terraform -chdir=infra/gcp apply -json -input=false -lock-timeout=10m "$RUNNER_TEMP/dev-native.tfplan" > "$RUNNER_TEMP/dev-native-apply.log" 2>&1; then
@@ -366,6 +379,12 @@ jobs:
           gcloud compute os-config os-policy-assignments describe attendance-dev-outbox-listener --project "$PROJECT" --location "$REGION-a" --format=json |
             jq -e '.rolloutState=="SUCCEEDED" and .deleted!=true and (.revisionId|type=="string" and length>0)' >/dev/null
           echo "Listener activation infrastructure applied. Guest policy revision, database connectivity, container health and recovery behavior require separate verification. Delivery remains paused."
+      - name: Verify automatic Athulya sync only
+        if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase == 'sync-enable'
+        run: |
+          set -euo pipefail
+          bash infra/scripts/check_dev_sync_readiness.sh "$PROJECT" "$REGION" ENABLED
+          echo "Athulya synchronization enabled at existing midnight/noon IST schedule. Native retention, reconciliation and legacy import polling remain paused."
       - name: Verify activation and readiness
         if: needs.request.outputs.operation == 'apply' && needs.request.outputs.phase == 'activate'
         run: |

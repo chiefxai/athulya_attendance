@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from verify_plan_resources import validate
 from verify_dev_listener_plan import check_listener_plan
-from verify_dev_listener_activation_plan import check_listener_activation_plan
+from verify_dev_listener_activation_plan import check_listener_activation_plan, unknown
 
 PREPARE = {
     "google_cloud_tasks_queue.native_background",
@@ -87,8 +87,45 @@ def obsolete_source_zip(plan, resource, project):
     return True
 
 
+def check_sync_enable(plan, project):
+    if project != "chief-voice-515315":
+        raise ValueError("Wrong Dev sync project")
+    expected = "google_cloud_scheduler_job.athulya_schedule_sync"
+    volatile = {"state", "last_attempt_time", "schedule_time", "user_update_time", "status"}
+    changes = []
+    for resource in plan.get("resource_changes", []):
+        if resource.get("mode", "managed") != "managed":
+            continue
+        address, change = resource["address"], resource["change"]
+        if resource.get("deposed") or change.get("importing") is not None:
+            raise ValueError("Unexpected deposed resource or import")
+        if change["actions"] in (["no-op"], ["read"]):
+            continue
+        if address != expected or change["actions"] != ["update"]:
+            raise ValueError("Unexpected sync activation resource: " + address)
+        before, after = change["before"], change["after"]
+        if any(x.get("name") != "attendance-dev-athulya-twice-daily-sync"
+               or x.get("project") != project or x.get("region") != "asia-south1"
+               or x.get("schedule") != "0 */12 * * *" or x.get("time_zone") != "Asia/Kolkata"
+               for x in (before, after)):
+            raise ValueError("Wrong scheduler identity or cadence")
+        if before.get("paused") is not True or after.get("paused") is not False:
+            raise ValueError("Only the existing paused sync scheduler may be enabled")
+        if any(before.get(k) != after.get(k) for k in before.keys() | after.keys()
+               if k not in volatile | {"paused"}):
+            raise ValueError("Unexpected scheduler configuration change")
+        if unknown({k:v for k,v in (change.get("after_unknown") or {}).items() if k not in volatile}):
+            raise ValueError("Unexpected unknown scheduler configuration")
+        changes.append((address, ["update"]))
+    if changes != [(expected, ["update"])]:
+        raise ValueError("Expected exactly one sync scheduler update")
+    return changes
+
+
 def check(plan, phase, project):
     validate(plan, "gcp", "dev")
+    if phase == "sync-enable":
+        return check_sync_enable(plan, project)
     if phase == "listener-prepare":
         return check_listener_plan(plan, project)
     if phase == "listener-activate":
@@ -163,7 +200,7 @@ def main():
     p.add_argument("--plan", required=True)
     p.add_argument("--state", required=True)
     p.add_argument("--inputs", required=True)
-    p.add_argument("--phase", choices=["prepare", "fence", "activate", "enable", "listener-prepare", "listener-activate"], required=True)
+    p.add_argument("--phase", choices=["prepare", "fence", "activate", "enable", "listener-prepare", "listener-activate", "sync-enable"], required=True)
     p.add_argument("--project", required=True)
     p.add_argument("--commit", required=True)
     args = p.parse_args()
@@ -175,7 +212,7 @@ def main():
         # A fresh saved plan is guarded and applied in the same approved job.
         inputs = json.loads(Path(args.inputs).read_text())
         reviewed = [args.commit, args.phase, state["lineage"], state["serial"], inputs, changes]
-        if args.phase in ("listener-prepare", "listener-activate"):
+        if args.phase in ("listener-prepare", "listener-activate", "sync-enable"):
             # Bind the exact known planned values and unknown-value shape of every
             # changed managed resource to the token, not only its address/actions.
             # These values are hashed locally and never emitted to logs.

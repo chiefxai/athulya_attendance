@@ -1,7 +1,7 @@
 {
-  "phase": "queues-resume",
+  "phase": "sync-enable",
   "operation": "plan",
   "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "native-delivery-preview-diagnostic-regression-fix"
+  "request_id": "athulya-only-scheduler-preview"
 }
