@@ -56,7 +56,7 @@ function createWakeLatch(signal) {
 
 // LISTEN must precede the initial scan so a committed change cannot slip
 // between the startup catch-up and registration for notifications.
-async function runOutboxSession({ listener, pool, publisher, signal }) {
+async function runOutboxSession({ listener, pool, publisher, recovery, signal }) {
   const session = new AbortController();
   const latch = createWakeLatch(session.signal);
   let failure;
@@ -76,10 +76,13 @@ async function runOutboxSession({ listener, pool, publisher, signal }) {
   try {
     if (!session.signal.aborted) await listener.query("LISTEN " + CHANNEL);
     while (!session.signal.aborted) {
+      if (recovery) await recovery.recover();
       await publisher.flush();
       if (session.signal.aborted) break;
-      const delay = await nextPublicationDelay(pool);
-      await latch.wait(delay);
+      const publicationDelay = await nextPublicationDelay(pool);
+      const deliveryDelay = recovery ? await recovery.nextDelay() : null;
+      const deadlines = [publicationDelay, deliveryDelay].filter(value => value !== null);
+      await latch.wait(deadlines.length ? Math.min(...deadlines) : null);
     }
     if (failure && !signal.aborted) throw failure;
   } finally {
@@ -94,7 +97,7 @@ async function runOutboxSession({ listener, pool, publisher, signal }) {
 // This is intentionally not wired into Cloud Run or enabled in Terraform.
 // The caller must supply a separate dedicated listener pool and a supervisor.
 // Retry timers here are for connection failures only, never idle DB polling.
-async function runNativeOutboxWakeup({ listenerPool, pool, publisher, signal, retryMs = 5000, logger = console }) {
+async function runNativeOutboxWakeup({ listenerPool, pool, publisher, recovery, signal, retryMs = 5000, logger = console }) {
   if (!listenerPool || !pool || listenerPool === pool || !publisher || !signal) {
     throw new Error("Separate listener pool, query pool, publisher and abort signal are required");
   }
@@ -102,7 +105,7 @@ async function runNativeOutboxWakeup({ listenerPool, pool, publisher, signal, re
     let listener;
     try {
       listener = await listenerPool.connect();
-      await runOutboxSession({ listener, pool, publisher, signal });
+      await runOutboxSession({ listener, pool, publisher, recovery, signal });
     } catch (error) {
       if (!signal.aborted) logger.error("[native-outbox] session failed", {
         code: String(error.code || "listener_failed").slice(0, 80)

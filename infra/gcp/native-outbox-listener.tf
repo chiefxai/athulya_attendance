@@ -82,6 +82,24 @@ resource "google_cloud_tasks_queue_iam_member" "dev_outbox_publisher" {
   member   = "serviceAccount:${google_service_account.postgres_vm.email}"
 }
 
+# BASIC task inspection only; no access to request bodies or task execution.
+resource "google_project_iam_custom_role" "dev_outbox_delivery_reader" {
+  count       = local.dev_outbox_listener_managed ? 1 : 0
+  project     = var.project_id
+  role_id     = "attendanceDevOutboxDeliveryReader"
+  title       = "Attendance Dev outbox delivery reader"
+  permissions = ["cloudtasks.tasks.get"]
+}
+
+resource "google_cloud_tasks_queue_iam_member" "dev_outbox_delivery_reader" {
+  for_each = local.dev_outbox_listener_managed ? local.native_queue_names : {}
+  project  = var.project_id
+  location = var.region
+  name     = each.value
+  role     = google_project_iam_custom_role.dev_outbox_delivery_reader[0].name
+  member   = "serviceAccount:${google_service_account.postgres_vm.email}"
+}
+
 resource "google_service_account_iam_member" "dev_outbox_attach_worker" {
   count              = local.dev_outbox_listener_managed ? 1 : 0
   service_account_id = google_service_account.worker.name
@@ -176,6 +194,7 @@ resource "google_os_config_os_policy_assignment" "dev_outbox_listener" {
     google_artifact_registry_repository_iam_member.dev_outbox_image_reader,
     google_secret_manager_secret_iam_member.dev_outbox_secrets,
     google_cloud_tasks_queue_iam_member.dev_outbox_publisher,
+    google_cloud_tasks_queue_iam_member.dev_outbox_delivery_reader,
     google_service_account_iam_member.dev_outbox_attach_worker,
   ]
 }
