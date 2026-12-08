@@ -1,7 +1,7 @@
 {
-  "phase": "prepare",
-  "operation": "apply",
-  "review_token": "a0b9647a6ce1db89a76db73b5d50076788cad5339eb51a6078f8ea9294ae2568",
+  "phase": "activate",
+  "operation": "plan",
+  "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "prepare-apply-reviewed-48020725745"
+  "request_id": "activate-plan-after-prepare-48022302054"
 }
