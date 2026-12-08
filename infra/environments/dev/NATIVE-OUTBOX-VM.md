@@ -1,0 +1,42 @@
+# Dev native outbox VM deployment (opt-in; not yet approved)
+
+The listener is a publisher only: it cannot execute calls. Cloud Run remains at
+zero minimum instances. VM Manager maintains the systemd configuration; its
+periodic OS compliance check does not query attendance jobs or invoke Cloud Run.
+
+## Controlled rollout
+
+- Keep all queues and worker schedulers paused and retain the PR #116 activation
+  hold. Confirm current job/task identities, backup, and migration 036.
+- Review the existing VM's OS Config agent, API permissions, private Google
+  access/NAT, available memory/disk and exact image digest. Docker installation
+  is a new package/network change on the database host; review and test it
+  separately. The policy does not run the PostgreSQL startup script or restart
+  PostgreSQL/Redis. Do not accept VM replacement, stop or disk changes.
+- Use a new guarded Terraform review for this scope, not the existing scheduler
+  enable workflow. With native Dev tfvars, set
+  `dev_outbox_listener_managed=true`, `dev_outbox_listener_enabled=false`.
+  Review only the exact VM label/metadata update, OS Config API/assignment,
+  repository reader, two secret accessors, three queue enqueuer grants and
+  worker service account attachment. No database restart or queue activation.
+  The existing cutover plan guard intentionally does not allow this scope.
+- Inspect compliance of the disabled policy. Build/test an immutable Dev
+  backend image from the reviewed commit. A separate plan can set
+  `dev_outbox_listener_enabled=true` and the exact digest in
+  `dev_outbox_listener_image`. The policy installs Docker if needed and
+  supervises a bounded, non-root publisher. This does not resume any queues.
+- Verify the systemd service, notification trigger, startup/reconnect catch-up,
+  publication deadlines, process restart and absence of idle job polling in
+  a controlled Dev test. Credentials are retrieved at runtime using the VM
+  service account; Terraform stores only secret identifiers. Host root and
+  Docker administrators remain trusted. Review the additional VM IAM exposure
+  before activation.
+- To stop the publisher, set enabled=false while leaving managed=true and apply
+  a reviewed plan. Confirm the policy is compliant and service stopped/disabled.
+  The assignment has deletion protection because deleting the policy alone
+  does not remove a previously installed service.
+
+Do not remove the scheduler activation hold until missing/exhausted delivery,
+capacity recovery, stale calls and due follow-up recovery are implemented and
+validated. The Terraform workflow must also persist these opt-in settings
+before any live use. This change is deliberately disabled by default.
