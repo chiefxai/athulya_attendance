@@ -63,7 +63,7 @@ def check(plan, phase, project):
             before, after = change.get("before") or {}, change.get("after") or {}
             if before.get("paused") is not True or after.get("paused") is not False:
                 raise ValueError("Only unpausing schedulers is allowed: " + address)
-            if any(before.get(k) != after.get(k) for k in before.keys() | after.keys() if k != "paused"):
+            if any(before.get(k) != after.get(k) for k in before.keys() | after.keys() if k not in {"paused", "state", "last_attempt_time", "schedule_time", "user_update_time", "status"}):
                 raise ValueError("Unexpected scheduler attribute change: " + address)
         changes.append((address, actions))
     return sorted(changes)
@@ -72,6 +72,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--plan", required=True)
     p.add_argument("--state", required=True)
+    p.add_argument("--inputs", required=True)
     p.add_argument("--phase", choices=["prepare", "activate", "enable"], required=True)
     p.add_argument("--project", required=True)
     p.add_argument("--commit", required=True)
@@ -82,7 +83,8 @@ def main():
         changes = check(plan, args.phase, args.project)
         # This is an action/state review token, not a hash of all plan values.
         # A fresh saved plan is guarded and applied in the same approved job.
-        token = hashlib.sha256(json.dumps([args.commit, args.phase, state["lineage"], state["serial"], changes], sort_keys=True).encode()).hexdigest()
+        inputs = json.loads(Path(args.inputs).read_text())
+        token = hashlib.sha256(json.dumps([args.commit, args.phase, state["lineage"], state["serial"], inputs, changes], sort_keys=True).encode()).hexdigest()
         for address, actions in changes:
             print(address + ": " + ", ".join(actions), file=sys.stderr)
         print(token)
