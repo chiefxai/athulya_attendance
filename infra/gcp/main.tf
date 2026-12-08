@@ -1406,7 +1406,7 @@ resource "google_cloud_run_v2_service" "worker" {
   custom_audiences = local.worker_executes_calls ? [local.worker_task_origin] : []
   template {
     timeout                          = local.native_tasks_enabled ? "540s" : "110s"
-    max_instance_request_concurrency = var.environment == "qa" ? 4 : 1
+    max_instance_request_concurrency = var.environment == "qa" ? 12 : 1
     scaling {
       min_instance_count = 0
       max_instance_count = var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5
