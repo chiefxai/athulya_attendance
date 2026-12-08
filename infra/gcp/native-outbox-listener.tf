@@ -37,6 +37,7 @@ locals {
       DEV_OUTBOX_LISTENER_ENABLED       = "true"
       GOOGLE_CLOUD_PROJECT              = var.project_id
       CALL_TASK_LOCATION                = var.region
+      MAX_CONCURRENT_CALLS              = tostring(var.sarvam_max_active_calls)
       CALL_TASK_INVOKER_SERVICE_ACCOUNT = google_service_account.worker.email
     })
     secrets = {

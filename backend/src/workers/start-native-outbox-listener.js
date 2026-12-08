@@ -5,6 +5,7 @@ const { createNativeTaskPublisher } = require("../infrastructure/queue/native-ta
 const { runNativeOutboxWakeup } = require("../infrastructure/queue/native-outbox-wakeup");
 const { createNativeDeliveryRecovery } = require("../infrastructure/queue/native-delivery-recovery");
 const { repairMissingNativeVerification } = require("../infrastructure/queue/native-verification-repair");
+const { createNativeLeaseRecovery } = require("../infrastructure/queue/native-lease-recovery");
 
 // Standalone publisher, never an HTTP worker or a call execution loop.
 // Explicitly restricted to native Dev; deployment remains opt-in.
@@ -54,9 +55,14 @@ async function main(env = process.env) {
     }
     console.info("[native-outbox] Dev publisher starting");
     const delivery = createNativeDeliveryRecovery({ pool, env });
+    const leases = createNativeLeaseRecovery({ pool, env });
     const recovery = {
-      nextDelay: delivery.nextDelay,
+      async nextDelay() {
+        const deadlines = (await Promise.all([delivery.nextDelay(), leases.nextDelay()])).filter(v => v !== null);
+        return deadlines.length ? Math.min(...deadlines) : null;
+      },
       async recover() {
+        await leases.recover();
         await repairMissingNativeVerification(pool);
         return delivery.recover();
       }
