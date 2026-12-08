@@ -2,30 +2,24 @@ import { ResizableDetailsDialog } from "../components/ResizableDetailsDialog";
 import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Card, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Typography } from "@mui/material";
-import { AxiosError } from "axios";
-import { fetchAttendance, fetchPatients, updatePatient, type AttendanceRecord, type CreatePatientPayload, type PatientRecord } from "../api/client";
-import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryActions, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
-import { AddressFields } from "../components/AddressFields";
+import { useQuery } from "@tanstack/react-query";
+import { Alert, Button, Card, DialogActions, DialogContent, FormControl, Grid, InputLabel, LinearProgress, MenuItem, Select, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, Typography } from "@mui/material";
+import { fetchAttendance, fetchPatients, type AttendanceRecord, type PatientRecord } from "../api/client";
+import { DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, DirectoryNameLink, PageHeader, SearchFilterBar, OperationsTable, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 import { APP_TIME_ZONE, formatAppDateTime } from "../utils/dateTime";
 
 type PatientSortKey = "name" | "id" | "uhid" | "branch" | "category" | "caregiver";
 type PatientSort = `${PatientSortKey}_${"ascending" | "descending"}`;
 
-function errorMessage(error: unknown) { return error instanceof AxiosError ? error.response?.data?.error || error.message : error instanceof Error ? error.message : "Request failed"; }
 
-export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
+export function PatientRecordsPage(_props: { canEdit?: boolean } = {}) {
   const [search, setSearch] = useState("");
   const [branch, setBranch] = useState("all");
   const [category, setCategory] = useState("all");
   const [sortBy, setSortBy] = useState<PatientSort>("name_ascending");
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(25);
-  const [editOpen, setEditOpen] = useState(false);
   const [viewPatient, setViewPatient] = useState<PatientRecord | null>(null);
-  const [newPatient, setNewPatient] = useState<CreatePatientPayload>({ id: "", name: "", phoneNumber: "", address: "", language: "ta", careCategory: "", hub: "" });
-  const queryClient = useQueryClient();
   const isMobile = useMediaQuery((theme) => theme.breakpoints.down("md"));
   useEffect(() => { setRowsPerPage(isMobile ? 5 : 25); setPage(0); }, [isMobile]);
   const query = useQuery({ queryKey: ["patients"], queryFn: () => fetchPatients({ limit: 500 }), refetchInterval: 30_000 });
@@ -33,13 +27,6 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
     queryKey: ["patient-upcoming-tasks", viewPatient?.id],
     queryFn: () => fetchAttendance({ limit: 500 }),
     enabled: Boolean(viewPatient),
-  });
-  const updateMutation = useMutation({
-    mutationFn: ({ payload, id }: { payload: CreatePatientPayload; id: string }) => updatePatient(id, payload),
-    onSuccess: async () => {
-      setEditOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ["patients"] });
-    },
   });
   const records = query.data || [];
   const filtered = records.filter((row) => (!search || `${row.id} ${row.name} ${row.patientUhid || ""} ${row.assignedStaff} ${row.address}`.toLowerCase().includes(search.toLowerCase()))
@@ -65,24 +52,9 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       && new Date(task.scheduledEndAt || task.scheduledStartAt || "").getTime() >= Date.now()
       && !["completed", "cancelled"].includes(task.sessionStatus.toLowerCase()))
     .sort((a, b) => new Date(a.scheduledStartAt || a.scheduledEndAt || "").getTime() - new Date(b.scheduledStartAt || b.scheduledEndAt || "").getTime());
-  const savePatient = () => {
-    if (!canEdit) return;
-    const payload = { ...newPatient, id: newPatient.id.trim(), name: newPatient.name.trim(), phoneNumber: newPatient.phoneNumber || undefined, address: newPatient.address.trim(), careCategory: newPatient.careCategory?.trim(), hub: newPatient.hub?.trim() };
-    updateMutation.mutate({ payload, id: payload.id });
-  };
   const categories = [...new Set(records.map((row) => row.careCategory).filter((value) => value !== "Not specified"))];
   const branches = [...new Set(records.map((row) => row.branch || "").filter(Boolean))].sort();
   const activeFilters = Number(branch !== "all") + Number(category !== "all");
-  const openEdit = (record: PatientRecord) => {
-    if (!canEdit) return;
-    setNewPatient({ id: record.id, name: record.name, phoneNumber: record.phoneNumber || "", address: record.address || "", language: record.language || "en", careCategory: record.careCategory === "Not specified" ? "" : record.careCategory, hub: record.hub === "Not specified" ? "" : record.hub });
-    setEditOpen(true);
-  };
-  const closeEditDialog = () => {
-    if (updateMutation.isPending) return;
-    setEditOpen(false);
-  };
-
   return <Stack spacing={{xs:1,md:1.75}} sx={{ height:{xs:"auto",md:"calc(100dvh - 152px)"}, minHeight:{xs:0,md:320}, pb:0 }}>
     <PageHeader eyebrow="HOME HEALTH / ASSIGNMENT DIRECTORY" title="Patients" description="Manage saved patient profiles, addresses, and assignment details." />
     {query.isError && <Alert severity="error">Could not load patient assignment records from the backend.</Alert>}
@@ -104,8 +76,7 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       {isMobile ? <Stack spacing={1} sx={operationsListMobileSx}>
         {pageRows.map((row) => <DirectoryMobileCard key={`${row.id}:${row.assignedStaff}`}>
           <Stack spacing={0.75}>
-            <DirectoryMobileHeader name={row.name} subtitle={`Patient ID · ${row.id}`} avatar onOpen={() => setViewPatient(row)}
-              actions={<DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setViewPatient(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} />} />
+            <DirectoryMobileHeader name={row.name} subtitle={`Patient ID · ${row.id}`} avatar onOpen={() => setViewPatient(row)} />
             <Grid container spacing={0.75} sx={{ borderTop: "1px solid", borderColor: "divider", pt: 0.75 }}>
               <Grid size={6}><DirectoryMobileField label="UHID">{row.patientUhid}</DirectoryMobileField></Grid>
               <Grid size={6}><DirectoryMobileField label="Branch">{row.branch}</DirectoryMobileField></Grid>
@@ -118,34 +89,16 @@ export function PatientRecordsPage({ canEdit = true }: { canEdit?: boolean }) {
       </Stack> : <OperationsTable sx={operationsListTableSx}><Table size="small" stickyHeader aria-label="Patient records" sx={{ minWidth: 820 }}>
         <TableHead><TableRow>{([{ key: "name", label: "Patient" }, { key: "uhid", label: "UHID" }, { key: "branch", label: "Branch" }, { key: "category", label: "Care category" }, { key: "caregiver", label: "Assigned caregiver" }] as const).map(({ key, label }) => <TableCell key={key} sortDirection={activeSortKey === key ? sortDirection : false}>
           <TableSortLabel active={activeSortKey === key} direction={activeSortKey === key ? sortDirection : "asc"} onClick={() => changeSort(key)}>{label}</TableSortLabel>
-        </TableCell>)}<TableCell>Actions</TableCell></TableRow></TableHead>
+        </TableCell>)}</TableRow></TableHead>
         <TableBody>{pageRows.map((row) => <TableRow key={`${row.id}:${row.assignedStaff}`} hover>
-          <TableCell><Typography variant="body2" fontWeight={700}>{row.name}</Typography><Typography variant="caption" color="text.secondary">{row.id}</Typography></TableCell>
+          <TableCell><DirectoryNameLink name={row.name} onOpen={() => setViewPatient(row)} /><Typography variant="caption" color="text.secondary">{row.id}</Typography></TableCell>
           <TableCell>{row.patientUhid || "—"}</TableCell><TableCell>{row.branch || "—"}</TableCell>
           <TableCell>{row.careCategory || "—"}</TableCell>
           <TableCell>{row.assignedStaff || "—"}</TableCell>
-          <TableCell><DirectoryActions name={row.name} actions={[{ label: "View profile", onClick: () => setViewPatient(row) }, ...(canEdit ? [{ label: "Edit", onClick: () => openEdit(row) }] : [])]} /></TableCell>
-        </TableRow>)}{query.isSuccess && filtered.length === 0 && <TableRow><TableCell colSpan={6} align="center" sx={{ py: 5 }}>No patients match these filters.</TableCell></TableRow>}</TableBody>
+        </TableRow>)}{query.isSuccess && filtered.length === 0 && <TableRow><TableCell colSpan={5} align="center" sx={{ py: 5 }}>No patients match these filters.</TableCell></TableRow>}</TableBody>
       </Table></OperationsTable>}
       <TablePagination component="div" count={filtered.length} page={page} onPageChange={(_, nextPage) => { setPage(nextPage); scrollAfterMobilePagination(isMobile); }} rowsPerPage={rowsPerPage} onRowsPerPageChange={(event) => { setRowsPerPage(Number(event.target.value)); setPage(0); scrollAfterMobilePagination(isMobile); }} rowsPerPageOptions={isMobile ? [5, 10, 25] : [10, 25, 50, 100]} labelRowsPerPage={isMobile ? "Rows" : "Patients per page"} sx={operationsListPaginationSx} />
     </Card>
-    <Dialog open={canEdit && editOpen} onClose={closeEditDialog} fullWidth maxWidth="sm">
-      <DialogTitle>Edit patient record</DialogTitle>
-      <DialogContent>
-        <Stack spacing={{xs:1,sm:2}} sx={{ pt: 1 }}>
-          {updateMutation.isError && <Alert severity="error">{errorMessage(updateMutation.error)}</Alert>}
-          <Grid container spacing={{xs:1,sm:1.5}}>
-            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required label="Patient ID" value={newPatient.id} InputProps={{ readOnly: true }} helperText="Generated automatically" /></Grid>
-            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth required label="Full name" value={newPatient.name} onChange={(event) => setNewPatient((current) => ({ ...current, name: event.target.value }))} /></Grid>
-            <Grid size={{ xs: 12, sm: 6 }}><FormControl fullWidth size="small"><InputLabel>Preferred language</InputLabel><Select label="Preferred language" value={newPatient.language} onChange={(event) => setNewPatient((current) => ({ ...current, language: event.target.value }))}><MenuItem value="ta">Tamil</MenuItem><MenuItem value="en">English</MenuItem><MenuItem value="ml">Malayalam</MenuItem><MenuItem value="te">Telugu</MenuItem></Select></FormControl></Grid>
-            <Grid size={12}><AddressFields required value={newPatient.address} onChange={(address) => setNewPatient((current) => ({ ...current, address }))} /></Grid>
-            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth label="Care category (optional)" value={newPatient.careCategory || ""} onChange={(event) => setNewPatient((current) => ({ ...current, careCategory: event.target.value }))} /></Grid>
-            <Grid size={{ xs: 12, sm: 6 }}><TextField fullWidth label="Hub (optional)" value={newPatient.hub || ""} onChange={(event) => setNewPatient((current) => ({ ...current, hub: event.target.value }))} /></Grid>
-          </Grid>
-        </Stack>
-      </DialogContent>
-      <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={closeEditDialog} disabled={updateMutation.isPending}>Cancel</Button><Button variant="contained" onClick={savePatient} disabled={updateMutation.isPending || !newPatient.id.trim() || !newPatient.name.trim() || !newPatient.address.trim()}>Update patient</Button></DialogActions>
-    </Dialog>
     <ResizableDetailsDialog open={Boolean(viewPatient)} onClose={() => setViewPatient(null)}>{viewPatient && <><DirectoryProfileTitle onClose={() => setViewPatient(null)}>Patient profile · {viewPatient.name}</DirectoryProfileTitle><DialogContent dividers><Stack spacing={{xs:1,sm:2.5}} sx={{ pt: 1 }}>
       <Grid container spacing={{xs:1,sm:1.5}}>
         <Grid size={{ xs: 12, sm: 6 }}><Typography variant="overline" color="text.secondary">Patient ID</Typography><Typography>{viewPatient.id}</Typography></Grid>

@@ -72,6 +72,16 @@ export function DirectoryMobileCard({ children }: { children: ReactNode }) {
   </Card>;
 }
 
+/** Accessible primary-name action for directory and operations tables. */
+export function DirectoryNameLink({ name, onOpen, accessibleLabel }: { name: string; onOpen: () => void; accessibleLabel?: string }) {
+  return <ButtonBase type="button" onClick={onOpen} aria-label={accessibleLabel || "View details for " + name}
+    sx={{ maxWidth: "100%", minWidth: 0, justifyContent: "flex-start", textAlign: "left", borderRadius: 0.5,
+      color: "primary.main", "&:hover": { textDecoration: "underline" },
+      "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: 2 } }}>
+    <Typography component="span" variant="body2" fontWeight={700} sx={{ overflowWrap: "anywhere" }}>{name}</Typography>
+  </ButtonBase>;
+}
+
 /** The detail trigger is a button, not a clickable card containing other buttons.
  * Status chips, phone links and menus remain independent keyboard/touch targets.
  */
