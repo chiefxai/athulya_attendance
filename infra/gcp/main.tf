@@ -111,6 +111,12 @@ variable "dev_legacy_worker_gateway_fenced" {
   description = "Revoke only the Dev gateway's worker invoker grant before native cutover."
 }
 
+variable "dev_reconcile_cron" {
+  type        = string
+  default     = "*/15 * * * *"
+  description = "Fallback cadence for reconciling native Dev jobs; Cloud Tasks handles normal job dispatch."
+}
+
 variable "dev_enable_native_maintenance" {
   type        = bool
   default     = false
@@ -1698,7 +1704,7 @@ resource "google_cloud_scheduler_job" "import_worker" {
   description      = "Drain due manual Athulya import jobs without running outbound call dispatch or maintenance."
   paused           = local.native_tasks_enabled
   region           = var.region
-  schedule         = "* * * * *"
+  schedule         = var.environment == "dev" && local.native_tasks_enabled ? var.dev_reconcile_cron : "* * * * *"
   time_zone        = "Asia/Kolkata"
   attempt_deadline = "120s"
   http_target {

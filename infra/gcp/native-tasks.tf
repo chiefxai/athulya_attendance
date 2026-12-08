@@ -96,7 +96,7 @@ resource "google_service_account_iam_member" "native_publishers_attach_worker_id
 
 resource "google_cloud_scheduler_job" "native_maintenance" {
   for_each = local.native_tasks_enabled ? {
-    reconcile = var.qa_reconcile_cron
+    reconcile = var.environment == "dev" ? var.dev_reconcile_cron : var.qa_reconcile_cron
     retention = "0 3 * * *"
   } : {}
   project          = var.project_id

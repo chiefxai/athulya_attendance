@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from verify_plan_resources import validate, requires_frontend_cutover
+from verify_dev_native_plan import check as check_native_plan
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -55,6 +56,38 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("directory: [infra/gcp, infra/aws]", workflow)
         for expected in ("terraform fmt -check", "terraform init -backend=false", "terraform validate"):
             self.assertIn(expected, workflow)
+
+    def test_dev_native_scheduler_uses_tasks_and_stops_minute_import_polling(self):
+        infra = (ROOT / "infra/gcp/main.tf").read_text()
+        native = (ROOT / "infra/gcp/native-tasks.tf").read_text()
+        self.assertIn('default     = "*/15 * * * *"', infra)
+        self.assertIn('schedule         = var.environment == "dev" && local.native_tasks_enabled ? var.dev_reconcile_cron : "* * * * *"', infra)
+        self.assertIn('paused           = local.native_tasks_enabled', infra)
+        self.assertIn('reconcile = var.environment == "dev" ? var.dev_reconcile_cron : var.qa_reconcile_cron', native)
+        self.assertIn('max_dispatches_per_second = 2', native)
+        self.assertIn('max_concurrent_dispatches = 2', native)
+
+    def test_native_activation_only_slows_paused_import_worker_scheduler(self):
+        base = {
+            "mode": "managed",
+            "address": "google_cloud_scheduler_job.import_worker[0]",
+            "type": "google_cloud_scheduler_job",
+            "change": {
+                "actions": ["update"],
+                "before": {"name": "attendance-dev-import-worker", "paused": True, "schedule": "* * * * *"},
+                "after": {"name": "attendance-dev-import-worker", "paused": True, "schedule": "*/15 * * * *"},
+            },
+        }
+        self.assertEqual(
+            check_native_plan({"resource_changes": [base]}, "activate", "chief-voice-515315"),
+            [("google_cloud_scheduler_job.import_worker[0]", ["update"])],
+        )
+        unsafe = {**base, "change": {**base["change"], "after": {**base["change"]["after"], "paused": False}}}
+        with self.assertRaisesRegex(ValueError, "15-minute fallback cadence"):
+            check_native_plan({"resource_changes": [unsafe]}, "activate", "chief-voice-515315")
+        wrong_cadence = {**base, "change": {**base["change"], "after": {**base["change"]["after"], "schedule": "* * * * *"}}}
+        with self.assertRaisesRegex(ValueError, "15-minute fallback cadence"):
+            check_native_plan({"resource_changes": [wrong_cadence]}, "activate", "chief-voice-515315")
 
     def test_structured_plan_rejects_production_resource_in_dev_plan(self):
         with self.assertRaisesRegex(ValueError, "namespace"):
