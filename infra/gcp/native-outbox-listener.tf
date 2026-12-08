@@ -33,7 +33,7 @@ locals {
     enabled = var.dev_outbox_listener_enabled
     image   = var.dev_outbox_listener_image
     env = merge(local.native_task_env, {
-      ENVIRONMENT                      = "dev"
+      ENVIRONMENT                       = "dev"
       DEV_OUTBOX_LISTENER_ENABLED       = "true"
       GOOGLE_CLOUD_PROJECT              = var.project_id
       CALL_TASK_LOCATION                = var.region
