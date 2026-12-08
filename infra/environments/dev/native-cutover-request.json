@@ -3,5 +3,5 @@
   "operation": "plan",
   "review_token": "",
   "cutover_confirmed": false,
-  "request_id": "prepare-disabled-outbox-listener-plan"
+  "request_id": "listener-prepare-read-only-diagnostics"
 }
