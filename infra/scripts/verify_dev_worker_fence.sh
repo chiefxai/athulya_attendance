@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Verify actual gateway identity, effective IAM denial and independent HTTP probes.
-set -euo pipefail
+set -Eeuo pipefail
+stage="initial configuration"
+trap 'echo "Worker fence failed during: $stage (line $LINENO)" >&2' ERR
+fail() { echo "Worker fence failed during: $stage: $1" >&2; exit 1; }
 project="${1:?project}"
 region="${2:?region}"
 gateway="${3:?gateway hostname}"
@@ -12,33 +15,58 @@ principal="attendance-dev-api-gateway@$project.iam.gserviceaccount.com"
 member="serviceAccount:$principal"
 resource="//run.googleapis.com/projects/$project/locations/$region/services/attendance-dev-worker"
 # Confirm the actual deployed gateway config uses the expected backend identity.
-config="$(gcloud api-gateway gateways describe attendance-dev-gateway --project "$project" --location "$gateway_region" --format=json | jq -er --arg host "$gateway" 'select(.defaultHostname==$host and .state=="ACTIVE") | .apiConfig')"
-[[ "$config" == projects/*/locations/global/apis/attendance-dev-call-api/configs/attendance-dev-* ]]
-gcloud api-gateway api-configs describe "${config##*/}" --api=attendance-dev-call-api --project "$project" --format=json |
-  jq -e --arg principal "$principal" ' .state=="ACTIVE" and .gatewayConfig.backendConfig.googleServiceAccount==$principal ' >/dev/null
+stage="read deployed gateway"
+gateway_json="$(gcloud api-gateway gateways describe attendance-dev-gateway --project "$project" --location "$gateway_region" --format=json)"
+config="$(jq -er --arg host "$gateway" 'select(.defaultHostname==$host and .state=="ACTIVE") | .apiConfig' <<< "$gateway_json")" || fail "gateway hostname, ACTIVE state or config missing"
+[[ "$config" == projects/$project/locations/global/apis/attendance-dev-call-api/configs/attendance-dev-* || "$config" == projects/10968317962/locations/global/apis/attendance-dev-call-api/configs/attendance-dev-* ]] || fail "unexpected active API config identity"
+echo "Active Dev gateway and API config verified."
+stage="read active API config backend identity"
+config_json="$(gcloud api-gateway api-configs describe "${config##*/}" --api=attendance-dev-call-api --project "$project" --format=json)"
+jq -e '.state=="ACTIVE"' <<< "$config_json" >/dev/null || fail "API config is not ACTIVE"
+# Both Google API representations are documented. If both exist, check both.
+accounts="$(jq -er '[.gatewayServiceAccount, .gatewayConfig.backendConfig.googleServiceAccount] | map(select(type=="string" and length>0)) | unique | if length>0 then .[] else error("backend service account missing") end' <<< "$config_json")" || fail "missing backend service account"
+while IFS= read -r account; do
+  if [[ "$account" == "$principal" ]]; then continue; fi
+  if [[ "$account" =~ ^projects/(chief-voice-515315|10968317962)/accounts/([0-9]+)$ ]]; then
+    expected_id="$(gcloud iam service-accounts describe "$principal" --project "$project" --format='value(uniqueId)')"
+    [[ -n "$expected_id" && "${BASH_REMATCH[2]}" == "$expected_id" ]] || fail "backend service account ID does not match"
+  else
+    fail "backend service account does not match expected principal"
+  fi
+done <<< "$accounts"
+echo "Active API config backend service account verified."
+stage="worker service IAM policy"
 gcloud run services get-iam-policy attendance-dev-worker --project "$project" --region "$region" --format=json |
   jq -e --arg member "$member" 'all(.bindings[]?; .role != "roles/run.invoker" or all(.members[]; . != $member and . != "allUsers" and . != "allAuthenticatedUsers"))' >/dev/null
+echo "Worker service IAM binding check passed."
+stage="worker IAM enforcement"
 gcloud run services describe attendance-dev-worker --project "$project" --region "$region" --format=json |
   jq -e '(.metadata.annotations["run.googleapis.com/invoker-iam-disabled"] // "false") != "true"' >/dev/null
 worker="$(gcloud run services describe attendance-dev-worker --project "$project" --region "$region" --format='value(status.url)')"
 [[ "$worker" == https://attendance-dev-worker-*.run.app ]]
+echo "Worker IAM enforcement and URL check passed."
+stage="effective IAM Policy Troubleshooter"
 # A 401 alone does NOT prove isolation. Require effective IAM denial on the
 # real gateway principal, including inherited allow policies. Fail on unknown
 # or incomplete evidence, without enabling APIs or granting permissions.
-if ! gcloud policy-intelligence troubleshoot-policy iam "$resource" \
-  --principal-email="$principal" --permission=run.routes.invoke --project="$project" --quiet --format=json |
-  jq -e --arg resource "$resource" --arg principal "$principal" '
+if ! policy_json="$(gcloud policy-intelligence troubleshoot-policy iam "$resource" \
+  --principal-email="$principal" --permission=run.routes.invoke --project="$project" --quiet --format=json)"; then
+  fail "Policy Troubleshooter command failed; check CI read permissions"
+fi
+jq -r '"Policy Troubleshooter states: allow=" + (.allowPolicyExplanation.allowAccessState // "missing") + ", overall=" + (.overallAccessState // "missing")' <<< "$policy_json"
+if ! jq -e --arg resource "$resource" --arg principal "$principal" '
     .accessTuple.fullResourceName==$resource and .accessTuple.principal==$principal and
     .accessTuple.permission=="run.routes.invoke" and
     .allowPolicyExplanation.allowAccessState=="ALLOW_ACCESS_STATE_NOT_GRANTED" and
     .overallAccessState=="CANNOT_ACCESS"
-  ' >/dev/null; then
+  ' <<< "$policy_json" >/dev/null; then
   echo "Effective IAM denial not proven by CI. Check Policy Troubleshooter read access; do not bypass." >&2
   exit 1
 fi
 echo "Effective IAM: deployed gateway principal CANNOT_ACCESS worker (run.routes.invoke)."
 # Independently probe both paths. No real trigger token is used. The gateway
 # can return 401 or 403, but only after IAM has independently proven denial.
+stage="independent HTTP probes"
 failed=0
 for origin in "https://$gateway" "$worker"; do
   label=direct-worker
@@ -63,5 +91,6 @@ else
   case "$status" in 401|403) ;; *) failed=1 ;; esac
 fi
 test "$failed" = 0 || { echo "Worker fence HTTP verification failed" >&2; exit 1; }
+stage="gateway API health"
 curl --fail --silent --show-error --max-time 30 "https://$gateway/health-check" >/dev/null
 echo "Dev worker IAM isolation and independent HTTP checks passed; API health passed."
