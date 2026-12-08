@@ -1,0 +1,41 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+const source = readFileSync(new URL("../src/utils/attendanceCallTimeline.ts", import.meta.url), "utf8");
+const {buildCallTimeline,callOutcomeLabel,nextCallLabel} = await import("data:text/javascript;base64,"+Buffer.from(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText).toString("base64"));
+const attempt = (id,role,number,time,extra={}) => ({id,stage:"check_in",callTargetRole:role,attemptNumber:number,scheduledAt:time,status:"completed",outcome:null,...extra});
+const first=attempt("a","employee",1,"2026-12-08T08:00:00+05:30");
+const manager=attempt("b","care_manager",1,"2026-12-08T08:15:00+05:30",{outcome:{careManagerCallbackAt:"2026-12-08T08:30:00+05:30"}});
+const retry=attempt("c","employee",2,"2026-12-08T08:05:00+05:30");
+const checkout=attempt("d","employee",1,"2026-12-09T08:00:00+05:30",{stage:"check_out"});
+test("chronology spans recipients and separates stages",()=>{
+ const rows=[manager,checkout,retry,first];
+ assert.deepEqual(buildCallTimeline(rows,"check_in").map(i=>i.attempt.id),["a","c","b"]);
+ assert.deepEqual(buildCallTimeline(rows,"check_out").map(i=>i.attempt.id),["d"]);
+ assert.deepEqual(buildCallTimeline(rows,"check_in","care_manager").map(i=>i.attempt.id),["b"]);
+ assert.equal(buildCallTimeline(rows,"check_in").at(-1).escalation,true);
+ assert.equal(buildCallTimeline(rows,"check_in")[1].label,"Attempt 2");
+ assert.equal(rows[0].id,"b");
+});
+test("callback, no-human-answer, failure and manual review are separate from connection status",()=>{
+ assert.equal(callOutcomeLabel(manager),"Callback requested");
+ assert.equal(callOutcomeLabel({...first,outcome:{employeeIntent:"no_human_answer"}}),"No human answer");
+ assert.equal(callOutcomeLabel({...first,manualVerification:{scheduledAt:"x"}}),"Manual review required");
+ assert.equal(callOutcomeLabel({...first,failure:{retryable:true}}),"Retryable technical failure");
+ assert.equal(callOutcomeLabel(first),null);
+ assert.equal(nextCallLabel("employee_requested_callback"),"Requested caregiver callback");
+ assert.equal(nextCallLabel("care_manager_requested_callback"),"Requested Care Manager callback");
+ assert.equal(nextCallLabel(null),"Next expected call");
+});
+test("sidebar retains the five tabs, review action, session picker, and restricted sync",()=>{
+ const page=readFileSync(new URL("../src/pages/AttendanceSchedulesPage.tsx",import.meta.url),"utf8");
+ for(const label of ["Overview","Check-in","Check-out","Call History","Athulya Sync"]) assert.ok(page.includes('label="'+label+'"'));
+ assert.ok(page.includes('label="Recorded duty session"'));
+ assert.ok(page.includes('label="Patient duty / schedule"'));
+ assert.ok(page.includes('submitAttendanceReviewDecision(reviewFocus.sessionId'));
+ assert.ok(page.includes('!isAdmin ? <Alert'));
+ assert.ok(page.includes('buildCallTimeline(detailArtifacts'));
+ assert.ok(page.includes('CallRecording sessionId={sessionId} attemptId={attempt.id}'));
+ assert.ok(!page.includes("Call and retry history"));
+});
