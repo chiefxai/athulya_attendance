@@ -73,9 +73,9 @@ class WorkflowSafetyTests(unittest.TestCase):
     def test_qa_worker_request_concurrency_preserves_scale_to_zero(self):
         infra = (ROOT / "infra/gcp/main.tf").read_text()
         worker = infra.split('resource "google_cloud_run_v2_service" "worker" {', 1)[1].split('resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker"', 1)[0]
-        self.assertIn('max_instance_request_concurrency = var.environment == "qa" ? 12 : 1', worker)
+        self.assertIn('max_instance_request_concurrency = local.native_tasks_enabled ? 12 : 1', worker)
         self.assertIn("min_instance_count = 0", worker)
-        self.assertIn('max_instance_count = var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5', worker)
+        self.assertIn('max_instance_count = local.native_tasks_enabled ? 5 : var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5', worker)
         self.assertIn('limits   = { cpu = "1", memory = "1Gi" }', worker)
         self.assertIn("cpu_idle = true", worker)
 
