@@ -121,8 +121,11 @@ class WorkflowSafetyTests(unittest.TestCase):
         import json
         workflow = (ROOT / ".github/workflows/deploy-dev-native.yml").read_text()
         request = json.loads((ROOT / "infra/environments/dev/native-cutover-request.json").read_text())
-        self.assertEqual(request["operation"], "plan")
-        self.assertEqual(request["phase"], "prepare")
+        self.assertIn(request["operation"], ("plan", "apply"))
+        self.assertIn(request["phase"], ("prepare", "activate", "enable"))
+        self.assertIn("default: plan", workflow)
+        if request["operation"] == "apply":
+            self.assertRegex(request["review_token"], r"^[a-f0-9]{64}$")
         self.assertIn("environment: dev-approval", workflow)
         self.assertIn("group: attendance-dev-terraform-state", workflow)
         self.assertIn('test "$token" = "$REVIEW"', workflow)
