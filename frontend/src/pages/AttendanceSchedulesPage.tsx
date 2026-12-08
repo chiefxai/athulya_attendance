@@ -526,7 +526,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       key: "history:" + record.sessionId, caregiver: null, employee: record.employee, records: [record], allRecords: [record], historical: true,
     });
   }
-  const detailRow = (reviewFocus ? detailRows.find(row => row.allRecords.some(record => record.sessionId === reviewFocus.sessionId)) : undefined)
+  const detailRow = detailRows.find(row => row.allRecords.some(record => record.sessionId === (reviewFocus?.sessionId || detailSessionId)))
     || detailRows.find(row => row.key === detailCaregiverKey) || detailRows[0];
   const detailRecord = detailRow?.allRecords.find(record => record.sessionId === (reviewFocus?.sessionId || detailSessionId))
     || detailRow?.records[0] || null;
@@ -539,14 +539,14 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const detailTiming = selectedSchedule && detailRow?.caregiver ? caregiverDutyTiming(selectedSchedule, detailRow.caregiver) : null;
   const effectiveTime = detailStageKey === "checkIn" ? detailTiming?.scheduledStartAt : detailTiming?.scheduledEndAt;
   const recordedTime = detailStageKey === "checkIn" ? detailRecord?.scheduledStartAt : detailRecord?.scheduledEndAt;
-  const timingChanged = Boolean(effectiveTime && recordedTime && Date.parse(effectiveTime) !== Date.parse(recordedTime));
+  const timingChanged = Boolean(detailRow?.caregiver && detailRecord && (!effectiveTime || !recordedTime || Date.parse(effectiveTime) !== Date.parse(recordedTime)));
   const stageAttemptCount = detailRecord ? (detailStageKey === "checkIn" ? detailRecord.checkInAttemptCount + detailRecord.checkInCareManagerAttemptCount : detailRecord.checkOutAttemptCount + detailRecord.checkOutCareManagerAttemptCount) : 0;
   const displayStage = detailStage ? timingChanged || detailRow?.historical ? "needs review" : detailClosed ? closedAttendanceStageStatus(detailStage.status, stageAttemptCount, detailReason) : isAttendanceUnreachable(detailStage.status, detailReason) ? "unreachable" : detailStage.status : effectiveTime ? "not verified" : "time not assigned";
   const timeline = buildCallTimeline(detailArtifacts?.callAttempts || [], callStage, recipientFilter);
   const selectedCall = timeline.find(item => item.attempt.id === selectedCallId) || timeline.at(-1);
   const filteredSubmissions = [...selectedScheduleEvents].filter(event => syncFilter === "all" || event.status === syncFilter).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const detailRowName = (row: typeof detailRows[number]) => row.caregiver?.name || row.employee?.name || (row.caregiver ? row.caregiver.id || "Caregiver" : "No caregiver assigned");
-  const selectDetailRow = (key: string) => { setDetailCaregiverKey(key); setDetailSessionId(""); setReviewFocus(null); resetCallSelection(); };
+  const selectDetailRow = (key: string) => { if (reviewDecision.isPending) return; setDetailCaregiverKey(key); setDetailSessionId(""); setReviewFocus(null); resetCallSelection(); };
   const viewStage = (key: string, stage: "check_in" | "check_out", calls = false) => {
     selectDetailRow(key); setCallStage(stage); setDetailsTab(calls ? "calls" : stage);
   };
@@ -796,7 +796,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
             <Stack direction="row" alignItems="center" spacing={1}><StatusChip status={unifiedAttendanceStatus(selectedSchedule, scheduleSessions, clockNow)} /><IconButton aria-label="Close attendance details" onClick={closeDetails} disabled={reviewDecision.isPending}><CloseRoundedIcon /></IconButton></Stack>
           </Stack>
         </DialogTitle>
-        <Tabs value={detailsTab} onChange={(_, value: "overview" | "check_in" | "check_out" | "calls" | "sync") => { setDetailsTab(value); setTechnicalOpen(false); if (value === "check_in" || value === "check_out") { setCallStage(value); resetCallSelection(); } }} variant="scrollable" scrollButtons="auto" aria-label="Attendance details sections" sx={{ px: { xs: 1, sm: 3 }, flexShrink: 0, borderTop: "1px solid", borderColor: "divider" }}><Tab value="overview" label="Overview" /><Tab value="check_in" label="Check-in" /><Tab value="check_out" label="Check-out" /><Tab value="calls" label="Call History" /><Tab value="sync" label="Athulya Sync" /></Tabs>
+        <Tabs value={detailsTab} onChange={(_, value: "overview" | "check_in" | "check_out" | "calls" | "sync") => { if (reviewDecision.isPending) return; setDetailsTab(value); setTechnicalOpen(false); if (value === "check_in" || value === "check_out") { setCallStage(value); resetCallSelection(); } }} variant="scrollable" scrollButtons="auto" aria-label="Attendance details sections" sx={{ px: { xs: 1, sm: 3 }, flexShrink: 0, borderTop: "1px solid", borderColor: "divider" }}><Tab value="overview" label="Overview" /><Tab value="check_in" label="Check-in" /><Tab value="check_out" label="Check-out" /><Tab value="calls" label="Call History" /><Tab value="sync" label="Athulya Sync" /></Tabs>
         <DialogContent dividers sx={{ px: { xs: 1, sm: 2 }, py: 1.5, bgcolor: "background.default", flex: 1, minHeight: 0, overflowY: "auto" }}>
           <Stack spacing={1.5}>
             {detailDuties.length > 1 && <TextField select fullWidth size="small" label="Patient duty / schedule" value={selectedSchedule.id} disabled={reviewDecision.isPending} onChange={event => {
@@ -879,7 +879,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                         const isIn=stage==="check_in", key=isIn?"checkIn":"checkOut";
                         const due=isIn?timing?.scheduledStartAt:timing?.scheduledEndAt;
                         const previous=isIn?record?.scheduledStartAt:record?.scheduledEndAt;
-                        const changed=Boolean(due && previous && Date.parse(due)!==Date.parse(previous));
+                        const changed=Boolean(row.caregiver && record && (!due || !previous || Date.parse(due)!==Date.parse(previous)));
                         const state=record?.[key];
                         const count=record?(isIn?record.checkInAttemptCount:record.checkOutAttemptCount):0;
                         const status=state ? changed||row.historical?"needs review":record?.sessionStatus==="cancelled"?closedAttendanceStageStatus(state.status,count,record.stageReasons[key]):isAttendanceUnreachable(state.status,record?.stageReasons[key])?"unreachable":state.status : due?"not verified":"time not assigned";
