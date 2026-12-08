@@ -30,18 +30,22 @@ async function main() {
     retry: config.worker.retry,
   });
   const recordings = createRecordingStore();
-  const provider = process.env.CALL_PROVIDER || "sarvam";
-  const callProvider = provider === "sarvam" ? createOrganizationSarvamClient({ repository, organizationId }) : createChiefVoiceClient({
-    apiKeyProvider: async () => {
-      const settings = await repository.getOrganizationCallSettings(organizationId);
-      return settings.encryptedChiefVoiceApiKey ? decryptSecret(settings.encryptedChiefVoiceApiKey) : process.env.CHIEFVOICE_API_KEY;
-    },
-  });
-  const handlers = createAttendanceHandlers({
-    repository, queue, chiefvoice: callProvider, recordings,
-    backend: createAttendanceBackendClient(), retry: config.callRetry, capacity: config.callCapacity,
-  });
-  const router = createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler: handlers.place_call });
+  let placeCallHandler = null;
+  if (process.env.CALL_TASK_EXECUTION_OWNER !== "worker") {
+    const provider = process.env.CALL_PROVIDER || "sarvam";
+    const callProvider = provider === "sarvam" ? createOrganizationSarvamClient({ repository, organizationId }) : createChiefVoiceClient({
+      apiKeyProvider: async () => {
+        const settings = await repository.getOrganizationCallSettings(organizationId);
+        return settings.encryptedChiefVoiceApiKey ? decryptSecret(settings.encryptedChiefVoiceApiKey) : process.env.CHIEFVOICE_API_KEY;
+      },
+    });
+    const handlers = createAttendanceHandlers({
+      repository, queue, chiefvoice: callProvider, recordings,
+      backend: createAttendanceBackendClient(), retry: config.callRetry, capacity: config.callCapacity,
+    });
+    placeCallHandler = handlers.place_call;
+  }
+  const router = createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler });
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);

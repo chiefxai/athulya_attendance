@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { executeCloudCallTask } = require("../src/domain/attendance/cloud-call-task");
+const { executeCloudCallTask, createCloudCallTaskHttpHandler } = require("../src/domain/attendance/cloud-call-task");
 const { retryCountForStage } = require("../src/domain/attendance/retry-policy");
 const { createScheduledMaintenanceHandler } = require("../src/workers/scheduled-maintenance");
 const { createAttendanceHandlers } = require("../src/domain/attendance/workflow");
@@ -85,4 +85,26 @@ test("Sarvam timeout reconciliation never enqueues a synthetic no-answer result"
   const tx={};
   const repository={expireStaleSarvamCalls:async({client})=>{assert.equal(client,tx);return [{id:"unknown"}]},listDueFollowUpCalls:async()=>[],listPendingCareManagerEscalations:async()=>[]};
   await createScheduledMaintenanceHandler({repository,queue:{transaction:fn=>fn(tx),enqueue:()=>assert.fail("must not retry unknown")},callRetry:{maxConsecutiveNoAnswer:3}})();
+});
+
+test("worker HTTP adapter rejects invalid credentials and disabled legacy execution before claiming a job", async () => {
+  const secret = "x".repeat(32);
+  const queue = { claimCallDispatch: async () => assert.fail("must not claim") };
+  const res = { code: 0, status(code) { this.code = code; return this; }, json() { return this; }, send() { return this; } };
+  for (const [token, enabled, status] of [["wrong", true, 401], [secret, false, 503]]) {
+    const handler = createCloudCallTaskHttpHandler({ queue, placeCallHandler: async () => assert.fail("must not dial"), enabled, env: { CALL_TASK_SHARED_SECRET: secret } });
+    await handler({ get: () => token, body: { jobId } }, res);
+    assert.equal(res.code, status);
+  }
+});
+test("worker HTTP adapter passes only the persisted job payload to the call handler", async () => {
+  const secret = "x".repeat(32);
+  let consumed = false;
+  const queue = { claimCallDispatch: async () => consumed ? { state: "consumed" } : { state: "claimed", payload: { sessionId: "stored" } }, finishCallDispatch: async (_id, _owner, ok) => { consumed = ok; } };
+  let calls = 0;
+  const handler = createCloudCallTaskHttpHandler({ queue, placeCallHandler: async p => { calls++; assert.deepEqual(p, { sessionId: "stored" }); }, env: { CALL_TASK_SHARED_SECRET: secret } });
+  const res = { code: 0, status(code) { this.code = code; return this; }, json() { return this; }, send() { return this; } };
+  const req = { get: () => secret, body: { jobId, payload: { sessionId: "untrusted" } } };
+  await handler(req, res); assert.equal(res.code, 204);
+  await handler(req, res); assert.equal(res.code, 204); assert.equal(calls, 1);
 });

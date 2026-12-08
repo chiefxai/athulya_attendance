@@ -266,6 +266,71 @@ test("outbound attendance request stays within ChiefVoice's combined context lim
 });
 
 
+test("Placement rejects invalid caregiver phone numbers before requesting a provider call in every environment", async (t) => {
+  const previous = { environment: process.env.ENVIRONMENT, provider: process.env.CALL_PROVIDER };
+  t.after(() => {
+    for (const [name, value] of [["ENVIRONMENT", previous.environment], ["CALL_PROVIDER", previous.provider]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.CALL_PROVIDER = "sarvam";
+  const statusChanges = [];
+  let providerRequests = 0;
+  let placementFailure = false;
+  const session = {
+    id: "session-non-mock", organizationId: "athulya", sessionStatus: "active",
+    checkInStatus: "scheduled", checkInTask: { id: "task-non-mock" },
+    employee: { name: "Other Caregiver", phoneNumber: "invalid" },
+    patient: { name: "Mock Patient", address: "Chennai" }, activeContext: { checkIn: {} },
+  };
+  const repository = {
+    getAttendanceSession: async () => session,
+    getOrganizationCallSettings: async () => ({}),
+    createCallAttempt: async () => ({ id: "attempt-non-mock", shouldPlace: true, status: "scheduled" }),
+    reserveOutboundCallSlot: async () => ({ reserved: true }),
+    markCallPlacing: async () => true,
+    markCallPlacementFailed: async () => { placementFailure = true; },
+    releaseOutboundCallSlot: async () => {},
+    setStageStatus: async (_id, _stage, status, patch) => statusChanges.push({ status, patch }),
+  };
+  const handlers = createAttendanceHandlers({
+    repository,
+    queue: { enqueue: async () => {} },
+    chiefvoice: { createOutboundCall: async () => { providerRequests += 1; return { attempt_id: "unexpected" }; } },
+    backend: {},
+  });
+
+  for (const environment of ["qa", "dev", "prod"]) {
+    process.env.ENVIRONMENT = environment;
+    placementFailure = false;
+    await handlers.place_call({ sessionId: session.id, taskId: "task-non-mock", stage: "check_in", attemptNumber: 1 });
+    assert.equal(providerRequests, 0);
+    assert.equal(placementFailure, true);
+    assert.equal(statusChanges.at(-1).status, "review");
+    assert.equal(statusChanges.at(-1).patch.reason, "caregiver_phone_unavailable");
+  }
+});
+
+test("check-out callback_needed schedules the agreed caregiver callback", () => {
+  const callbackAt = "2026-12-04T10:15:00.000Z";
+  const decision = chooseAttendanceAction("check_out", {
+    employeeIntent: "still_on_duty",
+    exceptionCode: "callback_needed",
+    requestedCallbackAt: callbackAt,
+  });
+  assert.deepEqual(decision, { action: "follow_up", runAt: callbackAt });
+});
+
+test("unrelated checkout exceptions still require review", () => {
+  const decision = chooseAttendanceAction("check_out", {
+    employeeIntent: "still_on_duty",
+    exceptionCode: "identity_mismatch",
+    requestedCallbackAt: "2026-12-04T10:15:00.000Z",
+  });
+  assert.deepEqual(decision, { action: "review", reason: "identity_mismatch" });
+});
+
 test("Dev mock-call allowlist permits only the configured Mock Caregiver and manager", (t) => {
   const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES, mode: process.env.DEV_CALL_RECIPIENT_MODE };
   t.after(() => {

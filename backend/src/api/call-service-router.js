@@ -8,7 +8,8 @@ const { DEFAULT_BASE_URL, encryptSecret, decryptSecret, validateBaseUrl, fetchAt
 const { verifyChiefVoiceSignature, normalizeChiefVoiceWebhook, normalizeChiefVoiceFailureWebhook } = require("../infrastructure/integrations/chiefvoice-webhook");
 const { authenticateSarvamEvent } = require("../infrastructure/integrations/sarvam-webhook");
 const { processChiefVoiceResult, processChiefVoiceFailure } = require("../domain/attendance/chiefvoice-result");
-const { executeCloudCallTask } = require("../domain/attendance/cloud-call-task");
+const { createCloudCallTaskHttpHandler } = require("../domain/attendance/cloud-call-task");
+const { mockCloudRunRequestOptions } = require("../infrastructure/integrations/mock-cloud-run-auth");
 
 function createCallServiceRouter({ express, repository, queue, recordings, placeCallHandler = null }) {
   if (!express?.Router) throw new Error("An Express-compatible module is required");
@@ -107,22 +108,11 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     } catch (error) { return next(error); }
   });
 
-  router.post("/internal/tasks/place-call", async (req, res) => {
-    const expected = Buffer.from(String(process.env.CALL_TASK_SHARED_SECRET || ""));
-    const supplied = Buffer.from(String(req.get("x-call-task-token") || ""));
-    if (expected.length < 32 || expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
-      return res.status(401).json({ error: "Invalid task credentials" });
-    }
-    if (typeof placeCallHandler !== "function") return res.status(503).json({ error: "Call task handler is unavailable" });
-    try {
-      const status = await executeCloudCallTask({ jobId: req.body?.jobId, queue, placeCallHandler });
-      if (status === 503) console.warn("[attendance-task] dispatch unavailable or legacy", { code: "dispatch_reconciliation_required" });
-      return res.status(status).send();
-    } catch (error) {
-      console.error("[attendance-task] dispatch processing failed", { code: "dispatch_processing_failed" });
-      return res.status(500).json({ error: "Call task processing failed" });
-    }
-  });
+  router.post("/internal/tasks/place-call", createCloudCallTaskHttpHandler({
+    queue,
+    placeCallHandler,
+    enabled: process.env.CALL_TASK_EXECUTION_OWNER !== "worker",
+  }));
 
   router.post("/sarvam/context", async (req, res) => {
     const expected = Buffer.from(String(process.env.SARVAM_CONTEXT_TOKEN || ""));
@@ -379,11 +369,24 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     } catch (error) { fail(res, error); }
   });
 
+  function mockConnectionStatus(setting) {
+    const upstream = String(process.env.MOCK_PLATFORM_UPSTREAM_URL || "").replace(/\/+$/, "");
+    const configured = Boolean(process.env.ATHULYA_MOCK_API_KEY && upstream);
+    const liveAllowed = process.env.ENVIRONMENT !== "qa";
+    return {
+      enabled: setting.enabled,
+      configured,
+      liveAllowed,
+      mockApiBaseUrl: configured ? (process.env.ATHULYA_MOCK_API_BASE_URL || upstream + "/api") : null,
+      activeMode: setting.enabled ? "mock" : liveAllowed ? "live" : "disabled",
+    };
+  }
+
   router.get("/settings/mock-platform-server", async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
       const setting = await repository.getMockPlatformServerSettings(org(req));
-      res.json({ enabled: setting.enabled, configured: Boolean(process.env.ATHULYA_MOCK_API_KEY && process.env.MOCK_PLATFORM_UPSTREAM_URL), activeMode: setting.enabled ? "mock" : "live" });
+      res.json(mockConnectionStatus(setting));
     } catch (error) { fail(res, error); }
   });
 
@@ -394,7 +397,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       const configured = Boolean(process.env.ATHULYA_MOCK_API_KEY && process.env.MOCK_PLATFORM_UPSTREAM_URL);
       if (req.body.enabled && !configured) return res.status(400).json({ error: "Configure the mock platform API key and upstream URL on the server before enabling it." });
       const setting = await repository.setMockPlatformServerEnabled(org(req), req.body.enabled, req.webUser?.id || null);
-      res.json({ enabled: setting.enabled, configured, activeMode: setting.enabled ? "mock" : "live" });
+      res.json(mockConnectionStatus(setting));
     } catch (error) { fail(res, error); }
   });
 
@@ -426,7 +429,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
       const options = { method: req.method, headers, signal: AbortSignal.timeout(10000) };
       if (req.method === "POST") { headers["content-type"] = "application/json"; options.body = JSON.stringify(req.body || {}); }
-      const upstream = await fetch(upstreamUrl, options);
+      const upstream = await fetch(upstreamUrl, await mockCloudRunRequestOptions(upstreamUrl, options));
       const responseText = await upstream.text();
       res.status(upstream.status).set("Content-Type", upstream.headers.get("content-type") || "application/json").set("Cache-Control", "no-store").send(responseText);
     } catch (error) { fail(res, error); }
@@ -441,12 +444,14 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       const base = String(process.env.MOCK_PLATFORM_UPSTREAM_URL || "");
       if (!key || !base) return res.status(503).json({ error: "Mock server credentials or upstream URL are not configured." });
       const suffix = scheduleId ? `/${encodeURIComponent(scheduleId)}` : "";
-      const upstream = await fetch(`${base}/mock/schedules${suffix}`, {
+      const target = `${base}/mock/schedules${suffix}`;
+      const options = await mockCloudRunRequestOptions(target, {
         method,
         headers: { "x-api-key": key, accept: "application/json", ...(method !== "GET" && method !== "DELETE" ? { "content-type": "application/json" } : {}) },
         ...(method !== "GET" && method !== "DELETE" ? { body: JSON.stringify(req.body || {}) } : {}),
         signal: AbortSignal.timeout(10000),
       });
+      const upstream = await fetch(target, options);
       const responseText = await upstream.text();
       res.status(upstream.status).set("Content-Type", upstream.headers.get("content-type") || "application/json").set("Cache-Control", "no-store").send(responseText);
     } catch (error) { fail(res, error); }
@@ -478,6 +483,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       const integrationName = String(body.integrationName || "Athulya Platform").trim().slice(0, 100);
       const apiBaseUrl = validateBaseUrl(body.apiBaseUrl || DEFAULT_BASE_URL);
       const enabled = body.enabled === true;
+      if (enabled && process.env.ENVIRONMENT === "qa") return res.status(400).json({ error: "Live Athulya is disabled in QA. Select the mock connection instead." });
       if (body.autoSyncEnabled != null && typeof body.autoSyncEnabled !== "boolean") return res.status(400).json({ error: "autoSyncEnabled must be a boolean." });
       const autoSyncEnabled = body.autoSyncEnabled === true;
       const mockSetting = await repository.getMockPlatformServerSettings(org(req));
@@ -508,6 +514,7 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
     try {
       const mockSetting = await repository.getMockPlatformServerSettings(org(req));
       const settings = await repository.getAthulyaIntegration(org(req));
+      if (process.env.ENVIRONMENT === "qa" && !mockSetting.enabled) return res.status(400).json({ connected: false, error: "Select Mock Athulya before testing in QA." });
       const connection = mockSetting.enabled
         ? await resolveAthulyaConnection(repository, org(req))
         : {
@@ -556,8 +563,11 @@ function createCallServiceRouter({ express, repository, queue, recordings, place
       if (selectedScopeId.length > 100) return res.status(400).json({ error: "Branch and Care Manager IDs must be at most 100 characters." });
       filters.sync_scope = selectedScope;
       filters.sync_scope_id = selectedScopeId;
-      const runId = await repository.createAthulyaSyncRun(org(req), { fromDate: scheduleDate, toDate: scheduleDate, filters });
-      await queue.enqueue("sync_athulya_schedules", { runId, organizationId: org(req), filters }, { idempotencyKey: `athulya-sync:${runId}` });
+      const runId = await queue.transaction(async client => {
+        const id = await repository.createAthulyaSyncRun(org(req), { fromDate: scheduleDate, toDate: scheduleDate, filters }, client);
+        await queue.enqueue("sync_athulya_schedules", { runId: id, organizationId: org(req), filters }, { idempotencyKey: "athulya-sync:" + id, client });
+        return id;
+      });
       res.status(202).json({ runId, status: "running", scheduleDate });
     } catch (error) { fail(res, error); }
   });

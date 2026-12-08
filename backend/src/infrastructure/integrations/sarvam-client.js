@@ -110,7 +110,30 @@ function createSarvamClient({
     return analyticsRequest(analyticsPath("recordings", interactionId), { responseType: "audio" });
   }
 
-  return { createOutboundCall, getTranscript, getRecording };
+  // The analytics attempt list supports exact attempt_id filtering.
+  // Never infer completion from a missing row or connectivity_status alone.
+  async function getAttemptStatus(attemptId, scheduledAt) {
+    const start = new Date(scheduledAt).getTime();
+    if (!attemptId || !Number.isFinite(start)) throw new Error("An attempt ID and schedule time are required");
+    const params = new URLSearchParams({
+      start_datetime: new Date(start-5*60000).toISOString(),
+      end_datetime: new Date(Date.now()+60000).toISOString(),
+      limit:"2",
+      filter_conditions: JSON.stringify([{field:"attempt_id",operator:"equals",value:String(attemptId)}]),
+    });
+    const path = "/api/analytics/v1/"+[orgId,workspaceId,appId].map(encodeURIComponent).join("/")+"/attempts?"+params;
+    const result = await analyticsRequest(path);
+    const matches = Array.isArray(result?.items) ? result.items.filter(row=>String(row.attempt_id)===String(attemptId)) : [];
+    if (matches.length !== 1) return null;
+    const row=matches[0];
+    // Analytics response timestamps without an offset are documented as UTC.
+    const raw=String(row.end_datetime || "");
+    const endedAt=raw ? Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : raw+"Z") : NaN;
+    if (!Number.isFinite(endedAt) || endedAt<start-5*60000 || endedAt>Date.now()+60000) return null;
+    return {endedAt:new Date(endedAt).toISOString(),status:String(row.connectivity_status || "").slice(0,80)};
+  }
+
+  return { createOutboundCall, getTranscript, getRecording, getAttemptStatus };
 }
 
 function createOrganizationSarvamClient({ repository, organizationId }) {
@@ -133,6 +156,7 @@ function createOrganizationSarvamClient({ repository, organizationId }) {
     createOutboundCall: (...args) => invoke("createOutboundCall", args),
     getTranscript: (...args) => invoke("getTranscript", args),
     getRecording: (...args) => invoke("getRecording", args),
+    getAttemptStatus: (...args) => invoke("getAttemptStatus", args),
   };
 }
 

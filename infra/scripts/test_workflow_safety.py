@@ -34,19 +34,6 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertNotIn('"infra/gcp/**"', backend)
         self.assertNotIn('"infra/scripts/**"', backend)
 
-    def test_dev_terraform_paths_use_four_call_application_ceiling(self):
-        # Older protected tfvars secrets can contain a two-call ceiling.
-        # Every Dev Terraform entry point must normalize that value identically.
-        for name in ("deploy-dev-backend.yml", "deploy-dev-infra.yml", "deploy-dev-cloud.yml"):
-            with self.subTest(workflow=name):
-                workflow = (ROOT / ".github/workflows" / name).read_text()
-                normalization = next(line for line in workflow.splitlines()
-                                     if "jq --arg environment" in line and ".object_storage_mode" in line)
-                self.assertIn(".sarvam_max_active_calls=4", normalization)
-                self.assertLess(workflow.index(normalization), workflow.index("verify_dev_env.sh"))
-        terraform = (ROOT / "infra/gcp/main.tf").read_text()
-        self.assertEqual(terraform.count("value = tostring(var.sarvam_max_active_calls)"), 2)
-
     def test_production_plan_approval_and_apply_are_separate_and_exact(self):
         workflow = (ROOT / ".github/workflows/production-cloud-release.yml").read_text()
         self.assertIn("plan-prod:", workflow)
@@ -83,6 +70,54 @@ class WorkflowSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unrelated"):
             requires_frontend_cutover({"resource_changes": [frontend, {"address": "google_storage_bucket.recordings", "change": {"actions": ["delete"]}}]}, "gcp", "dev")
 
+    def test_dev_native_activation_is_opt_in_and_preserves_legacy_resources(self):
+        infra = (ROOT / "infra/gcp/main.tf").read_text()
+        native = (ROOT / "infra/gcp/native-tasks.tf").read_text()
+        self.assertIn('var.environment == "dev" && var.dev_native_tasks_enabled', infra)
+        self.assertIn('keep_legacy_aws      = local.legacy_aws || var.environment == "dev"', infra)
+        self.assertIn('paused           = local.native_tasks_enabled', infra)
+        self.assertIn('var.environment == "dev" ? !var.dev_enable_native_maintenance', native)
+        migrations = ROOT / "backend/migrations"
+        for name in ("032_partial_athulya_stage_timings", "033_authoritative_athulya_snapshots",
+                     "034_native_task_outbox", "035_native_capacity_wait"):
+            self.assertTrue((migrations / (name + ".sql")).exists())
+
+    def test_qa_worker_request_concurrency_preserves_scale_to_zero(self):
+        infra = (ROOT / "infra/gcp/main.tf").read_text()
+        worker = infra.split('resource "google_cloud_run_v2_service" "worker" {', 1)[1].split('resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_worker"', 1)[0]
+        self.assertIn('max_instance_request_concurrency = local.native_tasks_enabled ? 12 : 1', worker)
+        self.assertIn("min_instance_count = 0", worker)
+        self.assertIn('max_instance_count = local.native_tasks_enabled ? 5 : var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5', worker)
+        self.assertIn('limits   = { cpu = "1", memory = "1Gi" }', worker)
+        self.assertIn("cpu_idle = true", worker)
+
+    def test_qa_release_verifies_both_functions_without_legacy_dispatch(self):
+        qa = (ROOT / ".github/workflows/deploy-qa.yml").read_text()
+        infra = (ROOT / "infra/gcp/main.tf").read_text()
+        self.assertIn("attendance-qa-sarvam-webhook attendance-qa-athulya-schedule-sync", qa)
+        self.assertIn("serviceConfig.environmentVariables.BACKEND_SOURCE_SHA256", qa)
+        self.assertIn("serviceConfig.allTrafficOnLatestRevision == true", qa)
+        self.assertIn('test "$OPERATION" = apply', qa)
+        self.assertLess(qa.index('test "$OPERATION" = apply'), qa.index('expected="$(sha256sum'))
+        self.assertIn(".qa_native_tasks_enabled==true", qa)
+        self.assertIn('(.aws_schedule_manager_url // "")==""', qa)
+        self.assertEqual(infra.count("BACKEND_SOURCE_SHA256"), 2)
+        self.assertIn("merge(local.native_function_env, {", infra)
+
+    def test_dev_terraform_paths_use_four_call_application_ceiling(self):
+        # Older protected tfvars secrets can contain a two-call ceiling.
+        # Every Dev Terraform entry point must normalize that value identically.
+        for name in ("deploy-dev-backend.yml", "deploy-dev-infra.yml", "deploy-dev-cloud.yml"):
+            with self.subTest(workflow=name):
+                workflow = (ROOT / ".github/workflows" / name).read_text()
+                normalization = next(line for line in workflow.splitlines()
+                                     if "jq --arg environment" in line and ".object_storage_mode" in line)
+                self.assertIn(".sarvam_max_active_calls=4", normalization)
+                self.assertLess(workflow.index(normalization), workflow.index("verify_dev_env.sh"))
+        terraform = (ROOT / "infra/gcp/main.tf").read_text()
+        self.assertEqual(terraform.count("value = tostring(var.sarvam_max_active_calls)"), 2)
+
+
     def test_dev_backend_release_updates_automatic_schedule_sync(self):
         backend = (ROOT / ".github/workflows/deploy-dev-backend.yml").read_text()
         self.assertIn("-target=google_cloudfunctions2_function.sarvam_webhook", backend)
@@ -93,6 +128,7 @@ class WorkflowSafetyTests(unittest.TestCase):
         infra = (ROOT / "infra/gcp/main.tf").read_text()
         self.assertEqual(infra.count("BACKEND_SOURCE_SHA256"), 2)
         self.assertLess(backend.index("Plan and apply only backend services"), backend.index("Verify both backend functions use the released source"))
+
 
     def test_targeted_dev_backend_migrates_addresses_without_frontend_changes(self):
         backend = (ROOT / ".github/workflows/deploy-dev-backend.yml").read_text()

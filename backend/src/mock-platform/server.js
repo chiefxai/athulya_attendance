@@ -58,7 +58,7 @@ function scheduleFor(date) {
 const today = localDateInTimeZone(new Date(), timeZone);
 const stateStore = createMockStateStore({
   stateKey: process.env.MOCK_PLATFORM_STATE_KEY || process.env.DEFAULT_ORGANIZATION_ID || "default",
-  initialState: () => ({ schedules: [scheduleFor(localDateInTimeZone(new Date(), timeZone))], submissions: [] }),
+  initialState: () => ({ schedules: process.env.ENVIRONMENT === "qa" ? [] : [scheduleFor(localDateInTimeZone(new Date(), timeZone))], submissions: [] }),
 });
 
 function normalizeSchedule(input, existing = {}) {

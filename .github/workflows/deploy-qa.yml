@@ -1,0 +1,167 @@
+name: Deploy isolated QA backend
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Registry bootstrap, review-only plan, or reviewed QA apply"
+        type: choice
+        options: [registry, plan, apply]
+        default: plan
+      enable_maintenance:
+        description: "Enable QA reconciliation/retention after controlled testing"
+        type: boolean
+        default: false
+      enable_auto_sync:
+        description: "Enable twice-daily QA mock import after controlled testing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: attendance-qa-terraform-state
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/testing'
+    environment: qa
+    runs-on: ubuntu-latest
+    env:
+      PROJECT: ${{ vars.GCP_QA_PROJECT_ID }}
+      REGION: ${{ vars.GCP_QA_REGION }}
+      STATE_BUCKET: ${{ vars.GCP_QA_TF_STATE_BUCKET }}
+      OPERATION: ${{ inputs.operation }}
+      ENABLE_MAINTENANCE: ${{ inputs.enable_maintenance }}
+      ENABLE_AUTO_SYNC: ${{ inputs.enable_auto_sync }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.GCP_QA_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_QA_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_QA_DEPLOYER_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+      - name: Prepare isolated state and guard inputs
+        env:
+          QA_TFVARS: ${{ secrets.GCP_QA_TFVARS_JSON }}
+          DEV_PROJECT: ${{ vars.GCP_DEV_PROJECT_ID }}
+          PROD_PROJECT: ${{ vars.GCP_PROD_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$PROJECT" && test "$PROJECT" != "$DEV_PROJECT" && test "$PROJECT" != "$PROD_PROJECT"
+          test "$REGION" = asia-south1
+          [[ "$STATE_BUCKET" =~ ^[a-z0-9._-]*attendance-qa[a-z0-9._-]*$ ]]
+          test "$(gcloud config get-value project 2>/dev/null)" = "$PROJECT"
+          printf '%s' "$QA_TFVARS" > "$RUNNER_TEMP/qa.json"
+          jq -e --arg p "$PROJECT" --arg r "$REGION" '
+            .environment=="qa" and .project_id==$p and .region==$r and
+            .qa_native_tasks_enabled==true and .object_storage_mode=="gcs" and
+            .database_name=="attendance_calls_qa" and .database_user=="attendance_qa" and
+            .artifact_registry_repository_id=="attendance-qa-images" and
+            .api_gateway_api_id=="attendance-qa-call-api" and
+            (.frontend_domain // "")=="" and (.vercel_prod_domain // "")=="" and
+            (.frontend_removal_stage // false)==false and
+            (.aws_account_id // "")=="" and (.aws_schedule_manager_url // "")=="" and
+            (.bucket_name|contains("attendance-qa")) and
+            (.database_password_secret_id|startswith("attendance-qa-")) and
+            (.redis_password_secret_id|startswith("attendance-qa-")) and
+            ([.api_secret_env[],.worker_secret_env[]]|all(startswith("attendance-qa-"))) and
+            .api_secret_env.CALL_TASK_SHARED_SECRET==.worker_secret_env.CALL_TASK_SHARED_SECRET
+          ' "$RUNNER_TEMP/qa.json" >/dev/null
+          printf 'bucket = "%s"\nprefix = "attendance/qa/gcp"\n' "$STATE_BUCKET" > "$RUNNER_TEMP/qa.backend.hcl"
+          terraform -chdir=infra/gcp init -input=false -backend-config="$RUNNER_TEMP/qa.backend.hcl"
+          gateway="$(terraform -chdir=infra/gcp output -raw api_gateway_url 2>/dev/null || true)"
+          if [[ -n "$gateway" ]]; then origin="https://$gateway"; else origin=""; fi
+          jq --arg origin "$origin" '.sarvam_gateway_origin=$origin | .qa_enable_native_maintenance=false | .qa_enable_auto_sync=false' "$RUNNER_TEMP/qa.json" > "$RUNNER_TEMP/qa.tmp"
+          mv "$RUNNER_TEMP/qa.tmp" "$RUNNER_TEMP/qa.json"
+      - name: Prepare immutable image
+        if: inputs.operation != 'registry'
+        run: |
+          set -euo pipefail
+          image="$REGION-docker.pkg.dev/$PROJECT/attendance-qa-images/attendance-api:$GITHUB_SHA"
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          if ! gcloud artifacts docker images describe "$image" --project "$PROJECT" >/dev/null 2>&1; then
+            docker build -t "$image" backend
+            docker push "$image"
+          fi
+          jq --arg image "$image" '.api_image=$image | .worker_image=$image' "$RUNNER_TEMP/qa.json" > "$RUNNER_TEMP/qa.tmp"
+          mv "$RUNNER_TEMP/qa.tmp" "$RUNNER_TEMP/qa.json"
+      - name: Guarded plan and optional apply
+        run: |
+          set -euo pipefail
+          plan() {
+            terraform -chdir=infra/gcp plan -input=false -lock-timeout=10m -var-file="$RUNNER_TEMP/qa.json" -out="$RUNNER_TEMP/qa.tfplan" "$@" > "$RUNNER_TEMP/qa-plan.log" 2>&1 || { echo "Terraform plan failed; review locally with QA credentials."; exit 1; }
+            terraform -chdir=infra/gcp show -json "$RUNNER_TEMP/qa.tfplan" > "$RUNNER_TEMP/qa-plan.json"
+            python - "$RUNNER_TEMP/qa-plan.json" "$PROJECT" <<'PY'
+          import json,sys
+          data=json.load(open(sys.argv[1]))
+          project=sys.argv[2]
+          for r in data.get("resource_changes",[]):
+              actions=r["change"]["actions"]
+              if actions in (["no-op"],["read"]): continue
+              address=r["address"]
+              after=r["change"].get("after") or {}
+              before=r["change"].get("before") or {}
+              if r["type"].startswith("aws_") or "aws_lambdas" in address or "aws_schedule_manager" in address or "aws_api_gateway_key" in address:
+                  raise SystemExit("Unexpected AWS resource: "+address)
+              for values in (before,after):
+                  if values.get("project") and values["project"] != project:
+                      raise SystemExit("Unexpected resource project: "+address)
+              if "delete" in actions and r["type"] != "google_storage_bucket_object":
+                  raise SystemExit("Destructive change requires separate review: "+address)
+              print(address, ", ".join(actions))
+          PY
+          }
+          apply() {
+            terraform -chdir=infra/gcp apply -input=false -lock-timeout=10m "$RUNNER_TEMP/qa.tfplan" > "$RUNNER_TEMP/qa-apply.log" 2>&1 || { echo "QA apply failed; inspect with QA credentials."; exit 1; }
+          }
+          if [[ "$OPERATION" == registry ]]; then
+            plan -target=google_artifact_registry_repository.images
+            apply
+            exit 0
+          fi
+          plan
+          if [[ "$OPERATION" == plan ]]; then exit 0; fi
+          test "$OPERATION" = apply
+          apply
+          job="$(terraform -chdir=infra/gcp output -raw migration_job_name)"
+          test "$job" = attendance-qa-migrate
+          for i in {1..6}; do
+            if gcloud run jobs execute "$job" --project "$PROJECT" --region "$REGION" --wait; then migrated=true; break; fi
+            sleep 30
+          done
+          test "${migrated:-false}" = true
+          gateway="$(terraform -chdir=infra/gcp output -raw api_gateway_url)"
+          test -n "$gateway"
+          jq --arg origin "https://$gateway" '.sarvam_gateway_origin=$origin' "$RUNNER_TEMP/qa.json" > "$RUNNER_TEMP/qa.tmp"
+          mv "$RUNNER_TEMP/qa.tmp" "$RUNNER_TEMP/qa.json"
+          plan
+          apply
+          curl --fail --silent --show-error --retry 5 --retry-all-errors "https://$gateway/health-check" >/dev/null
+          if [[ "$ENABLE_MAINTENANCE" == true || "$ENABLE_AUTO_SYNC" == true ]]; then
+            jq --argjson maintenance "$ENABLE_MAINTENANCE" --argjson sync "$ENABLE_AUTO_SYNC" '.qa_enable_native_maintenance=$maintenance | .qa_enable_auto_sync=$sync' "$RUNNER_TEMP/qa.json" > "$RUNNER_TEMP/qa.tmp"
+            mv "$RUNNER_TEMP/qa.tmp" "$RUNNER_TEMP/qa.json"
+            plan
+            apply
+          fi
+          # A full QA plan includes both Cloud Functions. Verify their live
+          # revisions use this release, without relying on GCF's managed ZIP name.
+          expected="$(sha256sum infra/gcp/.terraform/sarvam-webhook-source.zip | cut -d ' ' -f 1)"
+          for function in attendance-qa-sarvam-webhook attendance-qa-athulya-schedule-sync; do
+            gcloud functions describe "$function" --gen2 --region "$REGION" --project "$PROJECT" --format=json \
+              | jq -e --arg expected "$expected" '.state == "ACTIVE" and .serviceConfig.allTrafficOnLatestRevision == true and .serviceConfig.environmentVariables.BACKEND_SOURCE_SHA256 == $expected' >/dev/null
+            echo "$function uses the released backend source"
+          done
+          echo "QA API gateway: https://$gateway"
+      - name: Remove sensitive temporary files
+        if: always()
+        run: rm -f "$RUNNER_TEMP"/qa.json "$RUNNER_TEMP"/qa.tmp "$RUNNER_TEMP"/qa.backend.hcl "$RUNNER_TEMP"/qa.tfplan "$RUNNER_TEMP"/qa-plan.json "$RUNNER_TEMP"/qa-plan.log "$RUNNER_TEMP"/qa-apply.log

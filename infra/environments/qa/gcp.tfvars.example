@@ -1,0 +1,48 @@
+# Copy to a protected CI secret named GCP_QA_TFVARS_JSON or an ignored local file. Never commit real values.
+environment = "qa"
+project_id = "REPLACE_WITH_QA_GCP_PROJECT_ID"
+region = "asia-south1"
+api_gateway_region = "asia-northeast1"
+database_name = "attendance_calls_qa"
+database_user = "attendance_qa"
+database_password_secret_id = "attendance-qa-postgres-password"
+redis_password_secret_id = "attendance-qa-redis-password"
+api_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
+worker_image = "asia-south1-docker.pkg.dev/PROJECT/REPOSITORY/attendance-api:COMMIT_SHA"
+artifact_registry_repository_id = "attendance-qa-images"
+object_storage_mode = "gcs"
+frontend_domain = ""
+default_organization_id = "REPLACE_WITH_TEST_ORGANIZATION_ID"
+api_secret_env = {
+  DATABASE_URL = "attendance-qa-database-url"
+  API_KEY_ADMIN_TOKEN = "attendance-qa-api-admin-token"
+  ATHULYA_CREDENTIALS_ENCRYPTION_KEY = "attendance-qa-athulya-encryption-key"
+  SARVAM_API_KEY = "attendance-qa-sarvam-api-key"
+  SARVAM_CONTEXT_TOKEN = "attendance-qa-sarvam-context-token"
+  CALL_TASK_SHARED_SECRET = "attendance-qa-call-task-secret"
+}
+worker_secret_env = {
+  DATABASE_URL = "attendance-qa-database-url"
+  ATHULYA_CREDENTIALS_ENCRYPTION_KEY = "attendance-qa-athulya-encryption-key"
+  SARVAM_API_KEY = "attendance-qa-sarvam-api-key"
+  SARVAM_CONTEXT_TOKEN = "attendance-qa-sarvam-context-token"
+  CALL_TASK_SHARED_SECRET = "attendance-qa-call-task-secret"
+}
+sarvam_org_id = "REPLACE_WITH_QA_SARVAM_ORG_ID"
+sarvam_workspace_id = "REPLACE_WITH_QA_SARVAM_WORKSPACE_ID"
+sarvam_app_id = "REPLACE_WITH_QA_SARVAM_APP_ID"
+sarvam_connection_id = "REPLACE_WITH_QA_SARVAM_CONNECTION_ID"
+sarvam_agent_phone_number = "REPLACE_WITH_QA_SARVAM_AGENT_NUMBER"
+bucket_name = "REPLACE_WITH_GLOBALLY_UNIQUE_attendance-qa-recordings_bucket"
+api_gateway_api_id = "attendance-qa-call-api"
+sarvam_max_active_calls = 4
+sarvam_provider_max_concurrent_calls = 4
+sarvam_provider_max_calls_per_second = 0.333333
+recording_retention_days = 14
+data_retention_days = 14
+
+qa_enable_auto_sync = false
+
+# Keep both schedulers paused until migrations and health checks complete.
+qa_native_tasks_enabled = true
+qa_enable_native_maintenance = false
