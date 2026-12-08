@@ -37,3 +37,15 @@ test("call recipient filters offer only all recipients, caregiver and care manag
   assert.deepEqual([...filter.matchAll(/<MenuItem value="([^"]+)"/g)].map(match=>match[1]),["all","employee","care_manager"]);
  }
 });
+
+test("check-in and check-out default to all caregivers and omit a single-caregiver picker",()=>{
+ const source=read("pages/AttendanceSchedulesPage.tsx");
+ assert.match(source,/\[stageCaregiverKey, setStageCaregiverKey\] = useState\(""\)/);
+ assert.match(source,/detailRows.length <= 1 \|\| !detailRows.some\(row => row.key === stageCaregiverKey\) \? detailRows : detailRows.filter/);
+ assert.match(source,/\(detailsTab === "check_in" \|\| detailsTab === "check_out"\) && detailRows.length > 1 && <TextField/);
+ assert.match(source,/<MenuItem value="">All caregivers<\/MenuItem>/);
+ assert.match(source,/visibleStageRows.map\(row =>/);
+ assert.match(source,/row.allRecords.find\(record => record.sessionId === stageSessionIds\[row.key\]\)/);
+ assert.match(source,/selectDetailRow\(row.key\);setDetailSessionId\(detailRecord.sessionId\);setCallStage\(detailsTab\)/);
+ assert.match(source,/setStageCaregiverKey\(""\); setCallStage\(value\)/);
+});

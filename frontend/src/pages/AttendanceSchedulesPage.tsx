@@ -332,6 +332,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const [reviewActualTime, setReviewActualAt] = useState("");
   const [detailsTab, setDetailsTab] = useState<"overview" | "check_in" | "check_out" | "calls" | "sync">("overview");
   const [detailCaregiverKey, setDetailCaregiverKey] = useState("");
+  const [stageCaregiverKey, setStageCaregiverKey] = useState("");
+  const [stageSessionIds, setStageSessionIds] = useState<Record<string, string>>({});
   const [detailSessionId, setDetailSessionId] = useState("");
   const [callStage, setCallStage] = useState<"check_in" | "check_out">("check_in");
   const [recipientFilter, setRecipientFilter] = useState<CallRecipientFilter>("all");
@@ -340,7 +342,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const [syncFilter, setSyncFilter] = useState("all");
   const [technicalOpen, setTechnicalOpen] = useState(false);
   const resetCallSelection = () => { setSelectedCallId(""); setRecipientFilter("all"); setTranscriptOpen(false); };
-  const resetDetails = () => { setDetailCaregiverKey(""); setDetailSessionId(""); setCallStage("check_in"); resetCallSelection(); setSyncFilter("all"); setTechnicalOpen(false); };
+  const resetDetails = () => { setStageCaregiverKey(""); setStageSessionIds({}); setDetailCaregiverKey(""); setDetailSessionId(""); setCallStage("check_in"); resetCallSelection(); setSyncFilter("all"); setTechnicalOpen(false); };
   const notify = useToast();
   const [activeScheduleSync, setActiveScheduleSync] = useState<{ runId: string; date: string } | null>(null);
   const queryClient = useQueryClient();
@@ -519,6 +521,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
       key: "history:" + record.sessionId, caregiver: null, employee: record.employee, records: [record], allRecords: [record], historical: true,
     });
   }
+  const visibleStageRows = detailRows.length <= 1 || !detailRows.some(row => row.key === stageCaregiverKey) ? detailRows : detailRows.filter(row => row.key === stageCaregiverKey);
   const detailRow = detailRows.find(row => row.allRecords.some(record => record.sessionId === (reviewFocus?.sessionId || detailSessionId)))
     || detailRows.find(row => row.key === detailCaregiverKey) || detailRows[0];
   const detailRecord = detailRow?.allRecords.find(record => record.sessionId === (reviewFocus?.sessionId || detailSessionId))
@@ -541,7 +544,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const detailRowName = (row: typeof detailRows[number]) => row.caregiver?.name || row.employee?.name || (row.caregiver ? row.caregiver.id || "Caregiver" : "No caregiver assigned");
   const selectDetailRow = (key: string) => { if (reviewDecision.isPending) return; setDetailCaregiverKey(key); setDetailSessionId(""); setReviewFocus(null); resetCallSelection(); };
   const viewStage = (key: string, stage: "check_in" | "check_out", calls = false) => {
-    selectDetailRow(key); setCallStage(stage); setDetailsTab(calls ? "calls" : stage);
+    if (reviewDecision.isPending) return;
+    selectDetailRow(key); if (!calls) setStageCaregiverKey(key); setCallStage(stage); setDetailsTab(calls ? "calls" : stage);
   };
   const reviewRecord = scheduleSessions.find((record) => record.sessionId === reviewFocus?.sessionId);
   const reviewScheduledAt = reviewFocus?.stage === "check_out" ? reviewRecord?.scheduledEndAt : reviewRecord?.scheduledStartAt;
@@ -789,7 +793,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
             <Stack direction="row" alignItems="center" spacing={1}><StatusChip status={unifiedAttendanceStatus(selectedSchedule, scheduleSessions, clockNow)} /><IconButton aria-label="Close attendance details" onClick={closeDetails} disabled={reviewDecision.isPending} sx={{ display: { xs: "none", md: "inline-flex" } }}><CloseRoundedIcon /></IconButton></Stack>
           </Stack>
         </DialogTitle>
-        <Tabs value={detailsTab} onChange={(_, value: "overview" | "check_in" | "check_out" | "calls" | "sync") => { if (reviewDecision.isPending) return; setDetailsTab(value); setTechnicalOpen(false); if (value === "check_in" || value === "check_out") { setCallStage(value); resetCallSelection(); } }} variant="scrollable" scrollButtons="auto" aria-label="Attendance details sections" sx={{ px: { xs: 1, sm: 3 }, flexShrink: 0, borderTop: "1px solid", borderColor: "divider" }}><Tab value="overview" label="Overview" /><Tab value="check_in" label="Check-in" /><Tab value="check_out" label="Check-out" /><Tab value="calls" label="Call History" /><Tab value="sync" label="Athulya Sync" /></Tabs>
+        <Tabs value={detailsTab} onChange={(_, value: "overview" | "check_in" | "check_out" | "calls" | "sync") => { if (reviewDecision.isPending) return; setDetailsTab(value); setTechnicalOpen(false); if (value === "check_in" || value === "check_out") { setStageCaregiverKey(""); setCallStage(value); resetCallSelection(); } }} variant="scrollable" scrollButtons="auto" aria-label="Attendance details sections" sx={{ px: { xs: 1, sm: 3 }, flexShrink: 0, borderTop: "1px solid", borderColor: "divider" }}><Tab value="overview" label="Overview" /><Tab value="check_in" label="Check-in" /><Tab value="check_out" label="Check-out" /><Tab value="calls" label="Call History" /><Tab value="sync" label="Athulya Sync" /></Tabs>
         <DialogContent dividers sx={{ px: { xs: 1, sm: 2 }, py: 1.5, bgcolor: "background.paper", flex: 1, minHeight: 0, overflowY: "auto" }}>
           <Stack spacing={1.5}>
             {detailDuties.length > 1 && <TextField select fullWidth size="small" label="Patient duty / schedule" value={selectedSchedule.id} disabled={reviewDecision.isPending} onChange={event => {
@@ -798,7 +802,11 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
             }}>{detailDuties.map(duty => <MenuItem key={duty.id} value={duty.id}>{duty.athulyaScheduleId || duty.athulyaSchedulePk || duty.id} · {dateTimeLabel(dutyBounds(duty).start?.toISOString())}</MenuItem>)}</TextField>}
             {scheduleAttendance.isLoading && <LinearProgress />}
             {scheduleAttendance.isError && <Alert severity="error">Attendance details could not be refreshed. Previously loaded records may be incomplete.</Alert>}
-            {detailsTab !== "overview" && detailsTab !== "sync" && detailRows.length > 0 && <Stack spacing={1}>
+            {(detailsTab === "check_in" || detailsTab === "check_out") && detailRows.length > 1 && <TextField select fullWidth size="small" label="Caregiver" value={visibleStageRows.length === detailRows.length ? "" : visibleStageRows[0]?.key || ""} disabled={reviewDecision.isPending} onChange={event => setStageCaregiverKey(event.target.value)}>
+              <MenuItem value="">All caregivers</MenuItem>
+              {detailRows.map(row => <MenuItem key={row.key} value={row.key}>{detailRowName(row)}{row.caregiver?.id ? " · " + row.caregiver.id : ""}{row.historical ? " · Historical" : ""}</MenuItem>)}
+            </TextField>}
+            {detailsTab === "calls" && detailRows.length > 0 && <Stack spacing={1}>
               <TextField select fullWidth size="small" label="Caregiver" value={detailRow?.key || ""} disabled={reviewDecision.isPending} onChange={event => selectDetailRow(event.target.value)}>
                 {detailRows.map(row => <MenuItem key={row.key} value={row.key}>{detailRowName(row)}{row.caregiver?.id ? " · " + row.caregiver.id : ""}{row.historical ? " · Historical" : ""}</MenuItem>)}
               </TextField>
@@ -891,7 +899,24 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
               })}
             </>}
             {(detailsTab === "check_in" || detailsTab === "check_out") && <>
-              <DetailsSection title={detailsTab === "check_in" ? "Check-in attendance" : "Check-out attendance"} subtitle={detailRow ? detailRowName(detailRow) : "No caregiver selected"}>
+              {visibleStageRows.length === 0 && scheduleAttendance.isSuccess && <Alert severity="info">No caregiver or attendance session is linked to this duty.</Alert>}
+              {visibleStageRows.map(row => {
+                const detailRow = row;
+                const detailRecord = row.allRecords.find(record => record.sessionId === stageSessionIds[row.key]) || row.records[0] || null;
+                const detailStageKey = detailsTab === "check_out" ? "checkOut" : "checkIn";
+                const detailStage = detailRecord?.[detailStageKey];
+                const detailReason = detailRecord?.stageReasons[detailStageKey];
+                const detailClosed = detailRecord?.sessionStatus === "cancelled";
+                const detailTiming = row.caregiver ? caregiverDutyTiming(selectedSchedule, row.caregiver) : null;
+                const effectiveTime = detailStageKey === "checkIn" ? detailTiming?.scheduledStartAt : detailTiming?.scheduledEndAt;
+                const recordedTime = detailStageKey === "checkIn" ? detailRecord?.scheduledStartAt : detailRecord?.scheduledEndAt;
+                const timingChanged = Boolean(row.caregiver && detailRecord && (!effectiveTime || !recordedTime || Date.parse(effectiveTime) !== Date.parse(recordedTime)));
+                const stageAttemptCount = detailRecord ? (detailStageKey === "checkIn" ? detailRecord.checkInAttemptCount + detailRecord.checkInCareManagerAttemptCount : detailRecord.checkOutAttemptCount + detailRecord.checkOutCareManagerAttemptCount) : 0;
+                const displayStage = detailStage ? timingChanged || row.historical ? "needs review" : detailClosed ? closedAttendanceStageStatus(detailStage.status, stageAttemptCount, detailReason) : isAttendanceUnreachable(detailStage.status, detailReason) ? "unreachable" : detailStage.status : effectiveTime ? "not verified" : "time not assigned";
+                return <DetailsSection key={row.key} title={detailRowName(row)} subtitle={[row.caregiver?.id || row.employee?.id, row.historical ? "Historical session" : null].filter(Boolean).join(" · ") || undefined}>
+                {row.allRecords.length > 1 && <TextField select fullWidth size="small" label="Recorded duty session" value={detailRecord?.sessionId || ""} disabled={reviewDecision.isPending} onChange={event => setStageSessionIds(previous => ({...previous,[row.key]:event.target.value}))}>
+                  {row.allRecords.map(record => <MenuItem key={record.sessionId} value={record.sessionId}>{dateTimeLabel(record.scheduledStartAt)} – {dateTimeLabel(record.scheduledEndAt)} · {record.sessionStatus} · {record.sessionId.slice(0,8)}</MenuItem>)}
+                </TextField>}
                 <Stack direction="row" alignItems="center" justifyContent="space-between"><Typography variant="body2" color="text.secondary">Attendance result</Typography><StatusChip status={displayStage}/></Stack>
                 <Divider/>
                 <Grid container spacing={1.5}>
@@ -910,13 +935,16 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 </Grid>}
                 <DetailsAdditional title="Original & recorded timing"><Grid container spacing={1.5}>
                   <Grid size={6}><Detail label="Recorded session time" value={dateTimeLabel(recordedTime)}/></Grid>
+                  <Grid size={6}><Detail label="Caregiver schedule ID" value={row.caregiver?.caregiverScheduleId}/></Grid>
+                  <Grid size={6}><Detail label="Attendance session" value={detailRecord?.sessionId}/></Grid>
                   <Grid size={6}><Detail label="Original caregiver time" value={scheduleClock(detailStageKey==="checkIn"?detailTiming?.rawStartTime:detailTiming?.rawEndTime)}/></Grid>
                   <Grid size={6}><Detail label="Patient schedule time" value={dateTimeLabel((detailStageKey==="checkIn"?dutyBounds(selectedSchedule).start:dutyBounds(selectedSchedule).end)?.toISOString())}/></Grid>
                 </Grid></DetailsAdditional>
                 {!detailRecord && scheduleAttendance.isSuccess && <Typography variant="body2" color="text.secondary">No attendance session is linked to this duty.</Typography>}
-                {detailRecord && <Button variant="outlined" onClick={()=>{setCallStage(detailsTab);resetCallSelection();setDetailsTab("calls");}}>View call history</Button>}
-                {detailRecord && !detailRow?.historical && !timingChanged && !["completed","cancelled"].includes(detailRecord.sessionStatus) && ["review","unresolved","not_answered","missed","escalated"].includes(detailStage?.status || "") && <Button variant="contained" onClick={()=>openReview(selectedSchedule,detailRecord.sessionId,detailsTab)}>{detailStage?.status==="escalated"?"Review escalation":"Mark as Completed"}</Button>}
-              </DetailsSection>
+                {detailRecord && <Button variant="outlined" disabled={reviewDecision.isPending} onClick={()=>{selectDetailRow(row.key);setDetailSessionId(detailRecord.sessionId);setCallStage(detailsTab);setDetailsTab("calls");}}>View call history</Button>}
+                {detailRecord && !detailRow?.historical && !timingChanged && !["completed","cancelled"].includes(detailRecord.sessionStatus) && ["review","unresolved","not_answered","missed","escalated"].includes(detailStage?.status || "") && <Button variant="contained" disabled={reviewDecision.isPending} onClick={()=>openReview(selectedSchedule,detailRecord.sessionId,detailsTab)}>{detailStage?.status==="escalated"?"Review escalation":"Mark as Completed"}</Button>}
+              </DetailsSection>;
+              })}
             </>}
             {detailsTab === "calls" && <>
               <Tabs value={callStage} onChange={(_,value:"check_in"|"check_out")=>{setCallStage(value);resetCallSelection();}} variant="fullWidth" aria-label="Call stage"><Tab value="check_in" label="Check-in"/><Tab value="check_out" label="Check-out"/></Tabs>
@@ -984,8 +1012,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 <Grid size={6}><Detail label="Athulya schedule status" value={selectedSchedule.status}/></Grid>
                 <Grid size={6}><Detail label="Schedule imported" value={dateTimeLabel(selectedSchedule.lastSyncedAt)}/></Grid>
                 <Grid size={6}><Detail label="Vendor" value={selectedSchedule.vendorCompany}/></Grid>
-                <Grid size={6}><Detail label="Caregiver schedule ID" value={detailRow?.caregiver?.caregiverScheduleId}/></Grid>
-                <Grid size={6}><Detail label="Attendance session" value={detailRecord?.sessionId}/></Grid>
+                {detailsTab !== "check_in" && detailsTab !== "check_out" && <><Grid size={6}><Detail label="Caregiver schedule ID" value={detailRow?.caregiver?.caregiverScheduleId}/></Grid>
+                <Grid size={6}><Detail label="Attendance session" value={detailRecord?.sessionId}/></Grid></>}
                 <Grid size={6}><Detail label="Time zone" value="Asia/Kolkata"/></Grid>
               </Grid>
             </DetailsSection>}
