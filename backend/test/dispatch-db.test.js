@@ -518,3 +518,37 @@ test("overlap attendance returns all caregivers of a visible overnight group wit
   assert.deepEqual(stages.map(r=>r.sessionId).sort(),sessions.slice(1).map(r=>r.id).sort());
   assert.equal((await repository.listAttendanceSessions(org,{dateMode:"overlap",fromDate:"2030-01-04",toDate:"2030-01-04"})).length,0);
 });
+
+
+test("native followup repair creates a single fenced intent and skips existing or stale work", {skip: !url}, async(t)=>{
+  assert.equal(new URL(url).pathname,"/attendance_dispatch_test");
+  const pool=new Pool({connectionString:url,max:4});t.after(()=>pool.end());
+  const repository=new PostgresRepository(pool),queue=new PostgresJobQueue(pool);
+  queue.nativePublisher={flush:async()=>({})};
+  const {createNativeFollowupRecovery}=require("../src/infrastructure/queue/native-followup-recovery");
+  const {createNativeFollowupHandler}=require("../src/workers/native-followup-handler");
+  const env={ENVIRONMENT:"dev",NATIVE_TASKS_ENABLED:"true",GOOGLE_CLOUD_PROJECT:"chief-voice-515315",DEV_OUTBOX_LISTENER_ENABLED:"true"};
+  const recovery=createNativeFollowupRecovery({pool,env});
+  const handler=createNativeFollowupHandler({repository,queue,env});
+  const session=await repository.createAttendanceSession({
+    organizationId:"native-followup-test",assignmentId:randomUUID(),callProvider:"sarvam",language:"en",
+    employee:{name:"Synthetic",phoneNumber:"+916000000002"},patient:{name:"Synthetic"},
+    fromNumber:"+918000000001",scheduledStartAt:new Date(Date.now()-60000),scheduledEndAt:new Date(Date.now()+60000),
+  });
+  const {rows:[task]}=await pool.query("SELECT id FROM attendance_stage_tasks WHERE assignment_session_id=$1 AND stage='check_in'",[session.id]);
+  await repository.setStageStatus(session.id,"check_in","follow_up",{reason:"employee_requested_callback",nextCallAt:new Date(Date.now()-120000).toISOString()});
+  await pool.query("UPDATE attendance_stage_tasks SET updated_at=NOW()-INTERVAL '2 minutes' WHERE id=$1",[task.id]);
+  assert.equal(await recovery.recover(50,task.id),1);
+  assert.equal(await recovery.recover(50,task.id),0);
+  assert.equal(await recovery.nextDelay(task.id),null);
+  const {rows:[repair]}=await pool.query("SELECT * FROM attendance_jobs WHERE job_type='recover_native_followup' AND payload->>'taskId'=$1",[task.id]);
+  assert.ok((await pool.query("SELECT 1 FROM attendance_native_task_outbox WHERE job_id=$1",[repair.id])).rowCount);
+  await handler(repair.payload);
+  const jobs=()=>pool.query("SELECT * FROM attendance_jobs WHERE job_type='place_call' AND payload->>'sessionId'=$1",[session.id]);
+  assert.equal((await jobs()).rowCount,1);
+  await handler(repair.payload);
+  assert.equal((await jobs()).rowCount,1);
+  await repository.setStageStatus(session.id,"check_in","confirmed",{});
+  await handler(repair.payload);
+  assert.equal((await jobs()).rowCount,1);
+});

@@ -17,6 +17,7 @@ const {
 } = require("../index");
 const { createScheduledMaintenanceHandler } = require("./scheduled-maintenance");
 const { createNativeCallVerification } = require("./native-call-verification");
+const { createNativeFollowupHandler } = require("./native-followup-handler");
 const { decryptSecret } = require("../infrastructure/integrations/athulya-platform");
 
 function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
@@ -52,6 +53,9 @@ function createWorkerRuntime({ pool = createPostgresPool() } = {}) {
     additionalHandlers: {
       sync_athulya_schedules: createAthulyaScheduleSyncHandler({ repository, queue }),
       verify_call: createNativeCallVerification({ repository, queue, provider: chiefvoice }),
+      ...(process.env.ENVIRONMENT === "dev" && queue.nativePublisher ? {
+        recover_native_followup: createNativeFollowupHandler({ repository, queue, callRetry: config.callRetry }),
+      } : {}),
       scheduled_maintenance: createScheduledMaintenanceHandler({ repository, queue, callRetry: config.callRetry, scheduleClient: eventBridge }),
     },
   });
