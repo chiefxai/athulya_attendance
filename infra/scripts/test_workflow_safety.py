@@ -480,6 +480,8 @@ gcloud() { printf '123456789012345678901\\n'; }
         self.assertLess(workflow.index('"source":"/api/:path*"'), workflow.index('"destination":"/index.html"'))
         self.assertIn("Verify preview deep links and API before approval", workflow)
         self.assertIn("Verify public Dev deep links and API after promotion", workflow)
+        self.assertIn("for host in dev.calls.elvoryx.in athulya.elvoryx.in; do", workflow)
+        self.assertIn('.gitBranch == "dev"', workflow)
         def response(url, bypass=None):
             if url.endswith("/api/auth/me"):
                 return 401, {"Content-Type": "application/json"}, b'{"error":"Sign-in required."}'
@@ -488,7 +490,9 @@ gcloud() { printf '123456789012345678901\\n'; }
             return 200, {"x-vercel-id": "test"}, b'<script src="/assets/index.js"></script>'
         with patch("verify_vercel_frontend.fetch", side_effect=response) as fetch:
             verify("dev", dev_host_scope="public")
-            self.assertTrue(all(call.args[0].startswith("https://dev.calls.elvoryx.in/") and call.args[1] is None for call in fetch.call_args_list))
+            self.assertEqual({call.args[0].split("/")[2] for call in fetch.call_args_list},
+                             {"dev.calls.elvoryx.in", "athulya.elvoryx.in"})
+            self.assertTrue(all(call.args[1] is None for call in fetch.call_args_list))
             self.assertTrue(any(call.args[0].endswith("/attendance") for call in fetch.call_args_list))
         def broken(url, bypass=None):
             if url.endswith("/attendance"):

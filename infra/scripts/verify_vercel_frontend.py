@@ -32,9 +32,12 @@ def verify(environment="dev", expected_gateway=None, production_domain=None, dev
         raise ValueError("Explicit Production hostname and gateway required")
     if dev_host_scope not in ("both", "preview", "public") or (environment == "prod" and dev_host_scope != "both"):
         raise ValueError("Invalid frontend verification scope")
-    hosts = ("preview.athulya.elvoryx.in", "dev.calls.elvoryx.in") if environment == "dev" else (production_domain,)
-    if environment == "dev" and dev_host_scope != "both":
-        hosts = (hosts[0] if dev_host_scope == "preview" else hosts[1],)
+    if environment == "dev":
+        preview_hosts = ("preview.athulya.elvoryx.in",)
+        public_hosts = ("dev.calls.elvoryx.in", "athulya.elvoryx.in")
+        hosts = preview_hosts if dev_host_scope == "preview" else public_hosts if dev_host_scope == "public" else preview_hosts + public_hosts
+    else:
+        hosts = (production_domain,)
     for host in hosts:
         origin = "https://" + host
         # Preview may deliberately require Vercel authentication. Never bypass

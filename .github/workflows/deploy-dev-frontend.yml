@@ -131,14 +131,24 @@ jobs:
             --header "Authorization: Bearer $VERCEL_TOKEN" \
             "https://api.vercel.com/v13/deployments/$DEPLOYMENT_ID?teamId=$VERCEL_ORG_ID")"
           jq -e --arg sha "$GITHUB_SHA" --arg project "$VERCEL_PROJECT_ID" 'select(.readyState == "READY" and .projectId == $project and .meta.githubCommitSha == $sha) | .id' <<< "$deployment" >/dev/null
-          curl --fail-with-body --silent --show-error \
-            --request POST \
-            --url "https://api.vercel.com/v2/deployments/$DEPLOYMENT_ID/aliases?teamId=$VERCEL_ORG_ID" \
-            --header "Authorization: Bearer $VERCEL_TOKEN" \
-            --header "Content-Type: application/json" \
-            --data '{"alias":"dev.calls.elvoryx.in"}' |
-            jq -er 'select(.alias == "dev.calls.elvoryx.in") | "Assigned approved Dev alias: " + .alias'
-          echo "Approved Dev: https://dev.calls.elvoryx.in (deployment $DEPLOYMENT_ID)" >> "$GITHUB_STEP_SUMMARY"
+          # Both public hostnames must remain verified Dev project domains.
+          # Never take over a hostname assigned to a separate production project.
+          for host in dev.calls.elvoryx.in athulya.elvoryx.in; do
+            domain="$(curl --fail-with-body --silent --show-error \
+              --header "Authorization: Bearer $VERCEL_TOKEN" \
+              "https://api.vercel.com/v9/projects/$VERCEL_PROJECT_ID/domains/$host?teamId=$VERCEL_ORG_ID")"
+            jq -e --arg host "$host" --arg project "$VERCEL_PROJECT_ID" 'select(.name == $host and .projectId == $project and .verified == true and .gitBranch == "dev" and .redirect == null)' <<< "$domain" >/dev/null
+          done
+          for host in dev.calls.elvoryx.in athulya.elvoryx.in; do
+            curl --fail-with-body --silent --show-error \
+              --request POST \
+              --url "https://api.vercel.com/v2/deployments/$DEPLOYMENT_ID/aliases?teamId=$VERCEL_ORG_ID" \
+              --header "Authorization: Bearer $VERCEL_TOKEN" \
+              --header "Content-Type: application/json" \
+              --data "$(jq -n --arg alias "$host" '{alias:$alias}')" |
+              jq -er --arg host "$host" 'select(.alias == $host) | "Assigned approved Dev alias: " + .alias'
+            echo "Approved Dev: https://$host (deployment $DEPLOYMENT_ID)" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Verify public Dev deep links and API after promotion
         run: python infra/scripts/verify_vercel_frontend.py dev "" "" public
