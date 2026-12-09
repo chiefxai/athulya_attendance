@@ -7,7 +7,7 @@ import App from "./App";
 
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: false },
+    queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: false, refetchIntervalInBackground: false },
     mutations: { retry: 0 },
   },
 });

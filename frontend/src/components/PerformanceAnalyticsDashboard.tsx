@@ -1,3 +1,4 @@
+import { refresh } from "../utils/queryPolicy";
 import { ResizableDetailsDialog, DetailsFooter } from "./ResizableDetailsDialog";
 import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget , dashboardSectionSpacing } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
@@ -20,7 +21,7 @@ export function PerformanceAnalyticsDashboard({date,isToday,model,ready,onOpenDu
  const branches=useMemo(()=>buildPerformanceGroups(model,date,"branch"),[model,date]);
  const managers=useMemo(()=>buildPerformanceGroups(model,date,"manager"),[model,date]);
  const needsCallPerformance=widgetVisible(preferences,"retries")||widgetVisible(preferences,"language");
- const query=useQuery({queryKey:["dashboard-performance",date],queryFn:()=>fetchPerformanceAnalytics(date),enabled:needsCallPerformance,staleTime:25_000,refetchInterval:isToday&&needsCallPerformance?30_000:false});
+ const query=useQuery({queryKey:["dashboard-performance",date],queryFn:()=>fetchPerformanceAnalytics(date),enabled:needsCallPerformance,staleTime:isToday?refresh.slowAnalytics:refresh.history,refetchInterval:isToday&&needsCallPerformance?refresh.slowAnalytics:false});
  const [groupView,setGroupView]=useState<"branch"|"manager"|null>(null);
  const [page,setPage]=useState(0);
  const [limit,setLimit]=useState(10);

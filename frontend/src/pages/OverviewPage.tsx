@@ -1,6 +1,7 @@
+import { refresh } from "../utils/queryPolicy";
 import { ResizableDetailsDialog, DetailsFooter } from "../components/ResizableDetailsDialog";
 import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget, dashboardKpiSx, dashboardSectionSpacing } from "../components/DashboardUI";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 import { Alert, Box, Button, Card, DialogContent, DialogTitle, IconButton, Tooltip, LinearProgress, Stack, TablePagination, Typography } from "@mui/material";
@@ -58,16 +59,24 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
   const [drilldown,setDrilldown] = useState<{title:string; duties:Duty[]; stageDetails?: {scheduleId:string;caregiver:string;confirmed:boolean;stage:string}[]} | null>(null);
   const [dutyPage,setDutyPage]=useState(0);
   const [dutyLimit,setDutyLimit]=useState(25);
-  const clock = useQuery({queryKey:["server-clock"],queryFn:fetchServerClock,refetchInterval:30_000});
+  const clock = useQuery({queryKey:["server-clock"],queryFn:fetchServerClock,staleTime:refresh.clock,refetchInterval:refresh.clock});
+  const [,tickClock]=useState(0);
+  useEffect(()=>{const timer=window.setInterval(()=>tickClock(t=>t+1),refresh.dashboard);return()=>window.clearInterval(timer);},[]);
   const now = clock.data ? serverNow(clock.data).getTime() : Date.now();
   const today = appDateKey(new Date(now));
   const start = shiftDashboardDate(dashboardDate,-6);
   const needsAttendance=sectionVisible(preferences,"attendance")||(isAdmin&&(widgetVisible(preferences,"branch")||widgetVisible(preferences,"manager")));
   const needsTrend=widgetVisible(preferences,"attendance-trend");
-  const dataStart=needsTrend?start:dashboardDate;
-  const query = useQuery({queryKey:["attendance","dashboard-v2",userId,dataStart,dashboardDate],queryFn:()=>fetchDashboardData(dataStart,dashboardDate),enabled:needsAttendance,staleTime:25_000,refetchInterval:dashboardDate===today&&needsAttendance?30_000:false});
-  const model = useMemo(()=>buildAttendanceDashboard(query.data?.schedules||[],query.data?.records||[],dashboardDate,now),[query.data,dashboardDate,now]);
-  const ready = query.isSuccess;
+  const historicalEnd=shiftDashboardDate(dashboardDate,-1);
+  const query = useQuery({queryKey:["attendance","dashboard-v2",userId,dashboardDate,dashboardDate],queryFn:()=>fetchDashboardData(dashboardDate,dashboardDate),enabled:needsAttendance,staleTime:dashboardDate===today?25_000:refresh.history,refetchInterval:dashboardDate===today&&needsAttendance?refresh.dashboard:false});
+  const history = useQuery({queryKey:["attendance","dashboard-v2",userId,start,historicalEnd],queryFn:()=>fetchDashboardData(start,historicalEnd),enabled:needsAttendance&&needsTrend,staleTime:refresh.history,refetchInterval:dashboardDate===today&&needsAttendance&&needsTrend?refresh.history:false});
+  const model = useMemo(()=>{
+    const old=needsTrend?history.data:undefined;
+    const schedules=[...new Map([...(old?.schedules||[]),...(query.data?.schedules||[])].map(row=>[row.id,row])).values()];
+    const records=[...new Map([...(old?.records||[]),...(query.data?.records||[])].map(row=>[row.sessionId,row])).values()];
+    return buildAttendanceDashboard(schedules,records,dashboardDate,now);
+  },[history.data,needsTrend,query.data,dashboardDate,now]);
+  const ready = query.isSuccess&&(!needsTrend||history.isSuccess);
   const selectDate = (value:string)=>{setDashboardDate(value||today);setDrilldown(null);};
   const open = (title:string,duties:Duty[])=>{if(ready){setDutyPage(0);setDrilldown({title,duties});}};
   const openStages = (key:string, stage?:"checkIn"|"checkOut")=>{
@@ -85,8 +94,8 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
       <Tooltip title="Export report"><IconButton size="small" aria-label="Export report" onClick={()=>setReportOpen(true)} sx={{width:36,height:36,border:0,bgcolor:"transparent",color:"text.secondary","&:hover":{bgcolor:"action.hover",color:"text.primary"}}}><FileDownloadOutlinedIcon fontSize="small"/></IconButton></Tooltip>
       {isAdmin&&<Tooltip title="Customize dashboard"><IconButton aria-label="Customize dashboard" onClick={()=>setCustomize(true)} sx={{display:{xs:"inline-flex",md:"none"},width:44,height:44}}><TuneRoundedIcon fontSize="small"/></IconButton></Tooltip>}
     </>} actions={<HeaderDateControls label="Dashboard date" value={dashboardDate} today={today} max={today} onChange={selectDate} desktopWidth={175} desktopActions={isAdmin?<Button size="small" startIcon={<TuneRoundedIcon/>} onClick={()=>setCustomize(true)}>Customize</Button>:undefined}/>}/>
-    {needsAttendance && query.isError && <Alert severity="error" action={<Button color="inherit" onClick={()=>void query.refetch()}>Retry</Button>}>Could not load complete dashboard data.</Alert>}
-    {needsAttendance && query.isLoading && <LinearProgress/>}
+    {needsAttendance && (query.isError||(needsTrend&&history.isError)) && <Alert severity="error" action={<Button color="inherit" onClick={()=>{void query.refetch();if(needsTrend)void history.refetch();}}>Retry</Button>}>Could not load complete dashboard data.</Alert>}
+    {needsAttendance && (query.isLoading||(needsTrend&&history.isLoading)) && <LinearProgress/>}
     {needsAttendance && dashboardDate!==today && <Typography variant="caption" color="text.secondary">Showing duties scheduled for {dateText} using their latest recorded status, not a historical snapshot.</Typography>}
     {preferences.order.filter(id=>(isAdmin||id==="attendance")&&sectionVisible(preferences,id)).map(id=><Box key={id} sx={{minWidth:0}}>
  {id==="attendance"&&<Stack spacing={dashboardSectionSpacing}><Typography variant="h6" sx={{fontSize:17,fontWeight:750,letterSpacing:"-.015em"}}>Attendance Overview</Typography>

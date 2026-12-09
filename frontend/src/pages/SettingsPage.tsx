@@ -1,3 +1,4 @@
+import { refresh } from "../utils/queryPolicy";
 import { useToast } from "../components/ToastProvider";
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -40,9 +41,9 @@ export function SettingsPage({ section }: { section: "calling" | "athulya" }) {
   const [manualSyncScope, setManualSyncScope] = useState<SyncScope>("all");
   const [manualSyncScopeId, setManualSyncScopeId] = useState("");
   const queryClient = useQueryClient();
-  const settings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, retry: false });
-  const integration = useQuery({ queryKey: ["athulya-integration"], queryFn: fetchAthulyaIntegration, enabled: section === "athulya", retry: false });
-  const mockPlatform = useQuery({ queryKey: ["mock-platform-server"], queryFn: fetchMockPlatformServerSettings, enabled: section === "athulya", retry: false });
+  const settings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, enabled: section === "calling", staleTime: refresh.settings, retry: false });
+  const integration = useQuery({ queryKey: ["athulya-integration"], queryFn: fetchAthulyaIntegration, enabled: section === "athulya", staleTime: refresh.settings, retry: false });
+  const mockPlatform = useQuery({ queryKey: ["mock-platform-server"], queryFn: fetchMockPlatformServerSettings, enabled: section === "athulya", staleTime: refresh.settings, retry: false });
 
   useEffect(() => {
     if (!settings.data) return;

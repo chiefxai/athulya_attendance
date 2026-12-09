@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import ts from "typescript";
+const code=ts.transpileModule(readFileSync(new URL("../src/utils/queryPolicy.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
+const {refresh,scheduleKey,upcomingAttendanceKey,artifactInterval,integrationInterval}=await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"));
+test("critical live refresh remains unchanged",()=>{assert.equal(refresh.liveCalls,10000);assert.equal(refresh.attendance,15000);assert.equal(refresh.dashboard,30000);});
+test("schedule cache is shared by exact date",()=>{assert.deepEqual(scheduleKey("2026-12-09"),["athulya-schedules","2026-12-09"]);assert.notDeepEqual(scheduleKey("2026-12-08"),scheduleKey("2026-12-09"));assert.equal(upcomingAttendanceKey[0],"attendance");});
+test("artifact polling continues until the API reports a terminal session",()=>{for(const status of [undefined,"scheduled","review","in_progress"])assert.equal(artifactInterval(status,15000),15000);for(const status of ["completed","cancelled","COMPLETED"])assert.equal(artifactInterval(status,15000),false);});
+test("integration polling slows only when idle",()=>{assert.equal(integrationInterval(),30000);assert.equal(integrationInterval({syncRuns:[{status:"running"}],delivery:{failedBacklog:0,retryBacklog:0}}),30000);assert.equal(integrationInterval({syncRuns:[],delivery:{failedBacklog:0,retryBacklog:1}}),30000);assert.equal(integrationInterval({syncRuns:[],delivery:{failedBacklog:0,retryBacklog:0}}),60000);});

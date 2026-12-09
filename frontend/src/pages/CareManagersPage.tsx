@@ -1,3 +1,4 @@
+import { refresh } from "../utils/queryPolicy";
 import { ResizableDetailsDialog, DetailsFooter, DetailsSection, DetailsField, DetailsAdditional } from "../components/ResizableDetailsDialog";
 import { useToast } from "../components/ToastProvider";
 import { useEffect, useState, type FormEvent } from "react";
@@ -18,7 +19,7 @@ const errorMessage = (error: unknown) => error instanceof AxiosError ? error.res
 export function CareManagersPage() {
   const client = useQueryClient();
   const isMobile = useMediaQuery((theme) => theme.breakpoints.down("md"));
-  const query = useQuery({ queryKey: ["care-managers"], queryFn: fetchCareManagers });
+  const query = useQuery({ queryKey: ["care-managers"], queryFn: fetchCareManagers, staleTime: refresh.directory });
   const [profileId, setProfileId] = useState<string | null>(null);
   const [passwordTarget, setPasswordTarget] = useState<CareManager | null>(null);
   const [accountTarget, setAccountTarget] = useState<CareManager | null>(null);

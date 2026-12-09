@@ -1,3 +1,4 @@
+import { refresh, integrationInterval } from "../utils/queryPolicy";
 import { ResizableDetailsDialog, DetailsFooter } from "./ResizableDetailsDialog";
 import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget , dashboardSectionSpacing } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences} from "../utils/dashboardPreferences";
@@ -14,13 +15,13 @@ function Line({label,value}:{label:string;value:string|number}) {
  return <Stack direction="row" justifyContent="space-between" spacing={1}><Typography variant="body2" color="text.secondary">{label}</Typography><Typography variant="body2" fontWeight={650} textAlign="right">{value}</Typography></Stack>;
 }
 export function IntegrationMonitoringDashboard({date,isToday,preferences}:{date:string;isToday:boolean;preferences:DashboardPreferences}) {
- const live=useQuery({queryKey:["dashboard-integration-live"],queryFn:fetchIntegrationMonitorLive,staleTime:25_000,refetchInterval:30_000});
+ const live=useQuery({queryKey:["dashboard-integration-live"],queryFn:fetchIntegrationMonitorLive,staleTime:25_000,refetchInterval:query=>integrationInterval(query.state.data)});
  const needsDelivery=widgetVisible(preferences,"attendance-delivery");
- const delivery=useQuery({queryKey:["dashboard-integration-delivery",date],queryFn:()=>fetchIntegrationDelivery(date),enabled:needsDelivery,staleTime:25_000,refetchInterval:needsDelivery?(isToday?30_000:60_000):false});
+ const delivery=useQuery({queryKey:["dashboard-integration-delivery",date],queryFn:()=>fetchIntegrationDelivery(date),enabled:needsDelivery,staleTime:isToday?refresh.analytics:refresh.history,refetchInterval:needsDelivery&&isToday?refresh.analytics:false});
  const [selection,setSelection]=useState<{date:string;status:IntegrationDeliveryStatus|"all";title:string}|null>(null);
  const [history,setHistory]=useState(false);
  const [page,setPage]=useState(0),[limit,setLimit]=useState(25);
- const records=useQuery({queryKey:["dashboard-integration-records",selection,page,limit],queryFn:()=>fetchIntegrationDeliveryRecords({date:selection!.date,status:selection!.status,page,limit}),enabled:Boolean(selection),refetchInterval:selection?30_000:false});
+ const records=useQuery({queryKey:["dashboard-integration-records",selection,page,limit],queryFn:()=>fetchIntegrationDeliveryRecords({date:selection!.date,status:selection!.status,page,limit}),enabled:Boolean(selection),refetchInterval:selection&&isToday?refresh.analytics:false});
  const open=(status:IntegrationDeliveryStatus|"all",title:string)=>{setPage(0);setSelection({date,status,title});};
  const data=live.isSuccess?live.data:null, counts=delivery.isSuccess?delivery.data:null;
  const latest=data?.syncRuns[0];

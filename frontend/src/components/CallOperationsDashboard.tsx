@@ -1,3 +1,4 @@
+import { refresh } from "../utils/queryPolicy";
 import { ResizableDetailsDialog, DetailsFooter } from "./ResizableDetailsDialog";
 import { DashboardSectionCard as SectionCard, DashboardWidgetGrid, DashboardWidget, dashboardKpiSx , dashboardSectionSpacing } from "../components/DashboardUI";
 import {widgetVisible,widgetSize,type DashboardPreferences,type DashboardWidgetId} from "../utils/dashboardPreferences";
@@ -22,9 +23,9 @@ export function CallOperationsDashboard({date,isToday,preferences}:{date:string;
  const [limit,setLimit]=useState(25);
  const needsAnalytics=["call-kpis","call-outcomes","hourly-calls","dispatch"].some(id=>widgetVisible(preferences,id as DashboardWidgetId));
  const needsLive=widgetVisible(preferences,"live-queue")||widgetVisible(preferences,"dispatch");
- const analytics=useQuery({queryKey:["dashboard-call-analytics",date],queryFn:()=>fetchCallAnalytics(date),enabled:needsAnalytics,staleTime:25_000,refetchInterval:isToday&&needsAnalytics?30_000:false});
- const live=useQuery({queryKey:["dashboard-live-call-queue"],queryFn:fetchLiveCallQueue,enabled:needsLive,staleTime:8_000,refetchInterval:needsLive?10_000:false});
- const detail=useQuery({queryKey:["dashboard-call-attempts",selection,page,limit],queryFn:()=>fetchCallAnalyticsAttempts({date:selection!.date,outcome:selection!.outcome,hour:selection!.hour,page,limit}),enabled:Boolean(selection),refetchInterval:selection&&isToday?30_000:false});
+ const analytics=useQuery({queryKey:["dashboard-call-analytics",date],queryFn:()=>fetchCallAnalytics(date),enabled:needsAnalytics,staleTime:isToday?refresh.analytics:refresh.history,refetchInterval:isToday&&needsAnalytics?refresh.analytics:false});
+ const live=useQuery({queryKey:["dashboard-live-call-queue"],queryFn:fetchLiveCallQueue,enabled:needsLive,staleTime:8_000,refetchInterval:needsLive?refresh.liveCalls:false});
+ const detail=useQuery({queryKey:["dashboard-call-attempts",selection,page,limit],queryFn:()=>fetchCallAnalyticsAttempts({date:selection!.date,outcome:selection!.outcome,hour:selection!.hour,page,limit}),enabled:Boolean(selection),refetchInterval:selection&&isToday?refresh.analytics:false});
  const open=(title:string,outcome:CallAnalyticsOutcome="all",hour?:number)=>{setPage(0);setSelection({title,outcome,hour,date});};
  const s=analytics.isSuccess?analytics.data.summary:null;
  const d=analytics.isSuccess?analytics.data.dispatch:null;

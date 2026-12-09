@@ -1,3 +1,4 @@
+import { refresh, scheduleKey, artifactInterval } from "../utils/queryPolicy";
 import { ResizableDetailsDialog, DetailsFooter, DetailsSection, DetailsAdditional } from "../components/ResizableDetailsDialog";
 import { useToast } from "../components/ToastProvider";
 import { Fragment, useEffect, useState } from "react";
@@ -346,7 +347,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const notify = useToast();
   const [activeScheduleSync, setActiveScheduleSync] = useState<{ runId: string; date: string } | null>(null);
   const queryClient = useQueryClient();
-  const serverClock = useQuery({ queryKey: ["server-clock"], queryFn: fetchServerClock, refetchInterval: 30_000, retry: 2 });
+  const serverClock = useQuery({ queryKey: ["server-clock"], queryFn: fetchServerClock, staleTime: refresh.clock, refetchInterval: refresh.clock, retry: 2 });
   useEffect(() => {
     const timer = window.setInterval(() => setClockTick((tick) => tick + 1), 15_000);
     return () => window.clearInterval(timer);
@@ -379,9 +380,10 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   });
   const isAdmin = userRole === "admin";
   const schedules = useQuery({
-    queryKey: ["athulya-schedules", selectedDate],
+    queryKey: scheduleKey(selectedDate),
     queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate, limit: 5000 }),
-    refetchInterval: 30_000,
+    staleTime: refresh.schedules,
+    refetchInterval: selectedDate === todayInIndia(new Date(clockNow)) ? refresh.schedules : false,
   });
   const syncRuns = useQuery({
     queryKey: ["athulya-sync-runs"],
@@ -414,15 +416,15 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     queryKey: ["athulya-attendance-submissions", selectedDate],
     queryFn: () => fetchAthulyaAttendanceSubmissions({ ...serviceDateBounds(selectedDate), limit: 500 }),
     enabled: isAdmin,
-    refetchInterval: isAdmin ? 15_000 : false,
+    refetchInterval: isAdmin && selectedDate === todayInIndia(new Date(clockNow)) ? refresh.dashboard : false,
     retry: false,
   });
   const attendance = useQuery({
     queryKey: ["attendance", "schedule-status", selectedDate],
     queryFn: () => fetchDailyAttendance(selectedDate),
-    refetchInterval: 15_000,
+    refetchInterval: selectedDate === todayInIndia(new Date(clockNow)) ? refresh.attendance : false,
   });
-  const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, staleTime: 60_000 });
+  const callingSettings = useQuery({ queryKey: ["calling-settings"], queryFn: fetchCallingSettings, staleTime: refresh.settings });
   const scheduleAttendance = useQuery({
     queryKey: ["attendance", "schedule-detail", selectedSchedule?.id, selectedDate],
     enabled: Boolean(selectedSchedule),
@@ -434,7 +436,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         .filter((record) => ids.includes(record.assignmentId));
       return [...new Map(matchingAttendance(schedule, matches).map((record) => [record.sessionId, record])).values()];
     },
-    refetchInterval: selectedSchedule ? 15_000 : (false as const),
+    refetchInterval: selectedSchedule && selectedDate === todayInIndia(new Date(clockNow)) ? refresh.attendance : false,
   });
   const schedulesData = schedules.data || [];
   const attendanceData = attendance.data || [];
@@ -447,7 +449,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     queryFn: () => fetchSessionArtifacts(record.sessionId),
     enabled: Boolean(selectedSchedule),
     retry: false,
-    refetchInterval: selectedSchedule ? 15_000 : (false as const),
+    staleTime: query => artifactInterval(query.state.data?.session.sessionStatus, refresh.attendance) === false ? refresh.history : 0,
+    refetchInterval: query => selectedSchedule ? artifactInterval(query.state.data?.session.sessionStatus, refresh.attendance) : false,
   })) });
   const enrichedSchedules = schedulesData.map((schedule) => {
     const localTasks = matchingAttendance(schedule, attendanceData);

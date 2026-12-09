@@ -1,3 +1,4 @@
+import { refresh, scheduleKey, artifactInterval } from "../utils/queryPolicy";
 import { ResizableDetailsDialog, DetailsFooter, DetailsSection, DetailsAdditional } from "../components/ResizableDetailsDialog";
 import { useToast } from "../components/ToastProvider";
 import { useEffect, useMemo, useState } from "react";
@@ -180,14 +181,15 @@ export function ScheduledCallsPage() {
     },
   });
   const schedulesQuery = useQuery({
-    queryKey: ["admin-scheduled-calls", "athulya", selectedDate],
+    queryKey: scheduleKey(selectedDate),
     queryFn: () => fetchAthulyaSchedules({ fromDate: selectedDate, toDate: selectedDate, limit: 5000 }),
-    refetchInterval: 30_000,
+    staleTime: refresh.schedules,
+    refetchInterval: selectedDate === todayInIndia() ? refresh.schedules : false,
   });
   const systemCallsQuery = useQuery({
     queryKey: ["admin-scheduled-calls", "system-queue", selectedDate],
     queryFn: () => fetchScheduledAthulyaCalls(selectedDate),
-    refetchInterval: 10_000,
+    refetchInterval: selectedDate === todayInIndia() ? refresh.liveCalls : false,
   });
 
   const schedules = schedulesQuery.data || [];
@@ -268,7 +270,8 @@ export function ScheduledCallsPage() {
     queryFn: () => fetchSessionArtifacts(selectedSessionId),
     enabled: Boolean(selectedSessionId),
     retry: false,
-    refetchInterval: selectedRow ? 10_000 : false,
+    staleTime: query => artifactInterval(query.state.data?.session.sessionStatus, refresh.liveCalls) === false ? refresh.history : 0,
+    refetchInterval: query => selectedRow ? artifactInterval(query.state.data?.session.sessionStatus, refresh.liveCalls) : false,
   });
 
   const filtered = rows.filter(row =>

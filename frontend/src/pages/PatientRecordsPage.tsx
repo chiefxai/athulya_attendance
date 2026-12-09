@@ -1,3 +1,4 @@
+import { refresh, upcomingAttendanceKey } from "../utils/queryPolicy";
 import { ResizableDetailsDialog, DetailsFooter, DetailsSection, DetailsField, DetailsAdditional } from "../components/ResizableDetailsDialog";
 import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
@@ -22,10 +23,11 @@ export function PatientRecordsPage(_props: { canEdit?: boolean } = {}) {
   const [viewPatient, setViewPatient] = useState<PatientRecord | null>(null);
   const isMobile = useMediaQuery((theme) => theme.breakpoints.down("md"));
   useEffect(() => { setRowsPerPage(isMobile ? 5 : 25); setPage(0); }, [isMobile]);
-  const query = useQuery({ queryKey: ["patients"], queryFn: () => fetchPatients({ limit: 500 }), refetchInterval: 30_000 });
+  const query = useQuery({ queryKey: ["patients"], queryFn: () => fetchPatients({ limit: 500 }), staleTime: refresh.directory, refetchInterval: refresh.directory });
   const upcomingTasks = useQuery({
-    queryKey: ["patient-upcoming-tasks", viewPatient?.id],
+    queryKey: upcomingAttendanceKey,
     queryFn: () => fetchAttendance({ limit: 500 }),
+    staleTime: refresh.dashboard,
     enabled: Boolean(viewPatient),
   });
   const records = query.data || [];

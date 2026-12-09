@@ -1,3 +1,4 @@
+import { refresh, upcomingAttendanceKey } from "../utils/queryPolicy";
 import { ResizableDetailsDialog, DetailsFooter, DetailsSection, DetailsField, DetailsAdditional } from "../components/ResizableDetailsDialog";
 import { useEffect, useState } from "react";
 import useMediaQuery from "@mui/material/useMediaQuery";
@@ -38,10 +39,11 @@ export function StaffRecordsPage(_props: { canEdit?: boolean } = {}) {
   const [selected, setSelected] = useState<StaffRecord | null>(null);
   const isMobile = useMediaQuery((theme) => theme.breakpoints.down("md"));
   useEffect(() => { setRowsPerPage(isMobile ? 5 : 25); setPage(0); }, [isMobile]);
-  const query = useQuery({ queryKey: ["staff"], queryFn: () => fetchStaff({ limit: 500 }), refetchInterval: 30_000 });
+  const query = useQuery({ queryKey: ["staff"], queryFn: () => fetchStaff({ limit: 500 }), staleTime: refresh.directory, refetchInterval: refresh.directory });
   const upcomingTasks = useQuery({
-    queryKey: ["staff-upcoming-tasks", selected?.id],
+    queryKey: upcomingAttendanceKey,
     queryFn: () => fetchAttendance({ limit: 500 }),
+    staleTime: refresh.dashboard,
     enabled: Boolean(selected),
   });
   const records = query.data || [];
