@@ -45,3 +45,23 @@ export function withinClosedDutyRetryWindow(scheduledEndAt: string | null | unde
   const end = Date.parse(scheduledEndAt || "");
   return Number.isFinite(end) && now <= end + 86_400_000;
 }
+
+/** UI exception for the exact pre-provider allowlist rejection of an already
+ * authorized recovered checkout. The retry API rechecks source identity,
+ * timing, latest attempt, reservations and pending jobs under transaction locks. */
+export function canOfferRecoveredCheckoutRetry({
+  item, stage, sourceStatus, scheduledAt, timingChanged,
+}: {
+  item?: { taskId: string; sessionStatus?: string; taskStatus: string; latestAttemptStatus: string | null;
+    latestAllowlistRejected?: boolean; recoveredCheckoutRetry?: boolean; queueJobStatus: string | null;
+    activeCallStatus: string | null; nextCallAt: string | null };
+  stage: string; sourceStatus: string; scheduledAt: string; timingChanged: boolean;
+}, now = Date.now()) {
+  const due = Date.parse(scheduledAt);
+  return Boolean(item?.taskId && item.recoveredCheckoutRetry === true && item.latestAllowlistRejected === true &&
+    stage === "check_out" && ["completed","complete"].includes(sourceStatus) &&
+    ["active","exception"].includes(item.sessionStatus || "") && item.taskStatus === "review" &&
+    item.latestAttemptStatus === "placement_failed" && !timingChanged && !item.queueJobStatus &&
+    !item.activeCallStatus && !(item.nextCallAt && Date.parse(item.nextCallAt) > now) &&
+    Number.isFinite(due) && due <= now && withinClosedDutyRetryWindow(scheduledAt, now));
+}

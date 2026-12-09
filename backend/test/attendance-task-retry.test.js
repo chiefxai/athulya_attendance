@@ -178,7 +178,16 @@ test("closed-duty verification uses the current stage timing, not the historical
   row.stage="check_in";
   pending=true;assert.equal((await inspect(due)).reason,"retry_already_pending");pending=false;
   attempts=[{id:"previous",stage:"check_out",status:"timeout_unknown"}];
-  assert.equal((await inspect(due)).reason,"retry_already_pending");attempts=[];
+  assert.equal((await inspect(due)).reason,"retry_already_pending");
+  attempts=[{id:"previous",stage:"check_in",status:"placement_failed",provider_call_id:null,
+    raw_provider_event:{error:"Recipient is not allowlisted for Dev mock-call testing"},attempt_number:1}];
+  assert.equal((await inspect(due)).eligible,true);
+  attempts[0].raw_provider_event={error:"network timeout"};
+  assert.equal((await inspect(due)).reason,"retry_already_pending");
+  attempts[0].raw_provider_event={error:"Recipient is not allowlisted for Dev mock-call testing"};
+  attempts[0].provider_call_id="provider-call";
+  assert.equal((await inspect(due)).reason,"retry_already_pending");
+  attempts=[];
   duplicate=true;assert.equal((await inspect(due)).reason,"manual_verification_multiple_sessions");duplicate=false;
   row.raw_source_data.schedule_status="Cancelled";
   assert.equal((await inspect(due)).reason,"source_not_retryable");
@@ -198,4 +207,32 @@ test("closed-duty verification uses the current stage timing, not the historical
   const recentEnd=new Date(now-dayMs+60_000).toISOString();
   setDuty(olderStart,recentEnd);
   assert.equal((await inspect(olderStart)).eligible,true,"recent checkout keeps an older check-in eligible");
+});
+
+test("recovered checkout retries only the proven pre-provider allowlist rejection", async () => {
+  const task={stage:"check_out",scheduled_at:new Date(Date.now()-3600000).toISOString(),dispatch_generation:1,
+    active_context:{overnightCheckoutRecovery:{source:"premature_completion"},
+      checkOut:{reason:"dev_recipient_not_allowlisted",callAttemptId:"attempt-1"}}};
+  const safe={...failedAttempt,raw_provider_event:{error:"Recipient is not allowlisted for Dev mock-call testing"}};
+  const inspect=async (attempts=[safe], overrides={})=>{
+    const repo=makeRepository({task:{...task,...overrides},attempts});
+    repo.athulyaSessionTimingCurrent=async()=>true;
+    return (await repo.inspectAttendanceTaskRetries("org-1",["task-1"]))[0];
+  };
+  const allowed=await inspect();
+  assert.equal(allowed.eligible,true);
+  assert.equal(allowed.nextAttemptNumber,2);
+  assert.equal(allowed.dispatchGeneration,1);
+  for (const changed of [
+    {...safe,raw_provider_event:{error:"network timeout"}},
+    {...safe,raw_provider_event:null},
+    {...safe,reserved:true},
+    {...safe,answered_at:new Date().toISOString()},
+    {...safe,ended_at:new Date().toISOString()},
+  ]) assert.equal((await inspect([changed])).eligible,false);
+  assert.equal((await inspect([{...safe,provider_call_id:"provider-id"}])).reason,"provider_call_already_exists");
+  assert.equal((await inspect([safe],{scheduled_at:new Date(Date.now()-25*3600000).toISOString()})).eligible,false);
+  assert.equal((await inspect([safe],{active_context:{...task.active_context,checkOut:{reason:"call_placement_unknown",callAttemptId:"attempt-1"}}})).eligible,false);
+  const pending=makeRepository({task,attempts:[safe],pendingJob:true});
+  assert.equal((await pending.inspectAttendanceTaskRetries("org-1",["task-1"]))[0].reason,"retry_already_pending");
 });

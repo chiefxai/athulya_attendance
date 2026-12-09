@@ -13,7 +13,7 @@ import { CallRecording } from "../components/CallRecording";
 import { HeaderDateControls, PageHeader, StatusChip, attendanceClosureLabel, attendanceClosureReason, OperationsTable, SearchFilterBar, DirectoryNameLink, DirectoryMobileCard, DirectoryMobileHeader, DirectoryProfileTitle, DirectoryMobileField, operationsListCardSx, operationsListTableSx, operationsListMobileSx, operationsListPaginationSx } from "../components/OperationsUI";
 
 import { appDateKey } from "../utils/dateTime";
-import { shiftCallDate, stageFallsOnDate, withinClosedDutyRetryWindow } from "../utils/scheduledCallDates";
+import { shiftCallDate, stageFallsOnDate, withinClosedDutyRetryWindow, canOfferRecoveredCheckoutRetry } from "../utils/scheduledCallDates";
 import { caregiverDutyTiming } from "../utils/attendanceDuty";
 import { sortScheduledCalls, scheduledCallSortColumns, type ScheduledCallSortKey } from "../utils/scheduledCallSort";
 
@@ -116,7 +116,8 @@ function closedVerificationAvailable(row:Row) {
     && Number.isFinite(Date.parse(row.scheduledAt)) && Date.parse(row.scheduledAt)<=Date.now()
     && (!["confirmed","completed"].includes(item.taskStatus)||row.timingChanged)
     && ["review","scheduled","unresolved","missed","not_answered","failed","confirmed","completed"].includes(item.taskStatus)
-    && !item.queueJobStatus && !item.activeCallStatus && !["scheduled","placing","starting","calling","ringing","answered","inprogress","timeoutunknown","placementfailed"].includes(latest));
+    && !item.queueJobStatus && !item.activeCallStatus && !["scheduled","placing","starting","calling","ringing","answered","inprogress","timeoutunknown"].includes(latest)
+    && (latest !== "placementfailed" || item.latestAllowlistRejected === true));
 }
 
 function canRetryCall(row: Row) {
@@ -126,8 +127,12 @@ function canRetryCall(row: Row) {
   if(!["not queued","needs attention"].includes(row.queueStatus)) return false;
   const sourceStatus=String(row.schedule.status||"").trim().toLowerCase().replace(/[\s-]+/g,"_");
   const caregiver=row.schedule.caregivers.find(c=>c.id===row.caregiverId);
-  if(!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(sourceStatus)
-    || !caregiver || ["completed","complete","cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())) return false;
+  if (!caregiver || ["cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())) return false;
+  const recoveredRetry = canOfferRecoveredCheckoutRetry({
+    item, stage: row.stageKey, sourceStatus, scheduledAt: row.scheduledAt, timingChanged: row.timingChanged,
+  });
+  if (!recoveredRetry && (!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(sourceStatus)
+    || ["completed","complete"].includes(String(caregiver.status||"").trim().toLowerCase()))) return false;
   const scheduledAt = Date.parse(row.scheduledAt);
   if (!Number.isFinite(scheduledAt) || scheduledAt > Date.now()) return false;
   if(!item?.taskId) return row.queueStatus==="not queued" && row.dutyDate===todayInIndia() && Boolean(row.schedule.id && row.caregiverId);

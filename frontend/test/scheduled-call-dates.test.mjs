@@ -12,7 +12,7 @@ const compile = (path, imports = {}) => {
   return "data:text/javascript;base64," + Buffer.from(code).toString("base64");
 };
 const dates = compile("../src/utils/dateTime.ts");
-const { dutyStageInstants, stageFallsOnDate, shiftCallDate, withinClosedDutyRetryWindow } = await import(compile("../src/utils/scheduledCallDates.ts", {"./dateTime": dates}));
+const { dutyStageInstants, stageFallsOnDate, shiftCallDate, withinClosedDutyRetryWindow, canOfferRecoveredCheckoutRetry } = await import(compile("../src/utils/scheduledCallDates.ts", {"./dateTime": dates}));
 const day = "2026-12-05";
 const visible = (date, start, end) => Object.entries(dutyStageInstants(date, start, end)).filter(([, instant]) => stageFallsOnDate(instant, day)).map(([stage]) => stage);
 test("previous overnight duty shows only checkout", () => assert.deepEqual(visible("2026-12-04", "20:00", "08:00"), ["check_out"]));
@@ -33,4 +33,21 @@ test("closed-duty retry expires 24 hours after caregiver checkout, not check-in"
   assert.equal(withinClosedDutyRetryWindow("2026-12-08T08:00:00+05:30", now), true);
   assert.equal(withinClosedDutyRetryWindow(null, now), false);
   assert.equal(withinClosedDutyRetryWindow("invalid", now), false);
+});
+
+test("recovered overnight checkout can retry only a confirmed allowlist rejection", () => {
+  const now = Date.parse("2026-12-09T09:00:00+05:30");
+  const item = {taskId:"task",sessionStatus:"active",taskStatus:"review",latestAttemptStatus:"placement_failed",
+    latestAllowlistRejected:true,recoveredCheckoutRetry:true,queueJobStatus:null,activeCallStatus:null,nextCallAt:null};
+  const input={item,stage:"check_out",sourceStatus:"completed",scheduledAt:"2026-12-09T08:00:00+05:30",timingChanged:false};
+  assert.equal(canOfferRecoveredCheckoutRetry(input,now),true);
+  for(const patch of [{stage:"check_in"},{sourceStatus:"cancelled"},{timingChanged:true},
+    {scheduledAt:"2026-12-08T08:00:00+05:30"},{scheduledAt:"2026-12-09T20:00:00+05:30"}]){
+    assert.equal(canOfferRecoveredCheckoutRetry({...input,...patch},now),false);
+  }
+  for(const patch of [{recoveredCheckoutRetry:false},{latestAllowlistRejected:false},{sessionStatus:"cancelled"},
+    {taskStatus:"confirmed"},{latestAttemptStatus:"timeout_unknown"},{queueJobStatus:"queued"},
+    {activeCallStatus:"ringing"},{nextCallAt:"2026-12-09T10:00:00+05:30"}]){
+    assert.equal(canOfferRecoveredCheckoutRetry({...input,item:{...item,...patch}},now),false);
+  }
 });

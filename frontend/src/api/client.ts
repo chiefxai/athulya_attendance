@@ -280,6 +280,8 @@ export interface ScheduledAthulyaCallItem {
   attemptCount: number;
   latestAttemptNumber: number | null;
   latestAttemptStatus: string | null;
+  latestAllowlistRejected?: boolean;
+  recoveredCheckoutRetry?: boolean;
 }
 
 export async function fetchScheduledAthulyaCalls(date: string) {

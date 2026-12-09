@@ -472,10 +472,53 @@ for (const checkInStatus of ["confirmed","review"]) test("single-caregiver overn
   const row=(await pool.query("SELECT * FROM attendance_sessions WHERE id=$1",[session.id])).rows[0];
   assert.equal(await repository.athulyaSessionTimingCurrent(row,pool,"check_in"),false);
   assert.equal(await repository.athulyaSessionTimingCurrent(row,pool,"check_out"),true);
+  let pendingCheckoutJobId=queued[0].id;
+  if(native){
+    // Simulate the already-dispatched legacy rejection against the disposable
+    // database. No actual provider request or Cloud Tasks publication occurs.
+    await pool.query("UPDATE attendance_jobs SET status='done',dispatch_state='consumed',completed_at=NOW() WHERE id=$1",[queued[0].id]);
+    const first=await repository.createCallAttempt({organizationId:org,sessionId:session.id,stage:"check_out",
+      attemptNumber:1,stageGeneration:1,scheduledAt:end,recoveringDispatch:true});
+    assert.ok(first?.id);
+    await repository.markCallPlacementFailed(first.id,"Recipient is not allowlisted for Dev mock-call testing");
+    await repository.setStageStatus(session.id,"check_out","review",{reason:"dev_recipient_not_allowlisted",callAttemptId:first.id});
+    const clock=t.mock.method(Date,"now",()=>end.getTime()+1000);
+    try{
+      const listing=await repository.listScheduledAthulyaCallItems(org,{date:nextDate});
+      const item=listing.find(item=>item.taskId===session.checkOutTask.id);
+      assert.equal(item.latestAllowlistRejected,true);
+      assert.equal(item.recoveredCheckoutRetry,true);
+      await repository.markCallPlacementFailed(first.id,"network timeout");
+      const [blocked]=await repository.inspectAttendanceTaskRetries(org,[session.checkOutTask.id]);
+      assert.equal(blocked.reason,"placement_reconciliation_required");
+      assert.equal((await repository.listScheduledAthulyaCallItems(org,{date:nextDate})).find(item=>item.taskId===session.checkOutTask.id).recoveredCheckoutRetry,false);
+      await repository.markCallPlacementFailed(first.id,"Recipient is not allowlisted for Dev mock-call testing");
+      await queue.transaction(async client=>{
+        const [eligible]=await repository.inspectAttendanceTaskRetries(org,[session.checkOutTask.id],client);
+        assert.equal(eligible.eligible,true);
+        assert.equal(eligible.nextAttemptNumber,2);
+        assert.equal(eligible.dispatchGeneration,1);
+        const retry=await repository.createAttendanceTaskRetry({organizationId:org,taskId:eligible.taskId,
+          sessionId:eligible.sessionId,stage:eligible.stage,attemptNumber:eligible.nextAttemptNumber,actorId:"synthetic-admin",client});
+        const job=await queue.enqueue("place_call",{sessionId:session.id,taskId:eligible.taskId,stage:"check_out",
+          attemptNumber:retry.attemptNumber,callTargetRole:"employee",technicalFailureRetry:true,stageGeneration:eligible.dispatchGeneration},
+          {idempotencyKey:randomUUID(),client});
+        pendingCheckoutJobId=job.id;
+      });
+      assert.equal((await repository.getCallAttempt(first.id)).status,"placement_failed");
+      const recovered=await repository.getAttendanceSession(session.id);
+      assert.equal(recovered.checkInStatus,"review");
+      assert.equal(recovered.activeContext.checkIn.reason,"sarvam_result_stage_mismatch");
+      assert.equal(recovered.checkOutStatus,"retry");
+      assert.equal((await pool.query("SELECT state FROM attendance_native_task_outbox WHERE job_id=$1",[pendingCheckoutJobId])).rows[0].state,"pending");
+      const [duplicate]=await repository.inspectAttendanceTaskRetries(org,[session.checkOutTask.id]);
+      assert.equal(duplicate.reason,"retry_already_pending");
+    }finally{clock.mock.restore();}
+  }
   const [cancelled]=sourceRecords([{...raw,schedule_status:"Cancelled"}]);
   await repository.upsertAthulyaSchedules(org,[cancelled]);
   assert.equal((await repository.getAttendanceSession(session.id)).sessionStatus,"cancelled");
-  assert.equal((await pool.query("SELECT dispatch_state FROM attendance_jobs WHERE id=$1",[queued[0].id])).rows[0].dispatch_state,"cancelled");
+  assert.equal((await pool.query("SELECT dispatch_state FROM attendance_jobs WHERE id=$1",[pendingCheckoutJobId])).rows[0].dispatch_state,"cancelled");
   await repository.upsertAthulyaSchedules(org,[completed]);
   assert.equal((await repository.getAttendanceSession(session.id)).sessionStatus,"cancelled");
   assert.equal((await pool.query("SELECT status FROM attendance_jobs WHERE id=$1",[nextJob.id])).rows[0].status,"queued");

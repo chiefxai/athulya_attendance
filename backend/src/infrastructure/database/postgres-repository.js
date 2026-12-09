@@ -11,6 +11,14 @@ const { sourceRecords, resolveCaregiverTiming, resolveNoCaregiverTiming, localDa
 function json(value) { return typeof value === "string" ? JSON.parse(value) : value; }
 const isoOrNull = value => value == null ? null : new Date(value).toISOString();
 const sameTimestamp = (a,b) => a == null || b == null ? a == null && b == null : new Date(a).getTime()===new Date(b).getTime();
+// This exact legacy error was written before invoking the provider. A missing
+// provider ID alone is NOT proof that placement did not happen.
+const LEGACY_ALLOWLIST_ERROR = "Recipient is not allowlisted for Dev mock-call testing";
+function confirmedLegacyAllowlistFailure(attempt) {
+  return attempt?.status === "placement_failed" && !attempt.provider_call_id &&
+    attempt.answered_at == null && attempt.ended_at == null &&
+    json(attempt.raw_provider_event)?.error === LEGACY_ALLOWLIST_ERROR;
+}
 const SARVAM_CALL_CONTEXT_FIELDS = new Set([
   "language", "expected_staff_name", "scheduled_check_in_at", "scheduled_check_out_at",
   "attempt_number", "call_target_role", "consecutive_no_answer", "callback_requested_at",
@@ -1501,12 +1509,12 @@ class PostgresRepository {
       [organizationId,row.id,row.external_assignment_id,metadata.athulyaSchedulePk||"",caregiver.id,item.scheduleDate]);
     if(other.rowCount) return blocked("manual_verification_multiple_sessions");
     const attempts=await client.query(
-      `SELECT a.id,a.stage,a.call_target_role,a.attempt_number,a.status,a.provider_call_id,
+      `SELECT a.id,a.stage,a.call_target_role,a.attempt_number,a.status,a.provider_call_id,a.raw_provider_event,a.answered_at,a.ended_at,
          EXISTS(SELECT 1 FROM outbound_call_slots slot WHERE slot.call_attempt_id=a.id AND ($2::boolean OR slot.expires_at>NOW())) AS reserved
        FROM attendance_call_attempts a WHERE a.session_id=$1 ORDER BY a.attempt_number DESC`,[row.id,process.env.NATIVE_TASKS_ENABLED==="true"]);
     const pending=attempts.rows.some(a=>a.id!==ignoreAttemptId && (a.reserved ||
       ["scheduled","placing","starting","calling","ringing","answered","inprogress","timeoutunknown"].includes(String(a.status).toLowerCase().replace(/[ _-]/g,""))
-      || (a.status==="placement_failed")));
+      || (a.status==="placement_failed" && !confirmedLegacyAllowlistFailure(a))));
     if(pending) return blocked("retry_already_pending");
     if(!ignoreAttemptId){
       const jobs=await client.query(`SELECT 1 FROM attendance_jobs WHERE job_type='place_call'
@@ -1578,11 +1586,13 @@ class PostgresRepository {
 
       const [attemptsResult, pendingJobsResult] = await Promise.all([
         client.query(
-          `SELECT id,attempt_number,status,provider_call_id,call_target_role
-           FROM attendance_call_attempts
-           WHERE organization_id=$1 AND session_id=$2 AND stage=$3
-           ORDER BY attempt_number DESC,created_at DESC`,
-          [organizationId, task.assignment_session_id, task.stage],
+          `SELECT a.id,a.attempt_number,a.status,a.provider_call_id,a.call_target_role,a.raw_provider_event,a.answered_at,a.ended_at,
+             EXISTS(SELECT 1 FROM outbound_call_slots slot WHERE slot.call_attempt_id=a.id
+               AND ($4::boolean OR slot.expires_at>NOW())) AS reserved
+           FROM attendance_call_attempts a
+           WHERE a.organization_id=$1 AND a.session_id=$2 AND a.stage=$3
+           ORDER BY a.attempt_number DESC,a.created_at DESC,a.id DESC`,
+          [organizationId, task.assignment_session_id, task.stage, process.env.NATIVE_TASKS_ENABLED === "true"],
         ),
         client.query(
           `SELECT 1 FROM attendance_jobs
@@ -1607,6 +1617,19 @@ class PostgresRepository {
       const retryableTask = task.scheduled_at != null && task.status !== 'not_assigned' && Number.isFinite(scheduledAt) && scheduledAt < Date.now()
         && !["confirmed", "completed", "cancelled", "canceled", "processing", "calling", "in progress"].includes(taskStatus);
       const sourceCurrent = await this.athulyaSessionTimingCurrent(task,client,task.stage);
+      const recoveredCheckout = task.stage === "check_out" &&
+        json(task.active_context)?.overnightCheckoutRecovery?.source === "premature_completion";
+      // Recovered checkouts may belong to a Completed source duty. Only
+      // known pre-provider rejections may bypass its normal retry restriction;
+      // never use absence of a provider ID as evidence of non-placement.
+      const recoveredPlacementFailed = recoveredCheckout && latestStatus === "placement failed";
+      const checkoutContext = json(task.active_context)?.checkOut || {};
+      const safeRecoveredRetry = recoveredPlacementFailed &&
+        confirmedLegacyAllowlistFailure(latest) &&
+        checkoutContext.reason === "dev_recipient_not_allowlisted" &&
+        checkoutContext.callAttemptId === latest.id &&
+        !checkoutContext.reportedAt && Date.now() <= scheduledAt + 86_400_000 &&
+        !attempts.some(a => a.reserved || (a.status === "placement_failed" && !confirmedLegacyAllowlistFailure(a)));
       const managerOnly=json(task.assignment_metadata)?.noCaregiverAssigned===true;
       const reason = !sourceCurrent || managerOnly ? "source_not_retryable" : !["active", "exception"].includes(String(task.session_status || "").toLowerCase())
         ? "session_not_retryable"
@@ -1614,7 +1637,8 @@ class PostgresRepository {
           : !retryableTask ? "task_not_retryable"
             : ambiguousPlacementWithProviderId ? "provider_call_already_exists"
               : pendingAttempt || pendingJobsResult.rowCount ? "retry_already_pending"
-                : null;
+                : recoveredPlacementFailed && !safeRecoveredRetry ? "placement_reconciliation_required"
+                  : null;
       results.push({
         taskId: task.id,
         sessionId: task.assignment_session_id,
@@ -2214,7 +2238,12 @@ class PostgresRepository {
         job.id AS queue_job_id,job.status AS queue_job_status,job.run_at AS queue_run_at,
         job.attempt_number AS queued_attempt_number,
         active.status AS active_call_status,active.attempt_number AS active_attempt_number,active.created_at AS active_started_at,
-        attempts.attempt_count,attempts.latest_attempt_number,attempts.latest_attempt_status
+        attempts.attempt_count,attempts.latest_attempt_number,attempts.latest_attempt_status,
+        attempts.latest_attempt_id,attempts.latest_allowlist_rejected,
+        s.active_context->'overnightCheckoutRecovery'->>'source'='premature_completion' AS recovered_overnight_checkout,
+        s.active_context->'checkOut'->>'reason' AS checkout_reason,
+        s.active_context->'checkOut'->>'callAttemptId' AS checkout_attempt_id,
+        s.active_context->'checkOut'->>'reportedAt' AS checkout_reported_at
        FROM attendance_sessions s
        JOIN attendance_stage_tasks t ON t.assignment_session_id=s.id
        LEFT JOIN LATERAL (
@@ -2233,7 +2262,11 @@ class PostgresRepository {
        ) active ON TRUE
        LEFT JOIN LATERAL (
          SELECT COUNT(*)::int AS attempt_count,MAX(a.attempt_number)::int AS latest_attempt_number,
-           (ARRAY_AGG(a.status ORDER BY a.attempt_number DESC))[1] AS latest_attempt_status
+           (ARRAY_AGG(a.status ORDER BY a.attempt_number DESC,a.created_at DESC,a.id DESC))[1] AS latest_attempt_status,
+           (ARRAY_AGG(a.id ORDER BY a.attempt_number DESC,a.created_at DESC,a.id DESC))[1] AS latest_attempt_id,
+           (ARRAY_AGG(a.status='placement_failed' AND a.provider_call_id IS NULL AND a.answered_at IS NULL
+              AND a.ended_at IS NULL AND a.raw_provider_event->>'error'=$4 AND a.call_target_role='employee'
+              ORDER BY a.attempt_number DESC,a.created_at DESC,a.id DESC))[1] AS latest_allowlist_rejected
          FROM attendance_call_attempts a WHERE a.session_id=s.id AND a.stage=t.stage
        ) attempts ON TRUE
        WHERE s.organization_id=$1
@@ -2266,7 +2299,7 @@ class PostgresRepository {
            SELECT 1 FROM attendance_audit_events e WHERE e.session_id=s.id AND e.event_type='attendance.athulya_timing_unassigned'))
        ORDER BY (s.session_status='cancelled'),t.scheduled_at,s.employee->>'name',t.stage,s.updated_at DESC
        LIMIT 5000`,
-      [organizationId,date,timeZone],
+      [organizationId,date,timeZone,LEGACY_ALLOWLIST_ERROR],
     );
     return rows.map((row) => ({
       sessionId: row.session_id, taskId: row.task_id, assignmentId: row.assignment_id, schedulePk: row.schedule_pk || "", scheduleDate: row.schedule_date,
@@ -2282,6 +2315,11 @@ class PostgresRepository {
       activeStartedAt: row.active_started_at || null, attemptCount: Number(row.attempt_count) || 0,
       latestAttemptNumber: row.latest_attempt_number == null ? null : Number(row.latest_attempt_number),
       latestAttemptStatus: row.latest_attempt_status || null,
+      latestAllowlistRejected: row.latest_allowlist_rejected === true,
+      recoveredCheckoutRetry: row.stage === "check_out" && row.recovered_overnight_checkout === true &&
+        row.latest_allowlist_rejected === true && row.checkout_reason === "dev_recipient_not_allowlisted" &&
+        row.checkout_attempt_id === row.latest_attempt_id && !row.checkout_reported_at &&
+        ["active","exception"].includes(row.session_status) && row.task_status === "review",
     }));
   }
 
