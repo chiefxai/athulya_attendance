@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AppBar, Avatar, Box, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Stack, Toolbar, Tooltip, Typography } from "@mui/material";
+import { AppBar, Avatar, Box, Divider, Drawer, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Toolbar, Tooltip, Typography } from "@mui/material";
 import GridViewRoundedIcon from "@mui/icons-material/GridViewRounded";
 import KeyboardDoubleArrowLeftRoundedIcon from "@mui/icons-material/KeyboardDoubleArrowLeftRounded";
 import KeyboardDoubleArrowRightRoundedIcon from "@mui/icons-material/KeyboardDoubleArrowRightRounded";
@@ -14,6 +14,7 @@ import ElderlyRoundedIcon from "@mui/icons-material/ElderlyRounded";
 import SettingsRoundedIcon from "@mui/icons-material/SettingsRounded";
 import SupervisorAccountRoundedIcon from "@mui/icons-material/SupervisorAccountRounded";
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
+import MoreVertRoundedIcon from "@mui/icons-material/MoreVertRounded";
 import LockResetRoundedIcon from "@mui/icons-material/LockResetRounded";
 import ScienceRoundedIcon from "@mui/icons-material/ScienceRounded";
 import PhoneInTalkRoundedIcon from "@mui/icons-material/PhoneInTalkRounded";
@@ -51,6 +52,8 @@ function App() {
   const location = useLocation();
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<WebUser | null>(null);
+  const [profileMenuAnchor, setProfileMenuAnchor] = useState<HTMLElement | null>(null);
+  const closeProfileMenu = () => setProfileMenuAnchor(null);
   const mockPlatform = useQuery({ queryKey: ["mock-platform-server"], queryFn: fetchMockPlatformServerSettings, enabled: user?.role === "admin", retry: false, staleTime: refresh.settings, refetchOnWindowFocus: true });
   const mockSchedulesEnabled = mockPlatform.data?.enabled === true;
   const settingsSectionOpen = location.pathname.startsWith("/settings");
@@ -59,6 +62,7 @@ function App() {
   useEffect(()=>{window.scrollTo({top:0,left:0,behavior:"auto"});},[location.pathname]);
   useEffect(() => {
     const onUnauthorized = () => {
+      setProfileMenuAnchor(null);
       setUser(null);
       setAuthChecked(true);
       queryClient.clear();
@@ -68,6 +72,7 @@ function App() {
     return () => window.removeEventListener("attendance:unauthorized", onUnauthorized);
   }, [queryClient]);
   const logout = async () => {
+    closeProfileMenu();
     try { await signOut(); } catch { /* Clear the local UI even if the session already expired. */ }
     setUser(null);
     queryClient.clear();
@@ -96,6 +101,7 @@ function App() {
   });
   const drawerWidth = sidebarCollapsed ? COLLAPSED_DRAWER_WIDTH : EXPANDED_DRAWER_WIDTH;
   const toggleSidebar = () => {
+    closeProfileMenu();
     const next = !sidebarCollapsed;
     setSidebarCollapsed(next);
     try { window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next)); } catch { /* Optional preference. */ }
@@ -139,8 +145,22 @@ function App() {
       <Stack direction={sidebarCollapsed ? "column" : "row"} spacing={{xs:1,sm:1.25}} alignItems="center" sx={{ px: sidebarCollapsed ? 0 : 1 }}>
         <Tooltip title={sidebarCollapsed ? (user?.displayName || user?.email || user?.phone || "Operations user") : ""} placement="right"><Avatar sx={{ width: 34, height: 34, bgcolor: "#dcebe5", color: "primary.dark", fontSize: 13, fontWeight: 700 }}>{(user?.displayName || user?.email || user?.phone || "U").slice(0, 2).toUpperCase()}</Avatar></Tooltip>
         {!sidebarCollapsed && <Box sx={{ flex: 1, minWidth: 0 }}><Typography variant="body2" fontWeight={650} noWrap>{user?.displayName || "Operations user"}</Typography><Typography variant="caption" color="text.secondary" noWrap>{user?.email || user?.phone}</Typography></Box>}
-        <IconButton aria-label="Change password" title="Change password" onClick={() => setChangePasswordOpen(true)} size="small"><LockResetRoundedIcon fontSize="small" /></IconButton>
-        <IconButton aria-label="Sign out" title="Sign out" onClick={() => void logout()} size="small"><LogoutRoundedIcon fontSize="small" /></IconButton>
+        <Tooltip title="Account options" placement="right">
+          <IconButton id="sidebar-profile-menu-button" aria-label="Account options" aria-haspopup="menu" aria-expanded={Boolean(profileMenuAnchor)} aria-controls={profileMenuAnchor ? "sidebar-profile-menu" : undefined} size="small" onClick={(event) => setProfileMenuAnchor(event.currentTarget)} sx={{ flexShrink: 0 }}>
+            <MoreVertRoundedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Menu id="sidebar-profile-menu" anchorEl={profileMenuAnchor} open={Boolean(profileMenuAnchor)} onClose={closeProfileMenu}
+          anchorOrigin={{ vertical: "top", horizontal: "right" }} transformOrigin={{ vertical: "bottom", horizontal: "left" }}
+          slotProps={{ list: { "aria-labelledby": "sidebar-profile-menu-button" }, paper: { sx: { minWidth: 180 } } }}>
+          <MenuItem onClick={() => { closeProfileMenu(); setChangePasswordOpen(true); }}>
+            <ListItemIcon><LockResetRoundedIcon fontSize="small" /></ListItemIcon><ListItemText>Change password</ListItemText>
+          </MenuItem>
+          <Divider />
+          <MenuItem onClick={() => { closeProfileMenu(); void logout(); }} sx={{ color: "error.main" }}>
+            <ListItemIcon sx={{ color: "inherit" }}><LogoutRoundedIcon fontSize="small" /></ListItemIcon><ListItemText>Sign out</ListItemText>
+          </MenuItem>
+        </Menu>
       </Stack>
     </Box>
   );
