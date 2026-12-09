@@ -60,7 +60,7 @@ export function attendanceTimeDifference(scheduled: Date | null | undefined, rep
   const minutes = Math.floor(actual.getTime() / 60_000) - Math.floor(scheduled.getTime() / 60_000);
   if (!minutes) return { label: "On time", attention: false };
   const absolute = Math.abs(minutes);
-  const duration = absolute >= 60 ? `${Math.floor(absolute / 60)}h${absolute % 60 ? " " + absolute % 60 + "m" : ""}` : `${absolute}m`;
+  const duration = absolute >= 60 ? `${Math.floor(absolute / 60)} hr${absolute % 60 ? " " + absolute % 60 + " min" : ""}` : `${absolute} min`;
   return { label: duration + (minutes < 0 ? " early" : " late"), attention: stage === "checkIn" ? minutes > 0 : minutes < 0 };
 }
 

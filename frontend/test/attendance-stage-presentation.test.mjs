@@ -54,7 +54,7 @@ test("closed attendance preserves independent verification outcomes and ChiefVoi
 
 test("closed missing stage is not misclassified as a skipped call",()=>assert.equal(closedAttendanceStageStatus("not_assigned",0),"time not assigned"));
 
-test("confirmed time takes priority even when on time, never for an unverified result", () => {
+test("confirmed time is available even when on time, never for an unverified result", () => {
   const due = new Date("2026-12-09T08:00:00+05:30");
   assert.match(confirmedAttendanceTime(due,"confirmed","2026-12-09T08:00:00+05:30"), /8:00\s*am/i);
   assert.match(confirmedAttendanceTime(due,"confirmed","2026-12-09T07:30:00+05:30"), /7:30\s*am/i);
@@ -65,17 +65,22 @@ test("confirmed time takes priority even when on time, never for an unverified r
 test("minute variance distinguishes late arrival and early departure without changing status", () => {
   const due = new Date("2026-12-09T08:00:00+05:30");
   const early = "2026-12-09T07:30:00+05:30", late = "2026-12-09T08:30:00+05:30";
-  assert.deepEqual(attendanceTimeDifference(due,early,"checkIn"),{label:"30m early",attention:false});
-  assert.deepEqual(attendanceTimeDifference(due,late,"checkIn"),{label:"30m late",attention:true});
-  assert.deepEqual(attendanceTimeDifference(due,early,"checkOut"),{label:"30m early",attention:true});
-  assert.deepEqual(attendanceTimeDifference(due,late,"checkOut"),{label:"30m late",attention:false});
+  assert.deepEqual(attendanceTimeDifference(due,early,"checkIn"),{label:"30 min early",attention:false});
+  assert.deepEqual(attendanceTimeDifference(due,late,"checkIn"),{label:"30 min late",attention:true});
+  assert.deepEqual(attendanceTimeDifference(due,early,"checkOut"),{label:"30 min early",attention:true});
+  assert.deepEqual(attendanceTimeDifference(due,late,"checkOut"),{label:"30 min late",attention:false});
   assert.deepEqual(attendanceTimeDifference(due,"2026-12-09T02:30:59Z","checkIn"),{label:"On time",attention:false});
   assert.equal(attendanceTimeDifference(null,late,"checkIn"),null);
   assert.equal(attendanceTimeDifference(due,"invalid","checkOut"),null);
-  assert.deepEqual(attendanceTimeDifference(new Date("2026-12-09T23:30:00+05:30"),"2026-12-10T00:15:00+05:30","checkOut"),{label:"45m late",attention:false});
+  assert.deepEqual(attendanceTimeDifference(new Date("2026-12-09T23:30:00+05:30"),"2026-12-10T00:15:00+05:30","checkOut"),{label:"45 min late",attention:false});
 });
 test("review reasons are readable and stage specific while preserving technical detail helper", () => {
   assert.equal(compactAttendanceReviewReason("sarvam_result_stage_mismatch","checkIn"),"Reported check-out instead of check-in");
   assert.equal(compactAttendanceReviewReason("sarvam_result_stage_mismatch","checkOut"),"Reported check-in instead of check-out");
   assert.equal(chiefVoiceDisplayText("sarvam_result_stage_mismatch"),"ChiefVoice attendance stage mismatch");
+});
+
+test("attendance variance formats hours and minutes readably", () => {
+  const due = new Date("2026-12-09T08:00:00+05:30");
+  assert.deepEqual(attendanceTimeDifference(due,"2026-12-09T09:30:00+05:30","checkIn"), {label:"1 hr 30 min late",attention:true});
 });

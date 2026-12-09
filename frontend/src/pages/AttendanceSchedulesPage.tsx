@@ -239,7 +239,7 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
   if (timingUnavailable) return <Stack spacing={0.35} alignItems="flex-start">
     <Typography variant="body2" color="text.secondary">Time not assigned</Typography>
     <Typography variant="caption" color="warning.dark">No automatic calls</Typography>
-    {records.filter(record => record[stage].status === "confirmed").map(record => <Typography key={record.sessionId} variant="caption" color="success.main">Previously {stageName.toLowerCase()} · {record[stage].reportedAt ? dateTimeLabel(record[stage].reportedAt) : "Confirmed"}</Typography>)}
+    {records.filter(record => record[stage].status === "confirmed").map(record => <Typography key={record.sessionId} variant="caption" color="success.main">Previously {stageName.toLowerCase()} · Confirmed</Typography>)}
   </Stack>;
   if (!records.length && !caregivers.length) return <Stack spacing={0.35} alignItems="flex-start">
     <Typography variant="body2" color={scheduleClock(scheduledTime) === "—" ? "text.disabled" : "text.secondary"} sx={{ minWidth: 68, whiteSpace: "nowrap" }}>
@@ -279,7 +279,7 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
       if(timingChanged) displayStatus="needs review";
       const displayTime = stageScheduledTime;
       const actualLabel = confirmedAttendanceTime(recordDueAt, stageStatus.status, stageStatus.reportedAt);
-      const primaryActual = !timingChanged && actualLabel;
+      const primaryActual = !timingChanged && Boolean(actualLabel);
       const difference = primaryActual ? attendanceTimeDifference(recordDueAt, stageStatus.reportedAt, stage) : null;
       const stageHint = !closed || ["unresolved","review","not_answered","missed"].includes(stageStatus.status) ? localStageHint([record], stage, scheduleDate, retryLimit) : null;
       const closureHint = closed ? attendanceClosureReason(record, externalStatus) : "";
@@ -291,8 +291,8 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
         {!compact && record.employee.id && record.employee.name && <Typography variant="caption" color="text.secondary" sx={{ mt: "-3px !important" }}>ID {record.employee.id}</Typography>}
         <Stack spacing={0.15} alignItems="flex-start" sx={{ minWidth: 0 }}>
           <Stack direction={mobile ? "row" : "column"} alignItems={mobile ? "center" : "flex-start"} flexWrap="wrap" useFlexGap spacing={0.35} sx={{ minWidth: 0 }}>
-            <Typography variant="body2" fontWeight={750} color={primaryActual || displayTime ? "text.primary" : "text.disabled"} sx={{ fontVariantNumeric:"tabular-nums", overflowWrap:"anywhere", lineHeight:1.25 }}>
-              {primaryActual || (displayTime ? scheduleClock(displayTime) : emptyLabel)}
+            <Typography variant="body2" fontWeight={750} color={displayTime ? "text.primary" : "text.disabled"} sx={{ fontVariantNumeric:"tabular-nums", overflowWrap:"anywhere", lineHeight:1.25 }}>
+              {displayTime ? scheduleClock(displayTime) : emptyLabel}
             </Typography>
             {mobile && primaryActual ? <TaskAltRoundedIcon color="success" aria-label={stageName} titleAccess={stageName} sx={{ fontSize:16, flexShrink:0 }} />
               : !timingChanged && !closed && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
@@ -300,14 +300,13 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
               : <Tooltip title={closureHint} enterTouchDelay={0}><span><StatusChip compact status={displayStatus} /></span></Tooltip>}
           </Stack>
           {(displayTime || difference) && <Typography variant="caption" color="text.secondary" sx={{ fontSize:11,lineHeight:1.35,overflowWrap:"anywhere" }}>
-            {primaryActual && displayTime ? (mobile ? "Sch. " : "Scheduled: ") + scheduleClock(displayTime) : displayTime ? "Scheduled time" : ""}
-            {difference && <Box component="span" sx={{ color:difference.attention?"warning.dark":"text.secondary" }}>{primaryActual && displayTime ? " · " : ""}{difference.label}</Box>}
+            {difference ? <Box component="span" sx={{ color:difference.attention?"warning.dark":"text.secondary" }}>{difference.label}</Box> : "Scheduled time"}
           </Typography>}
           {displayDayHint && <Typography variant="caption" color="text.secondary" sx={{fontSize:11,lineHeight:1.25}}>{displayDayHint}</Typography>}
         </Stack>
         {timingChanged && <Typography variant="caption" color="warning.dark" sx={{fontSize:11}}>Timing changed · previous {dateTimeLabel(recordScheduledTime)}{stageStatus.status==="confirmed"?" (confirmed)":""}. Review current duty.</Typography>}
-        {timingChanged && actualLabel && <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>Historical actual · {actualLabel}</Typography>}
-        {stageStatus.status !== "confirmed" && stageStatus.reportedAt && <Typography variant="caption" color="text.secondary" sx={{fontSize:11}}>Reported (unverified) · {dateTimeLabel(stageStatus.reportedAt)}</Typography>}
+        {timingChanged && actualLabel && <Typography variant="caption" color="text.secondary" sx={{ fontSize: 11 }}>Historical attendance confirmed</Typography>}
+        {stageStatus.status !== "confirmed" && stageStatus.reportedAt && <Typography variant="caption" color="text.secondary" sx={{fontSize:11}}>Reported (unverified)</Typography>}
         {wasNotPlaced && <Tooltip title="No call attempt is recorded for this overdue stage. Check schedule dispatch and worker logs."><Typography variant="caption" color="error.main" sx={{ fontSize: 11, lineHeight: 1.2 }}>No call attempt recorded</Typography></Tooltip>}
         {hint && <Tooltip title={[stageHint,closureHint].filter(Boolean).join(" · ")}><Typography variant="caption" color={earlyClosure ? "warning.dark" : hint.startsWith("Retry") ? "error.main" : hint.startsWith("Care manager") ? "warning.dark" : hint.includes("follow-up") ? "error.main" : "text.secondary"} sx={{ fontSize: 11, lineHeight: 1.2, overflowWrap:"anywhere" }}>{hint}</Typography></Tooltip>}
         {closureHint && !earlyClosure && <Typography variant="caption" color="text.secondary" sx={{fontSize:11,lineHeight:1.2}}>Attendance not verified</Typography>}
