@@ -7,7 +7,6 @@ const {
   chooseAttendanceAction,
   inferRequestedCallbackAt,
   chiefVoiceTemplateScenario,
-  isAllowedDevCallRecipient,
 } = require("../src/domain/attendance/workflow");
 const { createChiefVoiceClient } = require("../src/infrastructure/integrations/chiefvoice-client");
 
@@ -331,80 +330,73 @@ test("unrelated checkout exceptions still require review", () => {
   assert.deepEqual(decision, { action: "review", reason: "identity_mismatch" });
 });
 
-test("Dev mock-call allowlist permits only the configured Mock Caregiver and manager", (t) => {
-  const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES, mode: process.env.DEV_CALL_RECIPIENT_MODE };
+test("Dev call placement uses valid assigned numbers without a test allowlist", async (t) => {
+  const keys = ["ENVIRONMENT", "DEV_CALL_ALLOWED_PHONES", "DEV_CALL_RECIPIENT_MODE", "CALL_PROVIDER"];
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   t.after(() => {
-    if (previous.mode === undefined) delete process.env.DEV_CALL_RECIPIENT_MODE;
-    else process.env.DEV_CALL_RECIPIENT_MODE = previous.mode;
-    if (previous.environment === undefined) delete process.env.ENVIRONMENT;
-    else process.env.ENVIRONMENT = previous.environment;
-    if (previous.allowed === undefined) delete process.env.DEV_CALL_ALLOWED_PHONES;
-    else process.env.DEV_CALL_ALLOWED_PHONES = previous.allowed;
-  });
-  process.env.ENVIRONMENT = "dev";
-  process.env.DEV_CALL_RECIPIENT_MODE = "allowlist";
-  process.env.DEV_CALL_ALLOWED_PHONES = "+916384670687, +919999900001";
-  assert.equal(isAllowedDevCallRecipient("+916384670687"), true);
-  assert.equal(isAllowedDevCallRecipient("+919999900001"), true);
-  assert.equal(isAllowedDevCallRecipient("+919876543210"), false);
-  assert.equal(isAllowedDevCallRecipient("+919876543210", { ENVIRONMENT: "prod" }), true);
-  assert.equal(isAllowedDevCallRecipient("+916384670687", { ENVIRONMENT: "dev" }), false);
-});
-
-test("Dev placement suppresses an unapproved caregiver before requesting a provider call", async (t) => {
-  const previous = { environment: process.env.ENVIRONMENT, allowed: process.env.DEV_CALL_ALLOWED_PHONES, mode: process.env.DEV_CALL_RECIPIENT_MODE, provider: process.env.CALL_PROVIDER };
-  t.after(() => {
-    for (const [name, value] of [["ENVIRONMENT", previous.environment], ["DEV_CALL_ALLOWED_PHONES", previous.allowed], ["CALL_PROVIDER", previous.provider], ["DEV_CALL_RECIPIENT_MODE", previous.mode]]) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
     }
   });
   process.env.ENVIRONMENT = "dev";
-  process.env.DEV_CALL_RECIPIENT_MODE = "allowlist";
-  process.env.DEV_CALL_ALLOWED_PHONES = "+916384670687,+919999900001";
   process.env.CALL_PROVIDER = "sarvam";
-  const statusChanges = [];
-  let providerRequests = 0;
-  let placementFailure = false;
-  const session = {
-    id: "session-non-mock", organizationId: "athulya", sessionStatus: "active",
-    checkInStatus: "scheduled", checkInTask: { id: "task-non-mock" },
-    employee: { name: "Other Caregiver", phoneNumber: "+919876543210" },
-    patient: { name: "Mock Patient", address: "Chennai" }, activeContext: { checkIn: {} },
-  };
-  const repository = {
-    getAttendanceSession: async () => session,
-    getOrganizationCallSettings: async () => ({}),
-    createCallAttempt: async () => ({ id: "attempt-non-mock", shouldPlace: true, status: "scheduled" }),
-    reserveOutboundCallSlot: async () => ({ reserved: true }),
-    markCallPlacing: async () => true,
-    markCallPlacementFailed: async () => { placementFailure = true; },
-    releaseOutboundCallSlot: async () => {},
-    setStageStatus: async (_id, _stage, status, patch) => statusChanges.push({ status, patch }),
-  };
-  const handlers = createAttendanceHandlers({
-    repository,
-    queue: { enqueue: async () => {} },
-    chiefvoice: { createOutboundCall: async () => { providerRequests += 1; return { attempt_id: "unexpected" }; } },
-    backend: {},
-  });
-
-  await handlers.place_call({ sessionId: session.id, taskId: "task-non-mock", stage: "check_in", attemptNumber: 1 });
-
-  assert.equal(providerRequests, 0);
-  assert.equal(placementFailure, true);
-  assert.equal(statusChanges.at(-1).status, "review");
-  assert.equal(statusChanges.at(-1).patch.reason, "dev_recipient_not_allowlisted");
-});
-
-test("Dev live recipient mode accepts valid Indian mobiles outside the test allowlist", () => {
-  const env = { ENVIRONMENT: "dev", DEV_CALL_RECIPIENT_MODE: "live" };
-  assert.equal(isAllowedDevCallRecipient("+919876543210", env), true);
-  assert.equal(isAllowedDevCallRecipient("+916000000002", env), true);
-  assert.equal(isAllowedDevCallRecipient("invalid", env), false);
-  assert.equal(isAllowedDevCallRecipient("+15551234567", env), false);
-  assert.equal(isAllowedDevCallRecipient("+919876543210", { ...env, DEV_CALL_RECIPIENT_MODE: "typo" }), false);
-  assert.equal(isAllowedDevCallRecipient("+919876543210", { ENVIRONMENT: "dev" }), false);
+  for (const legacyMode of [undefined, "allowlist"]) {
+    if (legacyMode === undefined) {
+      delete process.env.DEV_CALL_RECIPIENT_MODE;
+      delete process.env.DEV_CALL_ALLOWED_PHONES;
+    } else {
+      process.env.DEV_CALL_RECIPIENT_MODE = legacyMode;
+      process.env.DEV_CALL_ALLOWED_PHONES = "+916000000009";
+    }
+    for (const stage of ["check_in", "check_out"]) {
+      for (const role of ["employee", "care_manager"]) {
+        for (const valid of [true, false]) {
+          const phone = valid ? "6000000002" : "invalid";
+          const calls = [], failures = [], released = [], attached = [], statuses = [];
+          const session = {
+            id: "session", organizationId: "athulya", sessionStatus: "active",
+            checkInStatus: "scheduled", checkOutStatus: "scheduled",
+            checkInTask: { id: "in" }, checkOutTask: { id: "out" },
+            employee: { name: "Synthetic caregiver", phoneNumber: phone },
+            metadata: { careManagerName: "Synthetic manager", careManagerPhone: phone },
+            patient: { name: "Synthetic patient" }, activeContext: {},
+          };
+          const repository = {
+            getAttendanceSession: async () => session,
+            getOrganizationCallSettings: async () => ({}),
+            createCallAttempt: async () => ({ id: "attempt", shouldPlace: true, status: "scheduled" }),
+            reserveOutboundCallSlot: async () => ({ reserved: true }),
+            markCallPlacing: async () => true,
+            markCallPlacementFailed: async (_id, reason) => failures.push(reason),
+            releaseOutboundCallSlot: async id => released.push(id),
+            setStageStatus: async (_id, _stage, status, patch) => statuses.push({ status, patch }),
+            setSarvamAttemptTargetPhone: async (_id, number) => { assert.equal(number, "+916000000002"); return true; },
+            setSarvamWebhookTokenHash: async () => {},
+            setSarvamAgentVariables: async () => {},
+            attachProviderCallId: async (_id, providerId) => attached.push(providerId),
+          };
+          const handlers = createAttendanceHandlers({
+            repository, queue: { enqueue: async () => {} }, backend: {},
+            chiefvoice: { createOutboundCall: async payload => { calls.push(payload); return { id: "provider-id" }; } },
+          });
+          await handlers.place_call({ sessionId: session.id, taskId: stage === "check_in" ? "in" : "out", stage, attemptNumber: 1, callTargetRole: role });
+          if (valid) {
+            assert.equal(calls.length, 1);
+            assert.equal(calls[0].to, "+916000000002");
+            assert.equal(calls[0].stage, stage);
+            assert.deepEqual(attached, ["provider-id"]);
+            assert.deepEqual(failures, []);
+          } else {
+            assert.equal(calls.length, 0);
+            assert.deepEqual(failures, ["Target phone number is unavailable or invalid"]);
+            assert.deepEqual(released, ["attempt"]);
+            assert.equal(statuses.at(-1).patch.reason, role === "employee" ? "caregiver_phone_unavailable" : "care_manager_phone_unavailable");
+          }
+        }
+      }
+    }
+  }
 });
 
 test("check-out callback_needed schedules the agreed caregiver callback", () => {
@@ -450,8 +442,6 @@ test("manual closed-duty check-in dials only the authorized stage with current t
     const queue={enqueue:async()=>{throw new Error("unexpected follow-up");}};
     const chiefvoice={createOutboundCall:async payload=>{calls.push(payload);return {id:"provider-id"};}};
     const handlers=createAttendanceHandlers({repository,queue,chiefvoice,backend:{}});
-    // Respect an externally configured Dev allowlist, if one is present.
-    if(!isAllowedDevCallRecipient("+916000000001")) return;
     await handlers.place_call({sessionId:"session",taskId:"task",stage:"check_in",attemptNumber:2,manualVerificationAttemptId:"attempt"},{cloudTask:true});
     assert.equal(calls.length,1);
     assert.equal(writes[0].attendance_stage,"check_in");
