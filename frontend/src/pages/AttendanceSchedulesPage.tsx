@@ -847,25 +847,31 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
               </Card>;
             })}
             {detailsTab === "overview" && <>
-              <DetailsSection title="Duty information" subtitle={scheduleDateLabel(selectedSchedule.date, selectedDate)}>
+              <Typography variant="subtitle2" component="h3" fontWeight={750}>Attendance summary</Typography>
+              <Box role="group" aria-label="Attendance summary" sx={detailMetricsGridSx}>
+                <DetailMetric bordered label="Assigned caregivers" value={String(selectedSchedule.caregivers.length)} />
+                <DetailMetric bordered tone="success" label="Confirmed check-in" value={scheduleAttendance.isSuccess ? String(currentDetailRows.filter(row => row.caregiver && row.records.some(r => r.checkIn.status === "confirmed" && caregiverDutyTiming(selectedSchedule,row.caregiver).scheduledStartAt && Date.parse(r.scheduledStartAt || "") === Date.parse(caregiverDutyTiming(selectedSchedule,row.caregiver).scheduledStartAt || ""))).length) : "—"} />
+                <DetailMetric bordered tone="success" label="Confirmed check-out" value={scheduleAttendance.isSuccess ? String(currentDetailRows.filter(row => row.caregiver && row.records.some(r => r.checkOut.status === "confirmed" && caregiverDutyTiming(selectedSchedule,row.caregiver).scheduledEndAt && Date.parse(r.scheduledEndAt || "") === Date.parse(caregiverDutyTiming(selectedSchedule,row.caregiver).scheduledEndAt || ""))).length) : "—"} />
+              </Box>
+              <Card variant="outlined" sx={detailRecordCardSx}>
+                <Stack spacing={1.25}>
+                  <Box><Typography variant="subtitle2" component="h3" fontWeight={750}>Duty information</Typography><Typography variant="caption" color="text.secondary">{scheduleDateLabel(selectedSchedule.date, selectedDate)}</Typography></Box>
+                  <Divider/>
                 <Grid container spacing={1.5}>
                   <Grid size={6}><Detail label="Branch" value={selectedSchedule.branch} /></Grid>
                   <Grid size={6}><Detail label="Care Manager" value={selectedSchedule.careManager.name} /></Grid>
                   <Grid size={6}><Detail label="Patient scheduled start (IST)" value={dateTimeLabel(dutyBounds(selectedSchedule).start?.toISOString())} /></Grid>
                   <Grid size={6}><Detail label="Patient scheduled end (IST)" value={dateTimeLabel(dutyBounds(selectedSchedule).end?.toISOString()) + (selectedSchedule.scheduleEndDateInferred ? " (end inferred)" : "")} /></Grid>
                 </Grid>
-              </DetailsSection>
-              <Stack direction="row" spacing={1}>
-                <DetailMetric label="Assigned caregivers" value={String(selectedSchedule.caregivers.length)} />
-                <DetailMetric label="Confirmed check-in" value={scheduleAttendance.isSuccess ? String(currentDetailRows.filter(row => row.caregiver && row.records.some(r => r.checkIn.status === "confirmed" && caregiverDutyTiming(selectedSchedule,row.caregiver).scheduledStartAt && Date.parse(r.scheduledStartAt || "") === Date.parse(caregiverDutyTiming(selectedSchedule,row.caregiver).scheduledStartAt || ""))).length) : "—"} />
-                <DetailMetric label="Confirmed check-out" value={scheduleAttendance.isSuccess ? String(currentDetailRows.filter(row => row.caregiver && row.records.some(r => r.checkOut.status === "confirmed" && caregiverDutyTiming(selectedSchedule,row.caregiver).scheduledEndAt && Date.parse(r.scheduledEndAt || "") === Date.parse(caregiverDutyTiming(selectedSchedule,row.caregiver).scheduledEndAt || ""))).length) : "—"} />
-              </Stack>
+                </Stack>
+              </Card>
+
               <Typography variant="subtitle2" component="h3" fontWeight={750}>Assigned caregivers & attendance</Typography>
               {!selectedSchedule.caregivers.length && <Alert severity="info">No caregiver assigned. Any Care Manager escalation is shown separately.</Alert>}
               {detailRows.map(row => {
                 const record = row.records[0];
                 const timing = row.caregiver ? caregiverDutyTiming(selectedSchedule,row.caregiver) : null;
-                return <Box component="section" key={row.key} sx={{pb:1.5,borderBottom:"1px solid",borderColor:"divider",minWidth:0}}>
+                return <Card component="section" key={row.key} variant="outlined" sx={detailRecordCardSx}>
                   <Stack spacing={1.25}>
                     <Stack direction="row" spacing={1} alignItems="center">
                       {row.caregiver && <Box sx={{ width:34,height:34,display:"grid",placeItems:"center",borderRadius:"50%",bgcolor:"action.selected",fontWeight:750,flexShrink:0 }}>{caregiverInitials(row.caregiver)}</Box>}
@@ -874,7 +880,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                     </Stack>
 
                     {record?.sessionStatus === "cancelled" && <Alert severity="info">{attendanceClosureReason(record,selectedSchedule.status)}{record.closure?.closedAt ? " · " + dateTimeLabel(record.closure.closedAt) : ""}</Alert>}
-                    <Grid container spacing={1.5}>
+                    <Divider/>
+                    <Box sx={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",minWidth:0}}>
                       {(["check_in","check_out"] as const).map(stage => {
                         const isIn=stage==="check_in", key=isIn?"checkIn":"checkOut";
                         const due=isIn?timing?.scheduledStartAt:timing?.scheduledEndAt;
@@ -883,7 +890,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                         const state=record?.[key];
                         const count=record?(isIn?record.checkInAttemptCount:record.checkOutAttemptCount):0;
                         const status=state ? changed||row.historical?"needs review":record?.sessionStatus==="cancelled"?closedAttendanceStageStatus(state.status,count,record.stageReasons[key]):isAttendanceUnreachable(state.status,record?.stageReasons[key])?"unreachable":state.status : due?"not verified":"time not assigned";
-                        return <Grid key={stage} size={6}>
+                        return <Box key={stage} sx={{minWidth:0,px:isIn?0:1.25,pr:isIn?1.25:0,borderLeft:isIn?"none":"1px solid",borderColor:"divider"}}>
                           <Stack spacing={0.5} alignItems="flex-start">
                             <Button size="small" sx={{ p:0,justifyContent:"flex-start" }} onClick={()=>viewStage(row.key,stage)}>{isIn?"Check-in":"Check-out"} ›</Button>
                             <StatusChip compact status={status}/>
@@ -892,13 +899,14 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                             {record?.sessionStatus!=="cancelled" && state?.nextCallAt && <Detail label={nextCallLabel(record?.stageReasons[key])} value={dateTimeLabel(state.nextCallAt)}/>}
                             {changed && <Typography variant="caption" color="warning.main">Current timing differs from recorded duty.</Typography>}
                           </Stack>
-                        </Grid>;
+                        </Box>;
                       })}
-                    </Grid>
+                    </Box>
+                    <Divider/>
                     <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap><Button size="small" sx={{px:0}} onClick={()=>viewStage(row.key,"check_in",true)}>View call history ›</Button></Stack>
                     <DetailsAdditional title="Caregiver contact"><CaregiverContact phone={row.caregiver?.phone || (record ? caregiverPhoneForRecord(selectedSchedule,record) : "")} masked={record?.employee.phoneMasked}/></DetailsAdditional>
                   </Stack>
-                </Box>;
+                </Card>;
               })}
             </>}
             {(detailsTab === "check_in" || detailsTab === "check_out") && <>
@@ -978,30 +986,39 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
               </>}
             </>}
             {detailsTab === "sync" && <>
-              <Typography variant="subtitle1" fontWeight={750}>Athulya attendance submissions</Typography>
+              <Typography variant="subtitle2" component="h3" fontWeight={750}>Athulya attendance submissions</Typography>
               {!isAdmin ? <Alert severity="info">Detailed submission history is available to administrators. Your caregiver attendance records are available in Overview.</Alert> : <>
                 {submissionQuery.isLoading && <LinearProgress/>}
                 {submissionQuery.isError && <Alert severity="error">Could not load submission history.</Alert>}
                 <Typography variant="caption" color="text.secondary">Schedule-wide submissions in the selected date window. Attendance confirmation and delivery are separate.</Typography>
-                <Stack direction="row" spacing={1}>
-                  <DetailMetric label="Synced" value={submissionQuery.isSuccess?String(selectedScheduleEvents.filter(e=>e.status==="synced").length):"—"}/>
-                  <DetailMetric label="Failed" value={submissionQuery.isSuccess?String(selectedScheduleEvents.filter(e=>e.status==="failed").length):"—"}/>
-                  <DetailMetric label="Pending / other" value={submissionQuery.isSuccess?String(selectedScheduleEvents.filter(e=>!["synced","failed"].includes(e.status)).length):"—"}/>
-                </Stack>
+                <Box role="group" aria-label="Submission summary" sx={detailMetricsGridSx}>
+                  <DetailMetric bordered tone="success" label="Synced" value={submissionQuery.isSuccess?String(selectedScheduleEvents.filter(e=>e.status==="synced").length):"—"}/>
+                  <DetailMetric bordered tone="error" label="Failed" value={submissionQuery.isSuccess?String(selectedScheduleEvents.filter(e=>e.status==="failed").length):"—"}/>
+                  <DetailMetric bordered tone="warning" label="Pending / other" value={submissionQuery.isSuccess?String(selectedScheduleEvents.filter(e=>!["synced","failed"].includes(e.status)).length):"—"}/>
+                </Box>
+                <Divider/>
+                <Typography variant="subtitle2" component="h3" fontWeight={750}>Submission history</Typography>
                 <TextField select fullWidth size="small" label="Submission status" value={syncFilter} onChange={event=>setSyncFilter(event.target.value)}>
                   {["all","synced","failed","pending","processing","retry_scheduled","awaiting_api_specification"].map(status=><MenuItem key={status} value={status}>{status==="all"?"All statuses":chiefVoiceDisplayText(status)}</MenuItem>)}
                 </TextField>
                 {submissionQuery.isSuccess && !filteredSubmissions.length && <Alert severity="info">No matching submission records in the selected date window.</Alert>}
-                {filteredSubmissions.map(event=><DetailsSection key={event.id} title={(event.eventType==="check_in"?"Check-in":"Check-out")+" submission"} subtitle={event.caregiverName || "Caregiver unavailable"}>
-                  <Stack direction="row" alignItems="center" justifyContent="space-between"><StatusChip compact status={event.status}/><Typography variant="caption" color="text.secondary">{dateTimeLabel(event.createdAt)}</Typography></Stack>
-                  <Grid container spacing={1.5}>
+                {filteredSubmissions.map(event=><Card component="section" key={event.id} variant="outlined" sx={detailRecordCardSx}>
+                  <Stack spacing={1.25}>
+                    <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={1}>
+                      <Box sx={{minWidth:0}}><Typography variant="subtitle2" component="h4" fontWeight={750}>{(event.eventType==="check_in"?"Check-in":"Check-out")+" submission"}</Typography><Typography variant="body2" color="text.secondary" sx={{overflowWrap:"anywhere"}}>{event.caregiverName || "Caregiver unavailable"}</Typography></Box>
+                      <StatusChip compact status={event.status}/>
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary">Created · {dateTimeLabel(event.createdAt)}</Typography>
+                    <Divider/>
+                    <Grid container spacing={1.5}>
                     <Grid size={6}><Detail label="Attendance time" value={dateTimeLabel(event.eventAt)}/></Grid>
                     <Grid size={6}><Detail label="API response" value={event.responseCode==null?null:"HTTP "+event.responseCode}/></Grid>
                     <Grid size={6}><Detail label="Retry count" value={String(event.retryCount)}/></Grid>
                     <Grid size={6}><Detail label="External reference" value={event.externalReference}/></Grid>
                   </Grid>
                   {event.errorMessage && <Alert severity="warning">{event.errorMessage}</Alert>}
-                </DetailsSection>)}
+                  </Stack>
+                </Card>)}
               </>}
             </>}
             <Button size="small" color="inherit" endIcon={<ExpandMoreRoundedIcon sx={{ transform:technicalOpen?"rotate(180deg)":"none" }}/>} onClick={()=>setTechnicalOpen(value=>!value)} aria-expanded={technicalOpen}>Additional information</Button>
@@ -1032,8 +1049,13 @@ function Detail({ label, value }: { label: string; value: string | null | undefi
   return <Stack spacing={0.35} sx={{ minWidth: 0 }}><Typography variant="caption" color="text.secondary" fontWeight={600}>{label}</Typography><Typography variant="body2" fontWeight={600} sx={{ overflowWrap: "anywhere" }}>{value || "—"}</Typography></Stack>;
 }
 
-function DetailMetric({label,value}:{label:string;value:string}) {
-  return <Box sx={{flex:1,minWidth:0,py:0.75}}><Typography variant="caption" color="text.secondary" display="block">{label}</Typography><Typography variant="subtitle1" fontWeight={750}>{value}</Typography></Box>;
+const detailMetricsGridSx = { display:"grid", gridTemplateColumns:"repeat(3,minmax(0,1fr))", gap:{xs:0.75,sm:1.25}, alignItems:"stretch", minWidth:0 } as const;
+const detailRecordCardSx = { minWidth:0,p:{xs:1.25,sm:1.5},borderRadius:1,boxShadow:"none",borderColor:"divider",bgcolor:"background.paper" } as const;
+function DetailMetric({label,value,bordered=false,tone}:{label:string;value:string;bordered?:boolean;tone?:"success"|"error"|"warning"}) {
+  return <Box sx={{flex:1,minWidth:0,py:0.75,...(bordered?{border:"1px solid",borderColor:"divider",borderRadius:1,p:{xs:1,sm:1.5},bgcolor:"background.paper",display:"flex",flexDirection:"column",gap:0.5,justifyContent:"space-between"}:{})}}>
+    <Typography variant="caption" color="text.secondary" display="block" sx={{lineHeight:1.35,overflowWrap:"anywhere"}}>{label}</Typography>
+    <Typography variant={bordered?"h5":"subtitle1"} fontWeight={750} color={tone&&value!=="—"?tone+".main":"text.primary"} sx={{fontVariantNumeric:"tabular-nums",lineHeight:1.2}}>{value}</Typography>
+  </Box>;
 }
 function CallEvidence({attempt,sessionId,transcript,transcriptOpen,onToggleTranscript}:{attempt:SessionCallAttempt;sessionId:string;transcript?:SessionTranscript;transcriptOpen:boolean;onToggleTranscript:()=>void}) {
   const summary = [attempt.outcome?.transcript_summary,attempt.outcome?.transcriptSummary,attempt.outcome?.summary].find((value):value is string=>typeof value==="string" && Boolean(value.trim()));

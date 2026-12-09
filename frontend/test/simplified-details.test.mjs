@@ -49,3 +49,19 @@ test("check-in and check-out default to all caregivers and omit a single-caregiv
  assert.match(source,/selectDetailRow\(row.key\);setDetailSessionId\(detailRecord.sessionId\);setCallStage\(detailsTab\)/);
  assert.match(source,/setStageCaregiverKey\(""\); setCallStage\(value\)/);
 });
+
+test("overview and sync summaries use distinct bordered KPIs and record sections",()=>{
+ const source=read("pages/AttendanceSchedulesPage.tsx");
+ const overview=source.split('{detailsTab === "overview" && <>}')[1] || source.split('{detailsTab === "overview" && <>')[1];
+ const overviewTab=overview.split('{(detailsTab === "check_in" || detailsTab === "check_out") && <>')[0];
+ const sync=source.split('{detailsTab === "sync" && <>')[1];
+ assert.match(overviewTab,/aria-label="Attendance summary"/);
+ assert.equal((overviewTab.match(/<DetailMetric bordered /g)||[]).length,3);
+ assert.match(overviewTab,/<Card component="section" key=\{row.key\} variant="outlined"/);
+ assert.match(overviewTab,/borderLeft:isIn\?"none":"1px solid"/);
+ assert.match(sync,/aria-label="Submission summary"/);
+ assert.equal((sync.match(/<DetailMetric bordered /g)||[]).length,3);
+ assert.match(sync,/Submission history/);
+ assert.match(sync,/<Card component="section" key=\{event.id\} variant="outlined"/);
+ assert.match(source,/bordered\?\{border:"1px solid",borderColor:"divider"/);
+});
