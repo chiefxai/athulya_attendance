@@ -672,13 +672,13 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                   </Typography>
                   <Grid container spacing={0.5} sx={{ borderTop: "1px solid", borderColor: "divider", mt: 0.25, pt: 0.25 }}>
                     <Grid size={{ xs: 6 }}>
-                      <Box sx={{ minWidth: 0, height: "100%", pt: 0.15, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-clickable": { minHeight: 32 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25, lineHeight: 1.25 } }}>
+                      <Box sx={{ minWidth: 0, height: "100%", pt: 0.15, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25, lineHeight: 1.25 } }}>
                         <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.35 }}>Check in</Typography>
                         <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact mobile externalStatus={schedule.status} stage="checkIn" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={caregiverDutyTiming(schedule,row.caregiver).scheduledStartAt} timingUnavailable={Boolean(row.caregiver && !caregiverDutyTiming(schedule,row.caregiver).scheduledStartAt)} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                       </Box>
                     </Grid>
                     <Grid size={{ xs: 6 }}>
-                      <Box sx={{ minWidth: 0, height: "100%", pt: 0.15, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-clickable": { minHeight: 32 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25, lineHeight: 1.25 } }}>
+                      <Box sx={{ minWidth: 0, height: "100%", pt: 0.15, "& .MuiChip-root": { maxWidth: "100%", height: "auto", minHeight: 22 }, "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere", py: 0.25, lineHeight: 1.25 } }}>
                         <Typography variant="caption" color="text.secondary" fontWeight={700} display="block" sx={{ mb: 0.35 }}>Check out</Typography>
                         <AttendanceStage records={row.records} caregivers={row.caregiver ? [row.caregiver] : []} compact mobile externalStatus={schedule.status} stage="checkOut" scheduleDate={schedule.date} referenceDate={selectedDate} scheduledTime={caregiverDutyTiming(schedule,row.caregiver).scheduledEndAt} timingUnavailable={Boolean(row.caregiver && !caregiverDutyTiming(schedule,row.caregiver).scheduledEndAt)} retryLimit={callingSettings.data?.retry.maxConsecutiveNoAnswer} canAssessCall={attendance.isSuccess} now={clockNow} emptyLabel={emptyLabel} onReviewClick={(sessionId, stage) => openReview(schedule, sessionId, stage)} />
                       </Box>
