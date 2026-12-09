@@ -5,7 +5,7 @@ import { Fragment, useEffect, useState } from "react";
 import { buildAttendanceGroups, buildCaregiverRows, attendanceHighlightForRow, clearAttendanceHighlight, type AttendanceHighlight, type CaregiverAssignmentFilter } from "../utils/attendanceGroups";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Divider, Alert, Box, Button, Card, Chip, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, Radio, RadioGroup, Grid, IconButton, LinearProgress, Tab, Tabs, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, TableSortLabel, TextField, Tooltip, Typography } from "@mui/material";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import AccessTimeRoundedIcon from "@mui/icons-material/AccessTimeRounded";
@@ -521,7 +521,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     || detailRows.find(row => row.key === detailCaregiverKey) || detailRows[0];
   const detailRecord = detailRow?.allRecords.find(record => record.sessionId === (reviewFocus?.sessionId || detailSessionId))
     || detailRow?.records[0] || null;
-  const conversationQueries = useQueries({ queries: scheduleSessions.map((record) => ({
+  const conversationQueries = useQueries({ queries: scheduleSessions.map((record) => queryOptions({
     queryKey: ["session-artifacts", record.sessionId],
     queryFn: () => fetchSessionArtifacts(record.sessionId),
     enabled: Boolean(selectedSchedule) && ((detailsTab === "calls" && record.sessionId === detailRecord?.sessionId) || (detailsTab === "overview" && record.sessionId === reviewFocus?.sessionId)),
