@@ -76,7 +76,8 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
     const records=[...new Map([...(old?.records||[]),...(query.data?.records||[])].map(row=>[row.sessionId,row])).values()];
     return buildAttendanceDashboard(schedules,records,dashboardDate,now);
   },[history.data,needsTrend,query.data,dashboardDate,now]);
-  const ready = query.isSuccess&&(!needsTrend||history.isSuccess);
+  const ready = query.isSuccess;
+  const trendReady = ready && (!needsTrend || history.isSuccess);
   const selectDate = (value:string)=>{setDashboardDate(value||today);setDrilldown(null);};
   const open = (title:string,duties:Duty[])=>{if(ready){setDutyPage(0);setDrilldown({title,duties});}};
   const openStages = (key:string, stage?:"checkIn"|"checkOut")=>{
@@ -117,7 +118,7 @@ export function OverviewPage({isAdmin,userId}:{isAdmin:boolean;userId:string}) {
       })}
     </DashboardWidgetGrid>}
  <DashboardWidgetGrid>
- {widgetVisible(preferences,"attendance-trend")&&<DashboardWidget size={widgetSize(preferences,"attendance-trend",7)}><SectionCard title="Attendance trend" center subtitle="Confirmed caregiver stages by scheduled date · last seven days">{ready?<AttendanceTrendChart points={model.trend} onSelectDay={key=>openStages(key)} compact/>:<Typography color="text.secondary" sx={{py:3}}>Attendance data unavailable</Typography>}</SectionCard></DashboardWidget>}
+ {widgetVisible(preferences,"attendance-trend")&&<DashboardWidget size={widgetSize(preferences,"attendance-trend",7)}><SectionCard title="Attendance trend" center subtitle="Confirmed caregiver stages by scheduled date · last seven days">{trendReady?<AttendanceTrendChart points={model.trend} onSelectDay={key=>openStages(key)} compact/>:<Typography color="text.secondary" sx={{py:3}}>Attendance data unavailable</Typography>}</SectionCard></DashboardWidget>}
  {widgetVisible(preferences,"duty-status")&&<DashboardWidget size={widgetSize(preferences,"duty-status",5)}><SectionCard title="Duty status" center subtitle="One status per imported duty">
         <Box sx={{display:"flex",flexWrap:"wrap",alignItems:"center",justifyContent:"center",gap:2,minHeight:160}}>
           <Box sx={{width:140,height:140,flexShrink:0,borderRadius:"50%",background:ready&&model.selected.length?"conic-gradient("+categories.map((category,index)=>{const before=categories.slice(0,index).reduce((sum,c)=>sum+c.count,0)/model.selected.length*100;return category.color+" "+before+"% "+(before+category.count/model.selected.length*100)+"%";}).join(",")+")":"#e8edf3",display:"grid",placeItems:"center"}}><Box sx={{bgcolor:"background.paper",width:104,height:104,borderRadius:"50%",display:"grid",placeContent:"center",textAlign:"center"}}><Typography variant="h5" fontWeight={750}>{ready?model.selected.length:"—"}</Typography><Typography variant="caption" color="text.secondary">Total duties</Typography></Box></Box>

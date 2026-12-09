@@ -268,10 +268,10 @@ export function ScheduledCallsPage() {
   const artifactsQuery = useQuery({
     queryKey: ["session-artifacts", selectedSessionId],
     queryFn: () => fetchSessionArtifacts(selectedSessionId),
-    enabled: Boolean(selectedSessionId),
+    enabled: Boolean(selectedSessionId) && detailsTab === 1,
     retry: false,
     staleTime: query => artifactInterval(query.state.data?.session.sessionStatus, refresh.liveCalls) === false ? refresh.history : 0,
-    refetchInterval: query => selectedRow ? artifactInterval(query.state.data?.session.sessionStatus, refresh.liveCalls) : false,
+    refetchInterval: query => selectedRow && detailsTab === 1 ? artifactInterval(query.state.data?.session.sessionStatus, refresh.liveCalls) : false,
   });
 
   const filtered = rows.filter(row =>

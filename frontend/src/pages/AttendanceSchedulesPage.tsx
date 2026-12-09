@@ -415,8 +415,8 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const submissionQuery = useQuery({
     queryKey: ["athulya-attendance-submissions", selectedDate],
     queryFn: () => fetchAthulyaAttendanceSubmissions({ ...serviceDateBounds(selectedDate), limit: 500 }),
-    enabled: isAdmin,
-    refetchInterval: isAdmin && selectedDate === todayInIndia(new Date(clockNow)) ? refresh.dashboard : false,
+    enabled: isAdmin && Boolean(selectedSchedule) && detailsTab === "sync",
+    refetchInterval: isAdmin && Boolean(selectedSchedule) && detailsTab === "sync" && selectedDate === todayInIndia(new Date(clockNow)) ? refresh.dashboard : false,
     retry: false,
   });
   const attendance = useQuery({
@@ -444,14 +444,6 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const scheduleSessions = selectedSchedule
     ? (scheduleAttendance.data || matchingAttendance(selectedSchedule, attendanceData))
     : [];
-  const conversationQueries = useQueries({ queries: scheduleSessions.map((record) => ({
-    queryKey: ["session-artifacts", record.sessionId],
-    queryFn: () => fetchSessionArtifacts(record.sessionId),
-    enabled: Boolean(selectedSchedule),
-    retry: false,
-    staleTime: query => artifactInterval(query.state.data?.session.sessionStatus, refresh.attendance) === false ? refresh.history : 0,
-    refetchInterval: query => selectedSchedule ? artifactInterval(query.state.data?.session.sessionStatus, refresh.attendance) : false,
-  })) });
   const enrichedSchedules = schedulesData.map((schedule) => {
     const localTasks = matchingAttendance(schedule, attendanceData);
     return { schedule, localTasks, caregiverRows: buildCaregiverRows(schedule, localTasks), status: unifiedAttendanceStatus(schedule, localTasks, clockNow) };
@@ -529,6 +521,14 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
     || detailRows.find(row => row.key === detailCaregiverKey) || detailRows[0];
   const detailRecord = detailRow?.allRecords.find(record => record.sessionId === (reviewFocus?.sessionId || detailSessionId))
     || detailRow?.records[0] || null;
+  const conversationQueries = useQueries({ queries: scheduleSessions.map((record) => ({
+    queryKey: ["session-artifacts", record.sessionId],
+    queryFn: () => fetchSessionArtifacts(record.sessionId),
+    enabled: Boolean(selectedSchedule) && ((detailsTab === "calls" && record.sessionId === detailRecord?.sessionId) || (detailsTab === "overview" && record.sessionId === reviewFocus?.sessionId)),
+    retry: false,
+    staleTime: query => artifactInterval(query.state.data?.session.sessionStatus, refresh.attendance) === false ? refresh.history : 0,
+    refetchInterval: query => selectedSchedule && ((detailsTab === "calls" && record.sessionId === detailRecord?.sessionId) || (detailsTab === "overview" && record.sessionId === reviewFocus?.sessionId)) ? artifactInterval(query.state.data?.session.sessionStatus, refresh.attendance) : false,
+  })) });
   const detailQuery = conversationQueries[scheduleSessions.findIndex(record => record.sessionId === detailRecord?.sessionId)];
   const detailArtifacts = detailQuery?.data;
   const detailStageKey = (detailsTab === "check_out" || (detailsTab === "calls" && callStage === "check_out")) ? "checkOut" : "checkIn";
