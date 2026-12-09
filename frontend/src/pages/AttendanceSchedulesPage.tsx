@@ -300,7 +300,7 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
               : <Tooltip title={closureHint} enterTouchDelay={0}><span><StatusChip compact status={displayStatus} /></span></Tooltip>}
           </Stack>
           {(displayTime || difference) && <Typography variant="caption" color="text.secondary" sx={{ fontSize:11,lineHeight:1.35,overflowWrap:"anywhere" }}>
-            {difference ? <Box component="span" sx={{ color:difference.attention?"warning.dark":"text.secondary" }}>{difference.label}</Box> : "Scheduled time"}
+            {difference ? <Box component="span" sx={{ color:difference.color }}>{difference.label}</Box> : "Scheduled time"}
           </Typography>}
           {displayDayHint && <Typography variant="caption" color="text.secondary" sx={{fontSize:11,lineHeight:1.25}}>{displayDayHint}</Typography>}
         </Stack>
@@ -908,7 +908,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                             <StatusChip compact status={status}/>
                             <Detail label={changed||row.historical?"Historical actual":state?.status==="confirmed"?"Actual":"Reported (unverified)"} value={dateTimeLabel(state?.reportedAt)}/>
                             <Detail label="Scheduled" value={dateTimeLabel(due || (row.historical?previous:null))}/>
-                            {!changed && !row.historical && state?.status === "confirmed" && due && attendanceTimeDifference(new Date(due),state.reportedAt,key) && <Typography variant="caption" color="text.secondary">{attendanceTimeDifference(new Date(due),state.reportedAt,key)?.label}</Typography>}
+                            {!changed && !row.historical && state?.status === "confirmed" && due && attendanceTimeDifference(new Date(due),state.reportedAt,key) && <Typography variant="caption" color={attendanceTimeDifference(new Date(due),state.reportedAt,key)?.color}>{attendanceTimeDifference(new Date(due),state.reportedAt,key)?.label}</Typography>}
                             {record?.sessionStatus!=="cancelled" && state?.nextCallAt && <Detail label={nextCallLabel(record?.stageReasons[key])} value={dateTimeLabel(state.nextCallAt)}/>}
                             {changed && <Typography variant="caption" color="warning.main">Current timing differs from recorded duty.</Typography>}
                           </Stack>

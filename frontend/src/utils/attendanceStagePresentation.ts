@@ -53,15 +53,17 @@ export function closedAttendanceStageStatus(status: string, attemptCount: number
 }
 
 /** Display-only comparison at the same minute precision as the attendance UI. */
-export function attendanceTimeDifference(scheduled: Date | null | undefined, reportedAt: string | null | undefined, stage: "checkIn" | "checkOut"): { label: string; attention: boolean } | null {
+export function attendanceTimeDifference(scheduled: Date | null | undefined, reportedAt: string | null | undefined, stage: "checkIn" | "checkOut"): { label: string; attention: boolean; color: "text.secondary" | "success.main" | "error.main" } | null {
   if (!scheduled || !reportedAt) return null;
   const actual = new Date(reportedAt);
   if (!Number.isFinite(scheduled.getTime()) || !Number.isFinite(actual.getTime())) return null;
   const minutes = Math.floor(actual.getTime() / 60_000) - Math.floor(scheduled.getTime() / 60_000);
-  if (!minutes) return { label: "On time", attention: false };
+  if (!minutes) return { label: "On time", attention: false, color: "text.secondary" };
   const absolute = Math.abs(minutes);
   const duration = absolute >= 60 ? `${Math.floor(absolute / 60)} hr${absolute % 60 ? " " + absolute % 60 + " min" : ""}` : `${absolute} min`;
-  return { label: duration + (minutes < 0 ? " early" : " late"), attention: stage === "checkIn" ? minutes > 0 : minutes < 0 };
+  const attention = stage === "checkIn" ? minutes > 0 : minutes < 0;
+  const color = attention ? "error.main" : stage === "checkIn" && minutes < 0 ? "success.main" : "text.secondary";
+  return { label: duration + (minutes < 0 ? " early" : " late"), attention, color };
 }
 
 /** Never use a scheduled time or an unverified reported time as a confirmed actual. */

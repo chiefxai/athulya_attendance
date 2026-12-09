@@ -65,14 +65,15 @@ test("confirmed time is available even when on time, never for an unverified res
 test("minute variance distinguishes late arrival and early departure without changing status", () => {
   const due = new Date("2026-12-09T08:00:00+05:30");
   const early = "2026-12-09T07:30:00+05:30", late = "2026-12-09T08:30:00+05:30";
-  assert.deepEqual(attendanceTimeDifference(due,early,"checkIn"),{label:"30 min early",attention:false});
-  assert.deepEqual(attendanceTimeDifference(due,late,"checkIn"),{label:"30 min late",attention:true});
-  assert.deepEqual(attendanceTimeDifference(due,early,"checkOut"),{label:"30 min early",attention:true});
-  assert.deepEqual(attendanceTimeDifference(due,late,"checkOut"),{label:"30 min late",attention:false});
-  assert.deepEqual(attendanceTimeDifference(due,"2026-12-09T02:30:59Z","checkIn"),{label:"On time",attention:false});
+  assert.deepEqual(attendanceTimeDifference(due,early,"checkIn"),{label:"30 min early",attention:false,color:"success.main"});
+  assert.deepEqual(attendanceTimeDifference(due,late,"checkIn"),{label:"30 min late",attention:true,color:"error.main"});
+  assert.deepEqual(attendanceTimeDifference(due,early,"checkOut"),{label:"30 min early",attention:true,color:"error.main"});
+  assert.deepEqual(attendanceTimeDifference(due,late,"checkOut"),{label:"30 min late",attention:false,color:"text.secondary"});
+  assert.deepEqual(attendanceTimeDifference(due,"2026-12-09T02:30:59Z","checkIn"),{label:"On time",attention:false,color:"text.secondary"});
+  assert.deepEqual(attendanceTimeDifference(due,"2026-12-09T08:00:00+05:30","checkOut"),{label:"On time",attention:false,color:"text.secondary"});
   assert.equal(attendanceTimeDifference(null,late,"checkIn"),null);
   assert.equal(attendanceTimeDifference(due,"invalid","checkOut"),null);
-  assert.deepEqual(attendanceTimeDifference(new Date("2026-12-09T23:30:00+05:30"),"2026-12-10T00:15:00+05:30","checkOut"),{label:"45 min late",attention:false});
+  assert.deepEqual(attendanceTimeDifference(new Date("2026-12-09T23:30:00+05:30"),"2026-12-10T00:15:00+05:30","checkOut"),{label:"45 min late",attention:false,color:"text.secondary"});
 });
 test("review reasons are readable and stage specific while preserving technical detail helper", () => {
   assert.equal(compactAttendanceReviewReason("sarvam_result_stage_mismatch","checkIn"),"Reported check-out instead of check-in");
@@ -82,5 +83,5 @@ test("review reasons are readable and stage specific while preserving technical 
 
 test("attendance variance formats hours and minutes readably", () => {
   const due = new Date("2026-12-09T08:00:00+05:30");
-  assert.deepEqual(attendanceTimeDifference(due,"2026-12-09T09:30:00+05:30","checkIn"), {label:"1 hr 30 min late",attention:true});
+  assert.deepEqual(attendanceTimeDifference(due,"2026-12-09T09:30:00+05:30","checkIn"), {label:"1 hr 30 min late",attention:true,color:"error.main"});
 });
