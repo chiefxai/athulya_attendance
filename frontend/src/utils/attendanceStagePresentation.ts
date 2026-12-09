@@ -51,3 +51,31 @@ export function closedAttendanceStageStatus(status: string, attemptCount: number
   if (["unresolved","review","not_answered","missed","failed"].includes(status)) return status === "review" ? "needs review" : status;
   return attemptCount === 0 ? "call skipped" : "verification stopped";
 }
+
+/** Display-only comparison at the same minute precision as the attendance UI. */
+export function attendanceTimeDifference(scheduled: Date | null | undefined, reportedAt: string | null | undefined, stage: "checkIn" | "checkOut"): { label: string; attention: boolean } | null {
+  if (!scheduled || !reportedAt) return null;
+  const actual = new Date(reportedAt);
+  if (!Number.isFinite(scheduled.getTime()) || !Number.isFinite(actual.getTime())) return null;
+  const minutes = Math.floor(actual.getTime() / 60_000) - Math.floor(scheduled.getTime() / 60_000);
+  if (!minutes) return { label: "On time", attention: false };
+  const absolute = Math.abs(minutes);
+  const duration = absolute >= 60 ? `${Math.floor(absolute / 60)}h${absolute % 60 ? " " + absolute % 60 + "m" : ""}` : `${absolute}m`;
+  return { label: duration + (minutes < 0 ? " early" : " late"), attention: stage === "checkIn" ? minutes > 0 : minutes < 0 };
+}
+
+/** Never use a scheduled time or an unverified reported time as a confirmed actual. */
+export function confirmedAttendanceTime(scheduled: Date | null | undefined, status: string, reportedAt: string | null | undefined): string | null {
+  if (status !== "confirmed" || !reportedAt) return null;
+  const actual = new Date(reportedAt);
+  if (!Number.isFinite(actual.getTime())) return null;
+  return actualAttendanceLabel(scheduled, reportedAt) ?? attendanceClockFormatter.format(actual);
+}
+
+/** Preserve technical reason in details; use explicit stage-specific wording in lists. */
+export function compactAttendanceReviewReason(reason: string, stage: "checkIn" | "checkOut"): string {
+  if (reason.trim().toLowerCase().replace(/[ _-]+/g, "_") === "sarvam_result_stage_mismatch") {
+    return stage === "checkIn" ? "Reported check-out instead of check-in" : "Reported check-in instead of check-out";
+  }
+  return chiefVoiceDisplayText(reason);
+}

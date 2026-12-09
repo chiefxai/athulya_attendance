@@ -11,9 +11,9 @@ function readWidth() {
     return stored !== null && Number.isFinite(Number(stored)) ? clamp(Number(stored)) : DEFAULT;
   } catch { return DEFAULT; }
 }
-type Props = Omit<DialogProps, "sx" | "PaperProps" | "maxWidth" | "fullWidth" | "scroll">;
+type Props = Omit<DialogProps, "sx" | "PaperProps" | "maxWidth" | "fullWidth" | "scroll"> & { mobileBottomSheet?: boolean };
 
-export function ResizableDetailsDialog({ children, ...props }: Props) {
+export function ResizableDetailsDialog({ children, mobileBottomSheet = false, ...props }: Props) {
   const [width, setWidth] = useState(readWidth);
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ id: number; x: number; width: number } | null>(null);
@@ -57,10 +57,11 @@ export function ResizableDetailsDialog({ children, ...props }: Props) {
     resize(next);
   };
   return <Dialog {...props} fullWidth maxWidth={false} scroll="paper"
-    sx={directoryProfileDialogSx}
+    sx={mobileBottomSheet ? { "& .MuiDialog-container": { justifyContent:"flex-end", alignItems:{xs:"flex-end",md:"stretch"} } } : directoryProfileDialogSx}
     PaperProps={{ sx: { ...directoryProfilePaperSx,
       width: { xs: "100%", md: width + "vw" },
       maxWidth: { xs: 1200, md: "none" },
+      ...(mobileBottomSheet ? { height:{xs:"92dvh",md:"100dvh"}, maxHeight:{xs:"92dvh",md:"100dvh"}, borderRadius:{xs:"12px 12px 0 0",md:0} } : {}),
       position: "relative", display: "flex", flexDirection: "column",
       bgcolor:"background.paper",
       "& > .MuiDialogTitle-root": { px:{xs:1.5,md:2.5}, py:1.5, fontSize:"1.125rem", fontWeight:750, flexShrink:0, overflowWrap:"anywhere" },
