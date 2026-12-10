@@ -1433,7 +1433,7 @@ resource "google_cloud_run_v2_service" "api" {
         }
       }
       resources {
-        limits   = { cpu = "1", memory = "1Gi" }
+        limits   = { cpu = "1", memory = var.environment == "dev" ? "512Mi" : "1Gi" }
         cpu_idle = true
       }
     }
@@ -1657,7 +1657,7 @@ resource "google_cloud_run_v2_service" "worker" {
         }
       }
       resources {
-        limits   = { cpu = "1", memory = "1Gi" }
+        limits   = { cpu = "1", memory = var.environment == "dev" ? "512Mi" : "1Gi" }
         cpu_idle = true
       }
     }
