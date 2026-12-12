@@ -1,5 +1,5 @@
 import type { AttendanceRecord, AthulyaSchedule } from "../api/client";
-import { caregiverMatchesAttendance, preferredAttendanceRecord } from "./attendanceDuty";
+import { caregiverDutyTiming, caregiverMatchesAttendance, preferredAttendanceRecord } from "./attendanceDuty";
 
 export type CaregiverAssignmentFilter = "all" | "single" | "multiple";
 export type CaregiverRow = { key: string; caregiver: AthulyaSchedule["caregivers"][number] | null; employee: AttendanceRecord["employee"] | null; records: AttendanceRecord[] };
@@ -21,6 +21,52 @@ export function buildCaregiverRows(schedule: AthulyaSchedule, localTasks: Attend
 
 type Duty = { schedule: AthulyaSchedule; caregiverRows: CaregiverRow[] };
 const clean = (value: string | null | undefined) => String(value || "").trim();
+
+// Source schedules remain available for reconciliation. The operational view
+// collapses only exact full-roster duties; partial or unknown timing and genuine
+// source cancellations remain visible. Prefer existing attendance evidence.
+export function suppressDuplicateDuties<T extends Duty>(duties: T[]): T[] {
+  const keyFor = (duty: T): string | null => {
+    const {schedule} = duty;
+    const patient = clean(schedule.patient.id);
+    if (!patient || !schedule.caregivers.length || ["cancelled","canceled"].includes(clean(schedule.status).toLowerCase())) return null;
+    const roster: string[] = [];
+    for (const caregiver of schedule.caregivers) {
+      const id = clean(caregiver.id);
+      const timing = caregiverDutyTiming(schedule, caregiver);
+      const start = Date.parse(timing.scheduledStartAt || "");
+      const end = Date.parse(timing.scheduledEndAt || "");
+      if (!id || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || ["cancelled","canceled"].includes(clean(caregiver.status).toLowerCase())) return null;
+      roster.push(JSON.stringify([id,start,end]));
+    }
+    return JSON.stringify([patient,[...new Set(roster)].sort()]);
+  };
+  const rank = (duty: T) => {
+    const records = duty.caregiverRows.flatMap(row=>row.records);
+    return [
+      records.reduce((n,r)=>n+Number(r.checkIn?.status==="confirmed")+Number(r.checkOut?.status==="confirmed"),0),
+      records.reduce((n,r)=>n+(r.checkInAttemptCount||0)+(r.checkOutAttemptCount||0),0),
+      Number(records.some(r=>r.sessionStatus==="active"||r.sessionStatus==="exception"||r.sessionStatus==="completed")),
+      Number(records.length>0),
+    ];
+  };
+  const preferred = (candidate: T, current: T) => {
+    const a=rank(candidate), b=rank(current);
+    for(let i=0;i<a.length;i++) if(a[i]!==b[i]) return a[i]>b[i];
+    return clean(candidate.schedule.athulyaScheduleId).localeCompare(clean(current.schedule.athulyaScheduleId),undefined,{numeric:true})<0;
+  };
+  const result:T[]=[];
+  const positions=new Map<string,number>();
+  for(const duty of duties){
+    const key=keyFor(duty);
+    const pos=key===null?undefined:positions.get(key);
+    if(pos===undefined){
+      if(key!==null) positions.set(key,result.length);
+      result.push(duty);
+    } else if(preferred(duty,result[pos])) result[pos]=duty;
+  }
+  return result;
+}
 
 // The selected-date query may include overnight duties from the previous day.
 // Group only within the original source duty date, never the selected calendar date.
