@@ -262,8 +262,9 @@ test("Athulya partial stages are independent and timing correction preserves con
   const pool=new Pool({connectionString:url,max:4});t.after(()=>pool.end());
   const repository=new PostgresRepository(pool);
   const {sourceRecords,resolveCaregiverTiming}=require("../src/infrastructure/integrations/athulya-platform");
-  const org="athulya-partial-stages",date="2030-01-02";
+  const org="athulya-partial-stages";
   for(const missingStage of ["check_in","check_out"]){
+    const date=missingStage==="check_in"?"2030-01-02":"2030-01-03";
     const scheduleId=randomUUID(),schedulePk=randomUUID();
     const caregiver={caregiver_schedule_id:123,caregiver_id:"c1",caregiver_name:"Synthetic caregiver",caregiver_phone:"+916000000001",status:"Pending",sc_start_time:missingStage==="check_in"?null:"08:00:00",sc_end_time:missingStage==="check_out"?null:"20:00:00"};
     const source={schedule_id:scheduleId,schedule_pk:schedulePk,schedule_date:date,start_time:"08:00:00",end_time:"20:00:00",schedule_status:"Pending",patient_id:"p",client_name:"Synthetic",caregiver_schedule_count:2,caregiver_schedules:[caregiver]};
@@ -497,11 +498,11 @@ test("overlap attendance returns all caregivers of a visible overnight group wit
   }
   // Legacy attendance rows without explicit duty date must still match the same occurrence.
   await pool.query("UPDATE attendance_sessions SET assignment_metadata=assignment_metadata-'athulyaScheduleDate' WHERE id=$1",[sessions[0].id]);
-  const [unrelated]=sourceRecords([{...raw,schedule_id:randomUUID(),schedule_pk:randomUUID(),caregiver_schedule_count:1,caregiver_schedules:[raw.caregiver_schedules[0]]}]);
+  const [unrelated]=sourceRecords([{...raw,schedule_id:randomUUID(),schedule_pk:randomUUID(),patient_id:"p2",caregiver_schedule_count:1,caregiver_schedules:[raw.caregiver_schedules[0]]}]);
   await repository.upsertAthulyaSchedules(org,[unrelated]);
   const otherTiming=resolveCaregiverTiming(unrelated,unrelated.caregivers[0]);
   const {session:other}=await repository.createAthulyaAttendanceSession({organizationId:org,scheduleId:unrelated.source.schedule_id,schedulePk:unrelated.source.schedule_pk,caregiverId:"day",
-    staff:{id:"day",name:"Day caregiver",phoneNumber:"+916000000001"},patient:{id:"p1",name:"Synthetic patient"},
+    staff:{id:"day",name:"Day caregiver",phoneNumber:"+916000000001"},patient:{id:"p2",name:"Synthetic patient"},
     fromNumber:"+918000000001",language:"en",scheduledStartAt:otherTiming.scheduledStartAt,scheduledEndAt:otherTiming.scheduledEndAt,
     metadata:{athulyaScheduleDate:date},sourceStatus:"pending"});
   const first=await repository.listAttendanceSessions(org,{dateMode:"overlap",fromDate:date,toDate:date});
