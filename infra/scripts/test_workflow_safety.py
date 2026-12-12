@@ -392,7 +392,7 @@ gcloud() { printf '123456789012345678901\\n'; }
         self.assertIn('max_instance_request_concurrency = local.native_tasks_enabled ? (var.environment == "dev" ? 10 : 12) : 1', worker)
         self.assertIn("min_instance_count = 0", worker)
         self.assertIn('max_instance_count = local.native_tasks_enabled ? 5 : var.environment == "dev" ? 2 : var.environment == "qa" ? 1 : 5', worker)
-        self.assertIn('limits   = { cpu = "1", memory = "1Gi" }', worker)
+        self.assertIn('limits   = { cpu = "1", memory = var.environment == "dev" ? "512Mi" : "1Gi" }', worker)
         self.assertIn("cpu_idle = true", worker)
 
     def test_qa_release_verifies_both_functions_without_legacy_dispatch(self):
