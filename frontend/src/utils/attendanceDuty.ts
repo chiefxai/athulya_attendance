@@ -12,7 +12,7 @@ export function attendanceClosureLabel(record: { sessionStatus?: string; schedul
   if (event === "attendance.athulya_schedule_completed" || ["completed", "complete"].includes(source)) return null;
   if (event === "attendance.athulya_schedule_cancelled") {
     if (["cancelled", "canceled"].includes(source)) return "cancelled in Athulya";
-    if (!source && ["completed", "complete"].includes(String(externalStatus || "").trim().toLowerCase())) return "completed in Athulya";
+    if (!source && ["completed", "complete"].includes(String(externalStatus || "").trim().toLowerCase())) return null;
     return "cancelled in Athulya";
   }
   return "cancelled";
@@ -66,7 +66,10 @@ export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRec
   const externalStatus = String(schedule.status || "").trim().toLowerCase().replaceAll(/[\s_-]/g, "");
   const eligibleCaregivers = schedule.caregivers.filter(c => c.timing?.source !== "unassigned");
   const partiallyAssigned=eligibleCaregivers.some(c=>{const t=caregiverDutyTiming(schedule,c);return Boolean(t.scheduledStartAt)!==Boolean(t.scheduledEndAt);});
-  records = records.filter(record => !(record.sessionStatus === "cancelled" && record.closure?.eventType === "attendance.athulya_schedule_completed"));
+  const externalStatusIsCompleted = ["completed","complete"].includes(String(schedule.status || "").trim().toLowerCase());
+  records = records.filter(record => !(record.sessionStatus === "cancelled" &&
+    (record.closure?.eventType === "attendance.athulya_schedule_completed" ||
+      (externalStatusIsCompleted && record.closure?.eventType === "attendance.athulya_schedule_cancelled" && !record.closure.sourceStatus)));
   if (records.some(record=>attendanceClosureLabel(record,schedule.status)==="attention_required")) return "attention_required";
   if (records.some(record=>schedule.caregivers.some(c=>{
     if(!caregiverMatchesAttendance(record,c))return false;

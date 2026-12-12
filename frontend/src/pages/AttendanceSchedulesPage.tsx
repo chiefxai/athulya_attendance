@@ -266,7 +266,9 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
         : record.stageReportedFutureTimes?.checkOut;
       const employeeRequestedDelay = stageStatus.status === "follow_up" && reason === "employee_requested_callback";
       const retryScheduled = stageStatus.status === "retry" || (stageStatus.status === "follow_up" && !employeeRequestedDelay);
-      const legacyCompletionClosure = record.closure?.eventType === "attendance.athulya_schedule_completed";
+      const legacyCompletionClosure = record.closure?.eventType === "attendance.athulya_schedule_completed" ||
+        (["completed","complete"].includes(String(externalStatus || "").trim().toLowerCase()) &&
+          record.closure?.eventType === "attendance.athulya_schedule_cancelled" && !record.closure?.sourceStatus);
       const closed = record.sessionStatus === "cancelled" && !legacyCompletionClosure && stageStatus.status !== "confirmed";
       const wasNotPlaced = !closed && recordOverdue && attemptCount === 0 && stageStatus.status === "scheduled";
       let displayStatus = stageStatus.status;
@@ -550,7 +552,10 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const detailStageKey = (detailsTab === "check_out" || (detailsTab === "calls" && callStage === "check_out")) ? "checkOut" : "checkIn";
   const detailStage = detailRecord?.[detailStageKey];
   const detailReason = detailRecord?.stageReasons[detailStageKey];
-  const detailClosed = detailRecord?.sessionStatus === "cancelled" && detailRecord?.closure?.eventType !== "attendance.athulya_schedule_completed";
+  const detailCompletionClosure = detailRecord?.closure?.eventType === "attendance.athulya_schedule_completed" ||
+    (["completed","complete"].includes(String(selectedSchedule?.status || "").trim().toLowerCase()) &&
+      detailRecord?.closure?.eventType === "attendance.athulya_schedule_cancelled" && !detailRecord?.closure?.sourceStatus);
+  const detailClosed = detailRecord?.sessionStatus === "cancelled" && !detailCompletionClosure;
   const detailTiming = selectedSchedule && detailRow?.caregiver ? caregiverDutyTiming(selectedSchedule, detailRow.caregiver) : null;
   const effectiveTime = detailStageKey === "checkIn" ? detailTiming?.scheduledStartAt : detailTiming?.scheduledEndAt;
   const recordedTime = detailStageKey === "checkIn" ? detailRecord?.scheduledStartAt : detailRecord?.scheduledEndAt;
@@ -936,7 +941,10 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 const detailStageKey = detailsTab === "check_out" ? "checkOut" : "checkIn";
                 const detailStage = detailRecord?.[detailStageKey];
                 const detailReason = detailRecord?.stageReasons[detailStageKey];
-                const detailClosed = detailRecord?.sessionStatus === "cancelled";
+                const detailCompletionClosure = detailRecord?.closure?.eventType === "attendance.athulya_schedule_completed" ||
+    (["completed","complete"].includes(String(selectedSchedule?.status || "").trim().toLowerCase()) &&
+      detailRecord?.closure?.eventType === "attendance.athulya_schedule_cancelled" && !detailRecord?.closure?.sourceStatus);
+  const detailClosed = detailRecord?.sessionStatus === "cancelled" && !detailCompletionClosure;
                 const detailTiming = row.caregiver ? caregiverDutyTiming(selectedSchedule, row.caregiver) : null;
                 const effectiveTime = detailStageKey === "checkIn" ? detailTiming?.scheduledStartAt : detailTiming?.scheduledEndAt;
                 const recordedTime = detailStageKey === "checkIn" ? detailRecord?.scheduledStartAt : detailRecord?.scheduledEndAt;

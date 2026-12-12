@@ -628,11 +628,14 @@ class PostgresRepository {
           json(row.active_context)?.checkOut?.reason !== "athulya_timing_requires_review") continue;
       if (row.session_status === "cancelled") {
         const closure=await client.query(
-          `SELECT event_type FROM attendance_audit_events WHERE session_id=$1
+          `SELECT event_type,event_data->>'sourceStatus' AS source_status FROM attendance_audit_events WHERE session_id=$1
             AND event_type IN ('attendance.athulya_schedule_completed','attendance.athulya_schedule_cancelled',
               'attendance.athulya_schedule_removed','attendance.athulya_schedule_replaced','attendance.athulya_timing_unassigned','attendance.care_manager_cancelled')
             ORDER BY created_at DESC LIMIT 1`,[row.id]);
-        if (closure.rows[0]?.event_type !== "attendance.athulya_schedule_completed") continue;
+        const closureEvent=closure.rows[0];
+        const legacyCompletionClosure=closureEvent?.event_type==="attendance.athulya_schedule_completed" ||
+          (closureEvent?.event_type==="attendance.athulya_schedule_cancelled" && !closureEvent.source_status);
+        if (!legacyCompletionClosure) continue;
       }
       const timing=resolveCaregiverTiming(item,caregiver);
       const dispatchWindow=await client.query(
