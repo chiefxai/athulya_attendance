@@ -248,7 +248,7 @@ test("Athulya ingestion suppresses exact operational duty under another source I
     if(sql==="BEGIN" || sql==="COMMIT" || sql.includes("SET LOCAL") || sql.includes("pg_advisory_xact_lock")) return {rows:[]};
     throw new Error("Unexpected SQL: "+sql);
   },release(){}};
-  const repository=new PostgresRepository({connect:async()=>client});
+  const repository=new PostgresRepository({query:async()=>{throw new Error("Use transaction client");},connect:async()=>client});
   const result=await repository.createAthulyaAttendanceSession({
     organizationId:"org",scheduleId:"SCH-new",schedulePk:"new",caregiverId:"E1324",
     staff:{id:"E1324"},patient:{id:"80495"},fromNumber:"test",language:"ta",
