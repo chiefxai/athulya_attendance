@@ -530,17 +530,14 @@ class PostgresRepository {
         }
         // Reconcile the source snapshot and blocked sessions atomically; retain
         // all previous attempts and confirmed outcomes for audit and review.
-        const terminalSource = ["cancelled","canceled","completed","complete"].includes(String(source.schedule_status || "").trim().toLowerCase());
+        const terminalSource = ["cancelled","canceled"].includes(String(source.schedule_status || "").trim().toLowerCase());
         if (terminalSource) {
           const sourceStatus=String(source.schedule_status||"").trim().toLowerCase();
-          const recovered = ["completed","complete"].includes(sourceStatus)
-            ? await this.recoverPrematureOvernightCheckouts(client,organizationId,scheduleId,schedulePk,item)
-            : [];
-          await this.closeAthulyaSourceDuty(client,organizationId,scheduleId,schedulePk,item.scheduleDate,sourceStatus,recovered);
+          await this.closeAthulyaSourceDuty(client,organizationId,scheduleId,schedulePk,item.scheduleDate,sourceStatus);
         } else {
           const eligibleIds = item.caregivers.filter(c => {
             const t=resolveCaregiverTiming(item,c);
-            return (t.scheduledStartAt || t.scheduledEndAt) && !["cancelled","canceled","completed","complete"].includes(String(c.status||"").trim().toLowerCase());
+            return (t.scheduledStartAt || t.scheduledEndAt) && !["cancelled","canceled"].includes(String(c.status||"").trim().toLowerCase());
           }).map(c => c.id);
           if(resolveNoCaregiverTiming(item)) eligibleIds.push("__no_caregiver_assigned__");
           const closed = await client.query(
@@ -706,7 +703,7 @@ class PostgresRepository {
       SELECT s.*,COALESCE(jsonb_agg(jsonb_build_object('id',c.athulya_caregiver_id,'name',c.caregiver_name,'phone',c.caregiver_phone,'status',c.caregiver_schedule_status)) FILTER (WHERE c.id IS NOT NULL),'[]'::jsonb) AS caregivers
       FROM athulya_schedules s LEFT JOIN athulya_schedule_caregivers c ON c.schedule_id=s.id
       WHERE s.organization_id=$1 AND s.source_present
-        AND ($2::date IS NULL OR s.schedule_date >= $2::date OR LOWER(TRIM(COALESCE(s.schedule_status,''))) NOT IN ('completed','complete','cancelled','canceled')
+        AND ($2::date IS NULL OR s.schedule_date >= $2::date OR LOWER(TRIM(COALESCE(s.schedule_status,''))) NOT IN ('cancelled','canceled')
           OR EXISTS(SELECT 1 FROM athulya_schedule_caregivers overnight WHERE overnight.schedule_id=s.id
             AND GREATEST(overnight.effective_start_at,overnight.effective_end_at)>=($2::date::timestamp AT TIME ZONE $6))
           OR (CASE WHEN s.end_time LIKE '____-__-__T%' THEN (s.end_time::timestamptz AT TIME ZONE $6)::date ELSE s.schedule_date END >= $2::date))
@@ -1051,8 +1048,8 @@ class PostgresRepository {
 
   async cancelActiveAthulyaAttendanceSessions({ organizationId, scheduleId, schedulePk = "", scheduleDate = null, sourceStatus = "cancelled" }) {
     const normalizedStatus = String(sourceStatus).trim().toLowerCase();
-    const eventType = ["completed", "complete"].includes(normalizedStatus)
-      ? "attendance.athulya_schedule_completed" : "attendance.athulya_schedule_cancelled";
+    if (!["cancelled", "canceled"].includes(normalizedStatus)) return 0;
+    const eventType = "attendance.athulya_schedule_cancelled";
     // Keep the existing terminal state and call-blocking semantics. The audit
     // event distinguishes external completion from cancellation without claiming attendance.
     const result = await this.pool.query(
@@ -1428,9 +1425,9 @@ class PostgresRepository {
     if(!rows[0]) throw conflict("Schedule is no longer present in Athulya. Refresh the list.");
     const raw=json(rows[0].raw_source_data),[item]=sourceRecords([raw]);
     const status=String(raw.schedule_status||"").trim().toLowerCase().replace(/[\s-]+/g,"_");
-    if(!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(status)) throw conflict("The source schedule is closed or not eligible.");
+    if(["cancelled","canceled"].includes(status)) throw conflict("The source schedule is cancelled.");
     const caregiver=item.caregivers.find(c=>c.id===caregiverId);
-    if(!caregiver || ["completed","complete","cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())) throw conflict("Caregiver assignment is no longer eligible.");
+    if(!caregiver || ["cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())) throw conflict("Caregiver assignment is cancelled.");
     const timing=resolveCaregiverTiming(item,caregiver);
     const at=stage==="check_in"?timing.scheduledStartAt:timing.scheduledEndAt;
     const now=new Date();
@@ -2341,18 +2338,14 @@ class PostgresRepository {
     if (!raw) return false;
     const [item] = sourceRecords([raw]);
     const status = String(raw.schedule_status || "").trim().toLowerCase().replace(/[\s-]+/g,"_");
-    if (["completed","complete"].includes(status)) {
-      const caregiver=item.caregivers.find(c=>c.id===metadata.athulyaCaregiverId);
-      return stage==="check_out" && authorizedOvernightCheckout(session,item,caregiver);
-    }
-    if (!["pending","scheduled","active","confirmed","approved","assigned","in_progress"].includes(status)) return false;
+    if (["cancelled","canceled"].includes(status)) return false;
     let timing;
     if(metadata.noCaregiverAssigned===true){
       if(String(raw.care_manager_id||"").trim()!==String(metadata.careManagerId||"").trim() || String(raw.care_manager_phone||"").trim()!==String(metadata.careManagerPhone||"").trim()) return false;
       timing=resolveNoCaregiverTiming(item);
     }else{
       const caregiver=item.caregivers.find(c=>c.id===metadata.athulyaCaregiverId);
-      if(!caregiver || ["completed","complete","cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())) return false;
+      if(!caregiver || ["cancelled","canceled"].includes(String(caregiver.status||"").trim().toLowerCase())) return false;
       timing=resolveCaregiverTiming(item,caregiver);
     }
     if(!timing) return false;

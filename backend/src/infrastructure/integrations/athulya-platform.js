@@ -518,13 +518,8 @@ function createAthulyaScheduleSyncHandler({ repository, queue }) {
         const scheduleId = String(source.schedule_id || "").trim();
         const schedulePk = String(source.schedule_pk || "").trim();
         if (!scheduleId) { skippedSchedules += 1; continue; }
-        // Terminal closure is performed atomically with the source snapshot.
-        if (["cancelled", "canceled", "completed", "complete"].includes(status)) continue;
-        if (!["pending", "scheduled", "active", "confirmed", "approved", "assigned", "in_progress"].includes(status)) {
-          skippedSchedules += 1;
-          console.warn(`[athulya-sync] not scheduling calls for unrecognized schedule status schedule=${scheduleId} status=${status || "empty"}`);
-          continue;
-        }
+        // Only cancellation stops calls; a completed Athulya status is not attendance verification.
+        if (["cancelled", "canceled"].includes(status)) continue;
         if (item.scheduleDate && item.scheduleEndDate && (item.scheduleTimesNormalized || item.scheduleDate !== item.scheduleEndDate)) {
           console.info(`[athulya-sync] resolved schedule stage dates schedule=${scheduleId} checkIn=${item.scheduleStartTime} checkInDate=${item.scheduleDate} checkOut=${item.scheduleEndTime} checkOutDate=${item.scheduleEndDate}`);
         }
