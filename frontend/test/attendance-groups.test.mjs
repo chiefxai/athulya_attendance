@@ -7,7 +7,7 @@ const compile=(path,imports={})=>{
  for(const [name,url] of Object.entries(imports)) code=code.replace(JSON.stringify(name),JSON.stringify(url));
  return "data:text/javascript;base64,"+Buffer.from(code).toString("base64");
 };
-const {buildAttendanceGroups,buildCaregiverRows,attendanceHighlightForRow,clearAttendanceHighlight}=await import(compile("../src/utils/attendanceGroups.ts",{"./attendanceDuty":compile("../src/utils/attendanceDuty.ts")}));
+const {suppressDuplicateDuties,buildAttendanceGroups,buildCaregiverRows,attendanceHighlightForRow,clearAttendanceHighlight}=await import(compile("../src/utils/attendanceGroups.ts",{"./attendanceDuty":compile("../src/utils/attendanceDuty.ts")}));
 const duty=(id,patient,manager,caregivers,date="2026-12-06")=>{const schedule={id,patient:{id:patient},careManager:{id:manager},caregivers:caregivers.map(id=>({id,name:id})),date,startTime:"08:00"};return {schedule,caregiverRows:buildCaregiverRows(schedule,[])};};
 test("groups same patient and manager across schedules; counts distinct caregivers",()=>{
  const a=duty("s1","p1","m1",["c1","c2"]),b=duty("s2","p1","m1",["c1","c3"]);
@@ -131,4 +131,22 @@ test("patient schedule times appear only in details; mobile close stays below sc
  assert.ok(detail.includes('label="Patient scheduled end (IST)"'));
  assert.match(detail,/aria-label="Close attendance details"[^>]+display: \{ xs: "none", md: "inline-flex" \}/);
  assert.match(detail,/<\/DialogContent>\s*<DetailsFooter mobileOnly onClose=\{closeDetails\} disabled=\{reviewDecision.isPending\}/);
+});
+
+test("exact overnight duplicate duties prefer confirmed original over cancelled or absent attendance",()=>{
+ const make=(id,date="2026-12-12",end="08:00",caregiver="E1324",status="Pending")=>{
+   const item=duty(id,"80495","m1",[caregiver],date);
+   Object.assign(item.schedule,{athulyaScheduleId:id,startTime:"08:00",endTime:end,status});
+   return item;
+ };
+ const original=make("SCH357736"), duplicate=make("SCH366930");
+ original.caregiverRows[0].records=[{checkIn:{status:"confirmed"},checkOut:{status:"scheduled"},checkInAttemptCount:1,sessionStatus:"active"}];
+ duplicate.caregiverRows[0].records=[{checkIn:{status:"missed"},checkOut:{status:"scheduled"},sessionStatus:"cancelled"}];
+ const yesterday=make("SCH357735","2026-12-11"), yesterdayDuplicate=make("SCH366929","2026-12-11");
+ yesterday.caregiverRows[0].records=[{checkIn:{status:"confirmed"},checkOut:{status:"review"},checkInAttemptCount:1,checkOutAttemptCount:3,sessionStatus:"cancelled"}];
+ assert.deepEqual(suppressDuplicateDuties([duplicate,original,yesterdayDuplicate,yesterday]),[original,yesterday]);
+ const differentTime=make("SCH-different","2026-12-12","20:00"), differentCaregiver=make("SCH-other","2026-12-12","08:00","E9999");
+ const cancelled=make("SCH-cancelled","2026-12-12","08:00","E1324","Cancelled");
+ const missing=make("SCH-missing");missing.schedule.endTime=null;
+ assert.deepEqual(suppressDuplicateDuties([original,differentTime,differentCaregiver,cancelled,missing]),[original,differentTime,differentCaregiver,cancelled,missing]);
 });
