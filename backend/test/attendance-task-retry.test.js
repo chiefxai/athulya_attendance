@@ -236,3 +236,25 @@ test("recovered checkout retries only the proven pre-provider allowlist rejectio
   const pending=makeRepository({task,attempts:[safe],pendingJob:true});
   assert.equal((await pending.inspectAttendanceTaskRetries("org-1",["task-1"]))[0].reason,"retry_already_pending");
 });
+
+test("Athulya ingestion suppresses exact operational duty under another source ID", async () => {
+  const queries=[];
+  const client={async query(sql,values){
+    queries.push(sql);
+    if(sql.includes("external_assignment_id<>$2")){
+      assert.deepEqual(values,["org","SCH-new","E1324","80495","2026-12-12T02:30:00.000Z","2026-12-13T02:30:00.000Z"]);
+      return {rowCount:1,rows:[{id:"original"}]};
+    }
+    if(sql==="BEGIN" || sql==="COMMIT" || sql.includes("SET LOCAL") || sql.includes("pg_advisory_xact_lock")) return {rows:[]};
+    throw new Error("Unexpected SQL: "+sql);
+  },release(){}};
+  const repository=new PostgresRepository({connect:async()=>client});
+  const result=await repository.createAthulyaAttendanceSession({
+    organizationId:"org",scheduleId:"SCH-new",schedulePk:"new",caregiverId:"E1324",
+    staff:{id:"E1324"},patient:{id:"80495"},fromNumber:"test",language:"ta",
+    scheduledStartAt:"2026-12-12T02:30:00.000Z",scheduledEndAt:"2026-12-13T02:30:00.000Z",
+  });
+  assert.deepEqual(result,{session:null,skippedReason:"duplicate_operational_duty"});
+  assert.ok(queries.some(sql=>sql.includes("pg_advisory_xact_lock")));
+  assert.equal(queries.at(-1),"COMMIT");
+});
