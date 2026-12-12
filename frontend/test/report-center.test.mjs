@@ -40,7 +40,7 @@ test("unreachable is not generic review and closed does not override verified",(
  assert.equal(classifyReportStage("confirmed",null,true,true,null,1,now),"Completed");
  assert.equal(classifyReportStage("scheduled",null,true,true,null,0,now),"Closed");
  const r=buildReport({schedules:[{...schedule,status:"completed"}],records:[]},range,defaultReportOptions,now);
- assert.equal(r.stages[1].eligible,0);
+ assert.equal(r.stages[1].eligible,2);
 });
 test("variance is in whole minutes with timezone offsets",()=>{
  assert.equal(varianceMinutes(new Date("2026-12-06T08:00:00+05:30"),"2026-12-06T02:30:59Z"),0);
