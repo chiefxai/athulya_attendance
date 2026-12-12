@@ -1158,10 +1158,30 @@ class PostgresRepository {
     try {
       await client.query("BEGIN");
       if(process.env.NATIVE_TASKS_ENABLED==="true") await client.query("SET LOCAL attendance.native_tasks = 'on'");
+      // Serialize imports even when the caller does not require a current source.
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1), 7341)",[organizationId]);
       if(requireCurrentSource){
-        await client.query("SELECT pg_advisory_xact_lock(hashtext($1), 7341)",[organizationId]);
         const current=await this.athulyaSessionTimingCurrent({organization_id:organizationId,external_assignment_id:scheduleId,assignment_metadata:assignmentMetadata,scheduled_start_at:scheduledStartAt,scheduled_end_at:scheduledEndAt},client);
         if(!current){await client.query("COMMIT");return {session:null,skippedReason:"source_snapshot_changed"};}
+      }
+      // Athulya can issue distinct schedule IDs for the same operational duty.
+      // Preserve source rows, but do not generate another attendance session
+      // or another set of calls for an already represented, exact duty.
+      if (staff?.id && patient?.id && assignment.scheduledStartAt && assignment.scheduledEndAt) {
+        const duplicate = await client.query(
+          `SELECT id FROM attendance_sessions
+           WHERE organization_id=$1 AND external_assignment_id<>$2
+             AND assignment_metadata->>'source'='athulya_schedule_sync'
+             AND session_status IN ('active','exception','completed')
+             AND employee->>'id'=$3 AND patient->>'id'=$4
+             AND scheduled_start_at=$5::timestamptz AND scheduled_end_at=$6::timestamptz
+           LIMIT 1`,
+          [organizationId,scheduleId,String(staff.id),String(patient.id),assignment.scheduledStartAt,assignment.scheduledEndAt],
+        );
+        if (duplicate.rowCount) {
+          await client.query("COMMIT");
+          return {session:null,skippedReason:"duplicate_operational_duty"};
+        }
       }
       if(onlyIfNoHistory){
         const history=await client.query(`SELECT 1 FROM attendance_sessions WHERE organization_id=$1 AND external_assignment_id=$2
@@ -1538,6 +1558,29 @@ class PostgresRepository {
     return {taskId,sessionId:row.id,stage:row.stage,eligible:true,reason:null,context,
       nextAttemptNumber:attempts.rows.filter(a=>a.stage===row.stage && (!a.call_target_role||a.call_target_role==="employee"))
         .reduce((max,a)=>Math.max(max,Number(a.attempt_number)||0),0)+1,dispatchGeneration:Number(row.dispatch_generation||0)};
+  }
+
+  // Record the request as review evidence, not as a queued call. Never
+  // reopen a closed duty or overwrite confirmed attendance or a newer attempt.
+  async recordManualVerificationCallback(attempt, callbackAt, client) {
+    const row = await client.query(
+      `SELECT s.id FROM attendance_sessions s
+       JOIN attendance_stage_tasks t ON t.assignment_session_id=s.id
+       WHERE s.id=$1 AND s.organization_id=$2 AND t.id=$3 AND t.stage=$4
+         AND s.session_status='cancelled' AND t.status IN ('review','follow_up')
+         AND NOT EXISTS (SELECT 1 FROM attendance_call_attempts a
+           WHERE a.session_id=s.id AND a.stage=t.stage AND a.call_target_role='employee'
+             AND a.attempt_number>$5)
+       FOR UPDATE OF s,t`,
+      [attempt.sessionId,attempt.organizationId,attempt.manualVerification.taskId,attempt.stage,attempt.attemptNumber],
+    );
+    if (!row.rowCount) return false;
+    await this.setStageStatus(attempt.sessionId,attempt.stage,"review",{
+      reason:"manual_verification_requires_review",callAttemptId:attempt.id,
+      lastCallbackAt:callbackAt,requestedCallbackAt:callbackAt,
+      nextCallAt:null,callbackSchedulingStatus:"requires_review",
+    },client);
+    return true;
   }
 
   async createClosedDutyVerification({organizationId,task,actorId,client}) {
