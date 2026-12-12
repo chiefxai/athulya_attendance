@@ -125,3 +125,28 @@ test("manual verification preserves stage mismatch evidence without changing att
   assert.equal(writes[2].expectedStage,"check_in");
   assert.equal(writes[2].returnedStage,"check_out");
 });
+
+test("manual checkout callback is recorded for review without automatic dispatch", async () => {
+  const tx = {}, writes = [];
+  const attempt = {id:"manual",organizationId:"org",sessionId:"closed",stage:"check_out",
+    attemptNumber:3,callTargetRole:"employee",manualVerification:{taskId:"task",scheduledAt:"2026-12-12T02:30:00Z"}};
+  let claimed = false;
+  const repository = {
+    claimChiefVoiceWebhookEvent: async () => { if (claimed) return false; claimed=true; return true; },
+    updateCallByProviderId: async () => attempt,
+    clearSarvamAgentContext: async () => {},
+    saveTranscript: async () => {},
+    saveCallOutcome: async () => {},
+    recordManualVerificationCallback: async (a, date, client) => {
+      assert.equal(a,attempt); assert.equal(client,tx); writes.push(date);
+    },
+  };
+  const queue = {transaction: fn=>fn(tx),enqueue: async ()=>{throw new Error("unexpected dispatch");}};
+  const event = {provider:"sarvam",eventId:"event",providerCallId:"provider",status:"completed",
+    endedAt:"2026-12-12T16:25:00Z",transcript:"user: Tomorrow at 8 PM",
+    postCallResult:{stage:"check_out",outcome:"still_on_duty",callback_at:"2026-12-13T20:00:00+05:30",
+      identity:{caregiver_name_matches:true}}};
+  assert.equal((await processChiefVoiceResult({event,repository,queue})).reviewRequired,true);
+  assert.deepEqual(await processChiefVoiceResult({event,repository,queue}),{duplicate:true});
+  assert.deepEqual(writes,["2026-12-13T14:30:00.000Z"]);
+});
