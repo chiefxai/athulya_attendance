@@ -70,7 +70,6 @@ export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRec
   records = records.filter(record => !(record.sessionStatus === "cancelled" &&
     (record.closure?.eventType === "attendance.athulya_schedule_completed" ||
       (externalStatusIsCompleted && record.closure?.eventType === "attendance.athulya_schedule_cancelled" && !record.closure.sourceStatus))));
-  if (records.some(record=>attendanceClosureLabel(record,schedule.status)==="attention_required")) return "attention_required";
   if (records.some(record=>schedule.caregivers.some(c=>{
     if(!caregiverMatchesAttendance(record,c))return false;
     const timing=caregiverDutyTiming(schedule,c);
