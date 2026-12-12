@@ -7,10 +7,9 @@ export function attendanceClosureLabel(record: { sessionStatus?: string; schedul
   if (event === "attendance.care_manager_cancelled") return "manually cancelled";
   if (event === "attendance.athulya_schedule_replaced") return "schedule replaced";
   if (event === "attendance.athulya_timing_unassigned") return "time not assigned";
-  if (event === "attendance.athulya_schedule_completed" || ["completed", "complete"].includes(source)) {
-    if(record.closure?.completionBeforeScheduledEnd || (record.scheduledEndAt && record.closure?.closedAt && Date.parse(record.closure.closedAt)<Date.parse(record.scheduledEndAt))) return "attention_required";
-    return "completed in Athulya";
-  }
+  // Source completion is not attendance confirmation and must not close a duty.
+  // Legacy sessions closed by the old completion rule are reconciled on sync.
+  if (event === "attendance.athulya_schedule_completed" || ["completed", "complete"].includes(source)) return null;
   if (event === "attendance.athulya_schedule_cancelled") {
     if (["cancelled", "canceled"].includes(source)) return "cancelled in Athulya";
     if (!source && ["completed", "complete"].includes(String(externalStatus || "").trim().toLowerCase())) return "completed in Athulya";
@@ -61,12 +60,13 @@ export function scheduledInstant(dateValue: string | null | undefined, timeValue
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-export type AttendanceStatus = "upcoming" | "in_progress" | "delayed" | "retry" | "escalated" | "unresolved" | "retry_scheduled" | "attention_required" | "completed" | "cancelled" | "completed in Athulya" | "cancelled in Athulya" | "manually cancelled" | "schedule replaced" | "time not assigned" | "partially assigned";
+export type AttendanceStatus = "upcoming" | "in_progress" | "delayed" | "retry" | "escalated" | "unresolved" | "retry_scheduled" | "attention_required" | "completed" | "cancelled" | "cancelled in Athulya" | "manually cancelled" | "schedule replaced" | "time not assigned" | "partially assigned";
 
 export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRecord[], now: number): AttendanceStatus {
   const externalStatus = String(schedule.status || "").trim().toLowerCase().replaceAll(/[\s_-]/g, "");
   const eligibleCaregivers = schedule.caregivers.filter(c => c.timing?.source !== "unassigned");
   const partiallyAssigned=eligibleCaregivers.some(c=>{const t=caregiverDutyTiming(schedule,c);return Boolean(t.scheduledStartAt)!==Boolean(t.scheduledEndAt);});
+  records = records.filter(record => !(record.sessionStatus === "cancelled" && record.closure?.eventType === "attendance.athulya_schedule_completed"));
   if (records.some(record=>attendanceClosureLabel(record,schedule.status)==="attention_required")) return "attention_required";
   if (records.some(record=>schedule.caregivers.some(c=>{
     if(!caregiverMatchesAttendance(record,c))return false;
@@ -85,7 +85,7 @@ export function scheduleStatus(schedule: AthulyaSchedule, records: AttendanceRec
     return reasons.every((reason) => reason === reasons[0]) ? reasons[0] || "cancelled" : "cancelled";
   }
   if (["cancelled", "canceled"].includes(externalStatus)) return "cancelled in Athulya";
-  if (!records.length && ["completed", "complete"].includes(externalStatus)) return "completed in Athulya";
+
   if(partiallyAssigned && !records.some(r=>[r.checkIn.status,r.checkOut.status].some(status=>["review","unresolved","not_answered","missed","escalated","retry"].includes(status)))) return "partially assigned";
 
   const bounds = dutyBounds(schedule);

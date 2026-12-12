@@ -98,14 +98,14 @@ function scheduleSubmissionEvents(schedule: AthulyaSchedule, submissions: Athuly
   return submissions.filter((event) => event.scheduleId && ids.has(event.scheduleId));
 }
 
-type DutyFilter = "partially_assigned" | "time_not_assigned" | "all" | "upcoming" | "in_progress" | "attention" | "completed" | "completed in Athulya" | "cancelled";
+type DutyFilter = "partially_assigned" | "time_not_assigned" | "all" | "upcoming" | "in_progress" | "attention" | "completed" | "cancelled";
 type StageFilter = "all" | "check_in" | "check_out" | "overnight";
 function matchesDutyFilter(status: AttendanceStatus, filter: DutyFilter) {
   if (filter === "all") return true;
   if (filter === "time_not_assigned") return status === "time not assigned";
   if (filter === "partially_assigned") return status === "partially assigned";
   if (filter === "attention") return ["attention_required", "delayed", "retry", "retry_scheduled", "escalated", "unresolved"].includes(status);
-  if (filter === "completed") return ["completed", "completed in Athulya"].includes(status);
+  if (filter === "completed") return status === "completed";
   if (filter === "cancelled") return ["cancelled", "cancelled in Athulya", "manually cancelled", "schedule replaced"].includes(status);
   return status === filter;
 }
@@ -231,7 +231,7 @@ function dateTimeLabel(value: string | null | undefined) {
 function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleDate, referenceDate = scheduleDate, scheduledTime, emptyLabel, canAssessCall, retryLimit, now, compact = false, mobile = false, timingUnavailable = false, onReviewClick }: { records: AttendanceRecord[]; caregivers: AthulyaSchedule["caregivers"]; externalStatus?: string; stage: "checkIn" | "checkOut"; scheduleDate: string | null; referenceDate?: string | null; scheduledTime: string | null | undefined; emptyLabel: string; canAssessCall: boolean; retryLimit?: number; now: number; compact?: boolean; mobile?: boolean; timingUnavailable?: boolean; onReviewClick?: (sessionId: string, stage: "check_in" | "check_out") => void }) {
   const dueAt = scheduledInstant(scheduleDate, scheduledTime);
   const overdue = Boolean(dueAt && dueAt.getTime() <= now);
-  const sourceClosed = ["completed", "complete", "cancelled", "canceled"].includes(String(externalStatus || "").trim().toLowerCase());
+  const sourceClosed = ["cancelled", "canceled"].includes(String(externalStatus || "").trim().toLowerCase());
   const stageName = stage === "checkIn" ? "Checked In" : "Checked Out";
   const missingCaregivers = caregivers.filter((caregiver) => !records.some((record) => caregiverMatchesAttendance(record, caregiver)));
   const scheduledTimeLabel = scheduleClock(scheduledTime) === "—" ? emptyLabel : scheduleClock(scheduledTime);
@@ -266,7 +266,8 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
         : record.stageReportedFutureTimes?.checkOut;
       const employeeRequestedDelay = stageStatus.status === "follow_up" && reason === "employee_requested_callback";
       const retryScheduled = stageStatus.status === "retry" || (stageStatus.status === "follow_up" && !employeeRequestedDelay);
-      const closed = record.sessionStatus === "cancelled" && stageStatus.status !== "confirmed";
+      const legacyCompletionClosure = record.closure?.eventType === "attendance.athulya_schedule_completed";
+      const closed = record.sessionStatus === "cancelled" && !legacyCompletionClosure && stageStatus.status !== "confirmed";
       const wasNotPlaced = !closed && recordOverdue && attemptCount === 0 && stageStatus.status === "scheduled";
       let displayStatus = stageStatus.status;
       if (stageStatus.status === "confirmed") displayStatus = stageName;
@@ -509,7 +510,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const dateChoice = selectedDate === today ? "today" : selectedDate === shiftDate(today,-1) ? "yesterday" : selectedDate === shiftDate(today,1) ? "tomorrow" : "selected date";
   const selectDate = (value: string) => { setSelectedDate(value); setBranch(""); setManager(""); setPage(0); };
   const kpiValue = (filter: DutyFilter) => schedules.isSuccess && (filter === "all" || attendance.isSuccess) ? countFor(filter).toLocaleString() : "—";
-  const dutyFilterSummary = ({ all: "", upcoming: "Upcoming", in_progress: "In Progress", attention: "Attention Required", completed: "Completed", "completed in Athulya": "Completed in Athulya", cancelled: "Cancelled / closed", time_not_assigned:"Time Not Assigned", partially_assigned:"Partially Assigned" } satisfies Record<DutyFilter, string>)[dutyFilter];
+  const dutyFilterSummary = ({ all: "", upcoming: "Upcoming", in_progress: "In Progress", attention: "Attention Required", completed: "Completed", cancelled: "Cancelled / closed", time_not_assigned:"Time Not Assigned", partially_assigned:"Partially Assigned" } satisfies Record<DutyFilter, string>)[dutyFilter];
   const clearFilters = () => { setSearch(""); setBranch(""); setManager(""); setDutyFilter("all"); setStageFilter("all"); setCaregiverFilter("all"); setTimingFilter("all"); };
   const dateLabel = selectedDate
     ? new Date(`${selectedDate}T12:00:00+05:30`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" })
@@ -549,7 +550,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const detailStageKey = (detailsTab === "check_out" || (detailsTab === "calls" && callStage === "check_out")) ? "checkOut" : "checkIn";
   const detailStage = detailRecord?.[detailStageKey];
   const detailReason = detailRecord?.stageReasons[detailStageKey];
-  const detailClosed = detailRecord?.sessionStatus === "cancelled";
+  const detailClosed = detailRecord?.sessionStatus === "cancelled" && detailRecord?.closure?.eventType !== "attendance.athulya_schedule_completed";
   const detailTiming = selectedSchedule && detailRow?.caregiver ? caregiverDutyTiming(selectedSchedule, detailRow.caregiver) : null;
   const effectiveTime = detailStageKey === "checkIn" ? detailTiming?.scheduledStartAt : detailTiming?.scheduledEndAt;
   const recordedTime = detailStageKey === "checkIn" ? detailRecord?.scheduledStartAt : detailRecord?.scheduledEndAt;
@@ -610,7 +611,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
         { key: "completed", label: "Completed", icon: <TaskAltRoundedIcon />, tint: "#e5f5ee", accent: "#178264" },
         { key:"time_not_assigned",label:"Time Not Assigned",icon:<ErrorOutlineRoundedIcon />,tint:"#fff3df",accent:"#b8751a" },
         { key:"partially_assigned",label:"Partially Assigned",icon:<ErrorOutlineRoundedIcon />,tint:"#fff3df",accent:"#b8751a" },
-      ] as const).map(kpi => <Card key={kpi.key} component="button" type="button" variant="outlined" aria-label={`Filter by ${kpi.label}: ${kpiValue(kpi.key)}${kpi.key === "completed" && attendance.isSuccess ? `, including ${countFor("completed in Athulya")} completed in Athulya` : ""}`} onClick={() => { setDutyFilter(kpi.key); setPage(0); }} sx={{ display: "flex", alignItems: "center", gap: { xs: 0.75, sm: 1.25 }, width: "100%", minWidth: 0, height: { xs: 60, md: 72 }, gridColumn: "auto", px: { xs: 1, lg: 1.5 }, py: 0.75, textAlign: "left", cursor: "pointer", fontFamily: "inherit", "&:hover": { bgcolor: "action.hover" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}>
+      ] as const).map(kpi => <Card key={kpi.key} component="button" type="button" variant="outlined" aria-label={`Filter by ${kpi.label}: ${kpiValue(kpi.key)}`} onClick={() => { setDutyFilter(kpi.key); setPage(0); }} sx={{ display: "flex", alignItems: "center", gap: { xs: 0.75, sm: 1.25 }, width: "100%", minWidth: 0, height: { xs: 60, md: 72 }, gridColumn: "auto", px: { xs: 1, lg: 1.5 }, py: 0.75, textAlign: "left", cursor: "pointer", fontFamily: "inherit", "&:hover": { bgcolor: "action.hover" }, "&:focus-visible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}>
         <Box sx={{ width: { xs: 28, lg: 34 }, height: { xs: 28, lg: 34 }, flexShrink: 0, display: "grid", placeItems: "center", borderRadius: 2, bgcolor: kpi.tint, color: kpi.accent, "& .MuiSvgIcon-root": { fontSize: 19 } }}>{kpi.icon}</Box>
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.15, fontWeight: 600, fontSize: { xs: 11, lg: 12 } }}>{kpi.label}</Typography>
@@ -638,7 +639,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
           {isAdmin && <TextField select size="small" label="Care manager" value={manager} onChange={event => setManager(event.target.value)}><MenuItem value="">All care managers</MenuItem>{managerOptions.map(([id,name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}</TextField>}
           <TextField select size="small" label="Caregiver assignment" value={caregiverFilter} onChange={event => setCaregiverFilter(event.target.value as CaregiverAssignmentFilter)}><MenuItem value="all">All assignments</MenuItem><MenuItem value="single">Single caregiver</MenuItem><MenuItem value="multiple">Multiple caregivers</MenuItem></TextField>
           <TextField select size="small" label="Timing source" value={timingFilter} onChange={event => setTimingFilter(event.target.value)}><MenuItem value="all">All timing sources</MenuItem><MenuItem value="caregiver_schedule">Caregiver schedule</MenuItem><MenuItem value="patient_schedule">Patient schedule (fallback)</MenuItem><MenuItem value="mixed">Mixed timings</MenuItem><MenuItem value="unassigned">Time not assigned / review</MenuItem><MenuItem value="partial">Partially assigned</MenuItem></TextField>
-          <TextField select size="small" label="Duty status" value={dutyFilter} onChange={event => setDutyFilter(event.target.value as DutyFilter)}>{([["all","All statuses"],["upcoming","Upcoming"],["in_progress","In progress"],["attention","Attention required"],["completed","Completed (all)"],["completed in Athulya","Completed in Athulya"],["cancelled","Cancelled / closed"],["time_not_assigned","Time not assigned"],["partially_assigned","Partially assigned"]] as const).map(([value,label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
+          <TextField select size="small" label="Duty status" value={dutyFilter} onChange={event => setDutyFilter(event.target.value as DutyFilter)}>{([["all","All statuses"],["upcoming","Upcoming"],["in_progress","In progress"],["attention","Attention required"],["completed","Completed"],["cancelled","Cancelled"],["time_not_assigned","Time not assigned"],["partially_assigned","Partially assigned"]] as const).map(([value,label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}</TextField>
         </>} />
       {isMobile && <Stack spacing={1} sx={operationsListMobileSx}>
         {pageGroups.map(group => {

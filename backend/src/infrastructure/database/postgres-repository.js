@@ -528,9 +528,15 @@ class PostgresRepository {
             [organizationId,id,caregiver.id,caregiver.name,caregiver.phone,caregiver.status,caregiver.caregiverScheduleId||null,timing.rawStartTime,timing.rawEndTime,timing.scheduledStartAt,timing.scheduledEndAt,timing.source,timing.reason,timing.startReason||null,timing.endReason||null],
           );
         }
+        // Source completion never closes attendance. Re-open legacy untouched
+        // overnight check-outs that the earlier completion rule had stopped.
+        const sourceStatus = String(source.schedule_status || "").trim().toLowerCase();
+        if (["completed","complete"].includes(sourceStatus)) {
+          await this.recoverPrematureOvernightCheckouts(client,organizationId,scheduleId,schedulePk,item);
+        }
         // Reconcile the source snapshot and blocked sessions atomically; retain
         // all previous attempts and confirmed outcomes for audit and review.
-        const terminalSource = ["cancelled","canceled"].includes(String(source.schedule_status || "").trim().toLowerCase());
+        const terminalSource = ["cancelled","canceled"].includes(sourceStatus);
         if (terminalSource) {
           const sourceStatus=String(source.schedule_status||"").trim().toLowerCase();
           await this.closeAthulyaSourceDuty(client,organizationId,scheduleId,schedulePk,item.scheduleDate,sourceStatus);
@@ -629,9 +635,10 @@ class PostgresRepository {
         if (closure.rows[0]?.event_type !== "attendance.athulya_schedule_completed") continue;
       }
       const timing=resolveCaregiverTiming(item,caregiver);
-      const future=await client.query("SELECT $1::timestamptz>NOW()+INTERVAL '60 seconds' AND $2::timestamptz<=NOW() AS safe",
-        [timing.scheduledEndAt,timing.scheduledStartAt]);
-      if (!future.rows[0]?.safe) continue;
+      const dispatchWindow=await client.query(
+        "SELECT $1::timestamptz>NOW()+INTERVAL '60 seconds' OR (($1::timestamptz AT TIME ZONE $3)::date=(NOW() AT TIME ZONE $3)::date AND $1::timestamptz<=NOW()) AS end_dispatchable, $2::timestamptz<=NOW() AS started",
+        [timing.scheduledEndAt,timing.scheduledStartAt,process.env.APP_TIMEZONE||"Asia/Kolkata"]);
+      if (!dispatchWindow.rows[0]?.end_dispatchable || !dispatchWindow.rows[0]?.started) continue;
       const tasks=await client.query(
         "SELECT * FROM attendance_stage_tasks WHERE assignment_session_id=$1 AND stage='check_out' FOR UPDATE",[row.id]);
       const task=tasks.rows[0];
@@ -661,10 +668,12 @@ class PostgresRepository {
         `UPDATE attendance_stage_tasks SET status='scheduled',scheduled_at=$2,active_context=$3::jsonb,
           dispatch_generation=$4,updated_at=NOW() WHERE id=$1`,
         [task.id,timing.scheduledEndAt,JSON.stringify(context),generation]);
+      const scheduledEnd=new Date(timing.scheduledEndAt);
+      const dispatchAt=scheduledEnd.getTime()>Date.now()+60_000?scheduledEnd:new Date();
       const job=await queue.enqueue("place_call",{sessionId:row.id,taskId:task.id,stage:"check_out",attemptNumber:1,
         callTargetRole:"employee",stageGeneration:generation},{
         idempotencyKey:`call:${row.id}:check_out:employee:1:g${generation}`,
-        runAt:new Date(timing.scheduledEndAt),skipIfPast:true,client});
+        runAt:dispatchAt,skipIfPast:false,client});
       if (!job || job.status!=="queued") throw new Error("Overnight checkout recovery could not queue future dispatch");
       await client.query(
         `INSERT INTO attendance_audit_events(organization_id,session_id,event_type,event_data)
