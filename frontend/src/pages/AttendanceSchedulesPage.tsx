@@ -261,6 +261,9 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
       const recordOverdue = Boolean(recordDueAt && recordDueAt.getTime() <= now);
       const attemptCount = stage === "checkIn" ? record.checkInAttemptCount : record.checkOutAttemptCount;
       const reason = stage === "checkIn" ? record.stageReasons.checkIn : record.stageReasons.checkOut;
+      const reportedFutureTime = stage === "checkIn"
+        ? record.stageReportedFutureTimes?.checkIn
+        : record.stageReportedFutureTimes?.checkOut;
       const employeeRequestedDelay = stageStatus.status === "follow_up" && reason === "employee_requested_callback";
       const retryScheduled = stageStatus.status === "retry" || (stageStatus.status === "follow_up" && !employeeRequestedDelay);
       const closed = record.sessionStatus === "cancelled" && stageStatus.status !== "confirmed";
@@ -298,6 +301,7 @@ function AttendanceStage({ records, caregivers, externalStatus, stage, scheduleD
               : !timingChanged && !closed && ["review", "unresolved", "not_answered", "missed", "escalated"].includes(stageStatus.status)
               ? <StatusChip compact {...attendanceStageReviewChip(stageStatus.status, reason)} onClick={() => onReviewClick?.(record.sessionId, stage === "checkIn" ? "check_in" : "check_out")} />
               : <Tooltip title={closureHint} enterTouchDelay={0}><span><StatusChip compact status={displayStatus} /></span></Tooltip>}
+            {reason === "future_reported_time" && <Chip size="small" color="warning" variant="outlined" label={`Future time reported${reportedFutureTime ? ` · ${compactScheduleTime(reportedFutureTime, scheduleDate)}` : ""}`} />}
           </Stack>
           {(displayTime || difference) && <Typography variant="caption" color="text.secondary" sx={{ fontSize:11,lineHeight:1.35,overflowWrap:"anywhere" }}>
             {difference ? <Box component="span" sx={{ color:difference.color }}>{difference.label}</Box> : "Scheduled time"}
@@ -840,6 +844,7 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
                 <Stack spacing={1} sx={{ mt: 1, mb: 1.5, p: 1.5, bgcolor: "action.hover", borderRadius: 1.5 }}><Typography variant="body2" fontWeight={750}>{record.employee.name || "Caregiver"}</Typography><CaregiverContact phone={caregiverPhoneForRecord(selectedSchedule, record)} masked={record.employee.phoneMasked} /><Detail label="Scheduled attendance" value={reviewScheduledAt ? dateTimeLabel(reviewScheduledAt) : "Unavailable"} /></Stack>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Review the call recording and transcript, then confirm the actual attendance time or cancel the duty.</Typography>
                 {record.stageReasons[reviewFocus.stage === "check_in" ? "checkIn" : "checkOut"] && <Alert severity="warning" sx={{mb:1}}>{compactAttendanceReviewReason(record.stageReasons[reviewFocus.stage === "check_in" ? "checkIn" : "checkOut"] || "",reviewFocus.stage === "check_in" ? "checkIn" : "checkOut")}</Alert>}
+                {record.stageReasons[reviewFocus.stage === "check_in" ? "checkIn" : "checkOut"] === "future_reported_time" && <Alert severity="warning" sx={{ mb: 1 }}>Future time reported{record.stageReportedFutureTimes?.[reviewFocus.stage === "check_in" ? "checkIn" : "checkOut"] && <>: {dateTimeLabel(record.stageReportedFutureTimes[reviewFocus.stage === "check_in" ? "checkIn" : "checkOut"])}</>}. Verify the call evidence before updating attendance.</Alert>}
                 {conversationQueries[queryIndex]?.isLoading && <LinearProgress sx={{ mb: 1 }} />}
                 {conversationQueries[queryIndex]?.isError && <Alert severity="error" sx={{ mb: 1 }}>Call evidence could not be loaded.</Alert>}
                 {!attempt && <Alert severity="warning" sx={{ mb: 1 }}>No caregiver call attempt is available for this stage.</Alert>}

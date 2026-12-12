@@ -468,6 +468,7 @@ export interface AttendanceRecord {
   checkIn: { status: string; reportedAt: string | null; nextCallAt: string | null; nextCallReason?: string | null; careManagerNextAttemptNumber?: number; careManagerAttemptNumber?: number; careManagerMaxAttempts?: number };
   checkOut: { status: string; reportedAt: string | null; nextCallAt: string | null; careManagerAttemptNumber?: number; careManagerMaxAttempts?: number };
   stageReasons: { checkIn: string | null; checkOut: string | null };
+  stageReportedFutureTimes?: { checkIn: string | null; checkOut: string | null };
   sessionStatus: string;
   closure?: AttendanceClosure | null;
   backendDeliveryStatus: string;
@@ -624,6 +625,7 @@ export interface SupervisionItem {
   status: string;
   severity: string;
   reason: string;
+  reportedTime?: string | null;
   callAttemptCount: number;
   scheduledAt: string;
   updatedAt: string;

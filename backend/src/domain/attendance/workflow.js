@@ -126,13 +126,30 @@ function chooseAttendanceAction(stage, outcome = {}) {
   return { action: "review", reason: outcome.employeeIntent === "unclear" ? "unclear" : "invalid_stage" };
 }
 
-function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = null, backend, athulyaAttendanceClient = null, retry = {}, capacity = {}, additionalHandlers = {} }) {
+function classifyTranscriptQuality(transcript, outcome = {}, durationSeconds = null) {
+  const summarySignal = String(outcome.summary || "").match(/\bCALL_QUALITY\s*:\s*(noise|cut_off|repeated_agent|unintelligible_speech)\b/i);
+  if (summarySignal) return summarySignal[1].toLowerCase();
+  const text = String(transcript || "");
+  if (/\[(?:inaudible|unintelligible|background noise|noise)\]|\b(?:inaudible|unintelligible|could not hear|too much noise|background noise)\b/i.test(text)) {
+    return /noise|background/i.test(text) ? "noise" : "unintelligible_speech";
+  }
+  const agentLines = text.split(/\r?\n/).map((line) => {
+    const match = line.trim().match(/^(?:agent|assistant|bot):\s*(.+)$/i);
+    return match?.[1]?.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() || "";
+  }).filter((line) => line.length >= 18);
+  if (new Set(agentLines).size < agentLines.length) return "repeated_agent";
+  if (Number.isFinite(Number(durationSeconds)) && Number(durationSeconds) > 0 && Number(durationSeconds) <= 18
+    && outcome.employeeIntent === "unclear") return "cut_off";
+  return null;
+}
+
+function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = null, backend, athulyaAttendanceClient = null, retry = {}, capacity = {}, additionalHandlers = {} })
   const required = { repository, queue, chiefvoice, backend };
   const missing = Object.entries(required).filter(([, value]) => !value).map(([name]) => name);
   if (missing.length) throw new Error(`Attendance workflow dependencies required: ${missing.join(", ")}`);
   const taskFor = (session, stage) => stage === "check_in" ? session?.checkInTask : session?.checkOutTask;
 
-  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false, stageGeneration, manualVerificationAttemptId }, { cloudTask = false, recoveringDispatch = false } = {}) {
+  async function placeCall({ sessionId, taskId, stage, attemptNumber, callTargetRole = "employee", capacityWaitCount = 0, consecutiveNoAnswer = 0, technicalFailureRetry = false, qualityRetryReason = null, stageGeneration, manualVerificationAttemptId }, { cloudTask = false, recoveringDispatch = false } = {}) {
     if (!["check_in","check_out"].includes(stage) || !["employee","care_manager"].includes(callTargetRole)
       || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) return;
     let session = await repository.getAttendanceSession(sessionId);
@@ -198,7 +215,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       });
       if (cloudTask) throw Object.assign(new Error("Call capacity unavailable"), { status: 429, safeToRetry: true, waitForCapacity: reserved === false || reserved?.reason === "provider_capacity", retryAfterMs, maxConcurrentCalls: capacity.maxConcurrentCalls || 20 });
       const nextWait = capacityWaitCount + 1;
-      await queue.enqueue("place_call", { sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait, consecutiveNoAnswer, technicalFailureRetry, ...(stageGeneration!==undefined?{stageGeneration}:{}), ...(manual?{manualVerificationAttemptId}:{}) }, {
+      await queue.enqueue("place_call", { sessionId, taskId: task.id, stage, attemptNumber, callTargetRole, capacityWaitCount: nextWait, consecutiveNoAnswer, technicalFailureRetry, qualityRetryReason, ...(stageGeneration!==undefined?{stageGeneration}:{}), ...(manual?{manualVerificationAttemptId}:{}) }, {
         idempotencyKey: `capacity:${sessionId}:${stage}:${callTargetRole}:${attemptNumber}:${nextWait}`,
         runAt: new Date(Date.now() + retryAfterMs),
       });
@@ -338,11 +355,33 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       const templateScenario = chiefVoiceTemplateScenario({ stage, attemptNumber, consecutiveNoAnswer, technicalFailureRetry });
       const selectedScenario = callTargetRole === "care_manager" ? "CARE_MANAGER_ESCALATION" : templateScenario;
       const provider = process.env.CALL_PROVIDER || "sarvam";
+      const stageGreeting = stage === "check_out"
+        ? "Check-out: Have you finished duty and left the patient's home?"
+        : "Check-in: Have you reached the patient's home?";
+      const qualityRetryPrompt = ["noise", "unintelligible_speech"].includes(qualityRetryReason)
+        ? "This is a one-time audio clarity retry. Apologize, ask the caregiver to move somewhere quieter and speak clearly, then repeat the attendance stage question. Do not assume attendance from the earlier call."
+        : qualityRetryReason
+          ? "This is a one-time retry after a cut-off or repeated agent prompt. Briefly apologize and ask the same attendance stage question again. Only record what the caregiver clearly confirms now."
+          : "";
+      const exceptionHandling = callTargetRole === "employee"
+        ? "SCHEDULE / AVAILABILITY EXCEPTIONS: If the caregiver says they are ill, on leave, assigned only to day shift, or this is the wrong check-in/check-out stage, clarify once. Do not mark attendance or trigger an audio retry. Keep the current call stage separate from other-stage answers. For illness/leave, ask only for known dates. For day shift, ask whether today's roster is wrong; do not assume it. Do not promise replacement or invent callback times."
+        : "";
+      callContext.app_live_prompt_instructions = [
+        qualityRetryPrompt ? `AUDIO RETRY: ${qualityRetryPrompt}` : "",
+        exceptionHandling,
+        `The call is for ${stageGreeting} Open in the configured language and follow the existing agent prompt.`,
+      ].filter(Boolean).join("\n\n");
+      postCallContext.app_post_call_prompt_instructions = [
+        exceptionHandling,
+        "If the caregiver clearly confirms illness, use outcome unclear and exception_code caregiver_ill. For confirmed leave use on_leave. For wrong attendance stage use wrong_stage; confirmed roster/shift mismatch use schedule_mismatch. If unclear after one clarification, use outcome unclear and exception_code unclear. Include their words and dates in summary.",
+        "CALL QUALITY: Review the full transcript. Only when noise/unintelligible caller speech, call cut-off before the required answer, or repeated agent wording clearly caused an unclear result, keep outcome unclear and prefix summary with exactly one tag: CALL_QUALITY: noise, CALL_QUALITY: cut_off, CALL_QUALITY: repeated_agent, or CALL_QUALITY: unintelligible_speech. Never tag a clear answer, valid refusal, callback request, illness, leave, or schedule mismatch.",
+      ].filter(Boolean).join("\n\n");
+      
       const sarvamPostCallContext = Object.fromEntries([
         "language", "current_local_time", "time_zone", "attendance_stage", "scheduled_check_in_at",
         "scheduled_check_out_at", "attempt_number", "call_target_role", "consecutive_no_answer",
         "callback_requested_at", "expected_staff_name", "call_purpose", "care_manager_name",
-        "care_manager_callback", "message", "escalation_message",
+        "care_manager_callback", "message", "escalation_message", "app_post_call_prompt_instructions",
       ].filter((key) => postCallContext[key] != null).map((key) => [key, postCallContext[key]]));
       const callbackToken = crypto.randomBytes(32).toString("base64url");
       if (provider === "sarvam") {
@@ -353,7 +392,7 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
           "callback_requested_at",
           "call_purpose", "care_manager_name", "care_manager_callback",
           "message", "escalation_message", "attendance_stage", "current_local_time", "time_zone",
-          "expected_patient_name", "expected_patient_address",
+          "expected_patient_name", "expected_patient_address", "app_live_prompt_instructions",
         ];
         const agentVariables = Object.fromEntries(agentVariableNames
           .filter((key) => callContext[key] != null)
@@ -964,10 +1003,17 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
       outcome[stageTimeField] = null;
       outcome[stageTimeMentionedField] = false;
       outcome[`${stageTimeField}Source`] = "invalid_reported_time_fallback";
-    } else if (reportedTimeError) {
-      outcome.exceptionCode = reportedTimeError;
-      outcome.employeeIntent = "unclear";
-      outcome.summary = `${outcome.summary || ""} ${reportedTimeError === "future_reported_time" ? "Reported attendance time is later than call completion." : "Reported attendance time could not be parsed."}`.trim();
+    } else if (reportedTimeError === "future_reported_time") {
+      const confirmedStageIntent = attempt.stage === "check_in"
+        ? outcome.employeeIntent === "arrival_confirmed"
+        : outcome.employeeIntent === "departure_confirmed";
+      outcome.summary = `${outcome.summary || ""} Future time reported: ${outcome[stageTimeField]}.`.trim();
+      if (confirmedStageIntent && !outcome.exceptionCode && !noCallerSpeech) {
+        outcome.futureReportedTime = true;
+      } else {
+        outcome.exceptionCode = reportedTimeError;
+        outcome.employeeIntent = "unclear";
+      }
     }
     if (!reportedTimeError || reportedTimeError === "reported_time_invalid") {
       if (outcome.employeeIntent === (attempt.stage === "check_in" ? "arrival_confirmed" : "departure_confirmed") && outcome[stageTimeMentionedField] === false) {
@@ -1014,7 +1060,12 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
           await repository.saveCallOutcome(callAttemptId, outcome);
         }
       }
-      const decision = chooseAttendanceAction(attempt.stage, outcome);
+      let decision = chooseAttendanceAction(attempt.stage, outcome);
+      if (decision.action === "retry_no_answer" && attempt.provider === "sarvam") {
+        const transcript = await repository.getTranscriptForCall(callAttemptId);
+        const qualityReason = classifyTranscriptQuality(transcript?.text, outcome, attempt.durationSeconds);
+        if (qualityReason && /\bCALL_QUALITY\s*:/i.test(String(outcome.summary || ""))) decision = { action: "review", reason: "unclear" };
+      }
       if (decision.action === "retry_no_answer") {
         const noAnswerCount = (attempt.consecutiveNoAnswerBefore || 0) + 1;
         const settings = repository.getOrganizationCallSettings ? await repository.getOrganizationCallSettings(session.organizationId) : {};
@@ -1044,7 +1095,12 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
           }, { idempotencyKey: `call:${sessionId}:${attempt.stage}:employee:${nextNumber}`, runAt });
         }
       } else if (decision.action === "confirm_stage") {
-        await repository.setStageStatus(sessionId, attempt.stage, "confirmed", { reportedAt: decision.reportedAt, nextCallAt: null, callAttemptId });
+        const futureReportedTime = outcome.futureReportedTime === true;
+        await repository.setStageStatus(sessionId, attempt.stage, "confirmed", {
+          reportedAt: decision.reportedAt, nextCallAt: null, callAttemptId,
+          reason: futureReportedTime ? "future_reported_time" : null,
+          reportedFutureTime: futureReportedTime ? decision.reportedAt : null,
+        });
         await queue.enqueue("deliver_attendance", { sessionId, stage: attempt.stage, callAttemptId }, {
           idempotencyKey: `deliver:${sessionId}:${attempt.stage}:${callAttemptId}`,
         });
@@ -1066,6 +1122,43 @@ function createAttendanceHandlers({ repository, queue, chiefvoice, recordings = 
               idempotencyKey: `call:${sessionId}:${attempt.stage}:employee:${nextNumber}`, runAt: callbackAt,
             });
           }
+        }
+      } else if (decision.action === "review") {
+        const transcript = await repository.getTranscriptForCall(callAttemptId);
+        const qualityReason = classifyTranscriptQuality(transcript?.text, outcome, attempt.durationSeconds);
+        const explicitlyQualityMarked = /\bCALL_QUALITY\s*:/i.test(String(outcome.summary || ""));
+        const uncertainAttendance = (outcome.employeeIntent === "unclear" && !outcome.exceptionCode)
+          || (explicitlyQualityMarked && outcome.employeeIntent !== "wrong_assignment");
+        const stageKey = attempt.stage === "check_in" ? "checkIn" : "checkOut";
+        const stageContext = session.activeContext?.[stageKey] || {};
+        if (qualityReason && uncertainAttendance && attempt.provider === "sarvam" && attempt.callTargetRole === "employee") {
+          if (stageContext.audioQualityRetryUsed === true) {
+            await repository.setStageStatus(sessionId, attempt.stage, "review", {
+              reason: "audio_quality_retry_exhausted", audioQualityReason: qualityReason, callAttemptId,
+            });
+          } else {
+            const settings = repository.getOrganizationCallSettings ? await repository.getOrganizationCallSettings(session.organizationId) : {};
+            const delayMinutes = Math.max(1, Number(settings.callRetry?.qualityRetryMinutes) || 2);
+            const runAt = new Date(Date.now() + delayMinutes * 60_000);
+            const nextNumber = await repository.nextAttemptNumber(sessionId, attempt.stage);
+            await repository.setStageStatus(sessionId, attempt.stage, "retry", {
+              reason: "audio_quality_retry", audioQualityReason: qualityReason, audioQualityRetryUsed: true,
+              nextCallAt: runAt.toISOString(), callAttemptId,
+            });
+            await queue.enqueue("place_call", {
+              sessionId, taskId: taskFor(session, attempt.stage)?.id, stage: attempt.stage,
+              attemptNumber: nextNumber, callTargetRole: "employee", consecutiveNoAnswer: 0,
+              technicalFailureRetry: true, qualityRetryReason: qualityReason,
+            }, { idempotencyKey: `call:${sessionId}:${attempt.stage}:quality:${nextNumber}`, runAt });
+          }
+        } else {
+          const reviewContext = { reason: decision.reason, callAttemptId };
+          if (decision.reason === "future_reported_time") {
+            reviewContext.reportedFutureTime = attempt.stage === "check_in"
+              ? outcome.reportedArrivalTime || null
+              : outcome.reportedDepartureTime || null;
+          }
+          await repository.setStageStatus(sessionId, attempt.stage, "review", reviewContext);
         }
       } else {
         await repository.setStageStatus(sessionId, attempt.stage, "review", { reason: decision.reason, callAttemptId });

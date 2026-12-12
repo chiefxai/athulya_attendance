@@ -1725,6 +1725,10 @@ class PostgresRepository {
         careManagerMaxAttempts: Number(context.checkOut?.careManagerMaxAttempts || 0),
       },
       stageReasons: { checkIn: context.checkIn?.reason || null, checkOut: context.checkOut?.reason || null },
+      stageReportedFutureTimes: {
+        checkIn: context.checkIn?.reportedFutureTime || null,
+        checkOut: context.checkOut?.reportedFutureTime || null,
+      },
       sessionStatus: session.sessionStatus,
       closure: session.sessionStatus === "cancelled" ? json(row.session_closure) || null : null,
       backendDeliveryStatus: session.backendDeliveryStatus,
@@ -2113,6 +2117,7 @@ class PostgresRepository {
         const item = { id: `${session.sessionId}:${stage}`, sessionId: session.sessionId, assignmentId: session.assignmentId,
           employee: session.employee, patient: session.patient, stage: stage === "checkIn" ? "check_in" : "check_out",
           status: stageState, severity: critical ? "critical" : "high", reason,
+          reportedTime: session.stageReportedFutureTimes?.[stage] || null,
           callAttemptCount: session.callAttemptCount, scheduledAt: stage === "checkIn" ? session.scheduledStartAt : session.scheduledEndAt,
           updatedAt: session.updatedAt };
         if ((severity === "all" || item.severity === severity) && (!search || `${item.assignmentId} ${item.employee.name} ${item.patient.name} ${item.reason}`.toLowerCase().includes(search.toLowerCase()))) items.push(item);
