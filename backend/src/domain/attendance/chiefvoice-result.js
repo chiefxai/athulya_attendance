@@ -74,6 +74,18 @@ async function processChiefVoiceResult({ event, repository, queue }) {
         await repository.saveCallOutcome(attempt.id,{...(event.postCallResult||{}),manualVerification:true,
           reviewRequired:true,reviewReason:reviewReason||"manual_verification_requires_review",...stageMismatchDetails,
           verifiedScheduledAt:attempt.manualVerification.scheduledAt},client);
+        const result = event.postCallResult;
+        const callbackAt = typeof result?.callback_at === "string" && /(?:Z|[+-]\d{2}:\d{2})$/i.test(result.callback_at)
+          ? new Date(result.callback_at) : null;
+        if (!reviewReason && !event.resultInvalid && !noHumanSpeech && event.status === "completed"
+          && result?.stage === attempt.stage && attempt.callTargetRole === "employee"
+          && result.identity?.caregiver_name_matches === true
+          && ((attempt.stage === "check_out" && result.outcome === "still_on_duty")
+            || (attempt.stage === "check_in" && result.outcome === "will_arrive_later"))
+          && callbackAt && Number.isFinite(callbackAt.getTime())
+          && callbackAt.getTime() > Date.parse(event.endedAt || new Date().toISOString())) {
+          await repository.recordManualVerificationCallback(attempt, callbackAt.toISOString(), client);
+        }
         return {duplicate:false,reviewRequired:true,reviewReason:reviewReason||"manual_verification_requires_review"};
       }
       if (attempt.callTargetRole === "care_manager") {
