@@ -2,7 +2,7 @@ import { refresh, scheduleKey, artifactInterval } from "../utils/queryPolicy";
 import { ResizableDetailsDialog, DetailsFooter, DetailsSection, DetailsAdditional } from "../components/ResizableDetailsDialog";
 import { useToast } from "../components/ToastProvider";
 import { Fragment, useEffect, useState } from "react";
-import { buildAttendanceGroups, buildCaregiverRows, attendanceHighlightForRow, clearAttendanceHighlight, type AttendanceHighlight, type CaregiverAssignmentFilter } from "../utils/attendanceGroups";
+import { suppressDuplicateDuties, buildAttendanceGroups, buildCaregiverRows, attendanceHighlightForRow, clearAttendanceHighlight, type AttendanceHighlight, type CaregiverAssignmentFilter } from "../utils/attendanceGroups";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { scrollAfterMobilePagination } from "../utils/mobileListPagination";
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -462,10 +462,10 @@ export function AttendanceSchedulesPage({ userRole = "admin" }: { userRole?: "ad
   const scheduleSessions = selectedSchedule
     ? (scheduleAttendance.data || matchingAttendance(selectedSchedule, attendanceData))
     : [];
-  const enrichedSchedules = schedulesData.map((schedule) => {
+  const enrichedSchedules = suppressDuplicateDuties(schedulesData.map((schedule) => {
     const localTasks = matchingAttendance(schedule, attendanceData);
     return { schedule, localTasks, caregiverRows: buildCaregiverRows(schedule, localTasks), status: unifiedAttendanceStatus(schedule, localTasks, clockNow) };
-  });
+  }));
   const dateGroups = buildAttendanceGroups(enrichedSchedules);
   const groupBySchedule = new Map(dateGroups.flatMap(group => group.duties.map(duty => [duty.schedule.id, group] as const)));
   const branchOptions = [...new Set(schedulesData.map(schedule => schedule.branch).filter(Boolean))].sort();
