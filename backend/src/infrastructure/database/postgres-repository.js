@@ -621,7 +621,9 @@ class PostgresRepository {
         protectedIds.push(row.id);
         continue;
       }
-      if (!["active","exception","cancelled"].includes(row.session_status) ||
+      // New active sessions already have their own scheduled dispatch. Only
+      // restore sessions that the legacy completion rule actually cancelled.
+      if (row.session_status !== "cancelled" ||
           !["scheduled","review"].includes(row.check_out_status) ||
           json(row.active_context)?.checkOut?.reportedAt) continue;
       if (row.check_out_status === "review" &&
